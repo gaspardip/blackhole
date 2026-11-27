@@ -76,6 +76,10 @@ Adoption does not catch these cases:
 - init reads only `origin` and the first 100 rules on the default branch.
 - The workflow trusts the npm registry's signature for the pinned version; it
   embeds no hash of the package.
+- The workflow learns who wrote the change from the pull request author and
+  each commit's author and committer, which whoever pushes can set. A person
+  with write access who pushes commits under other names onto someone else's
+  pull request can then approve it.
 - The canary does not forge coverage, and its finding sits at the root, so a
   root `exclude` lets it through. It runs your pre-push hooks. Interrupted
   during its first push, it can leave the branch behind.
