@@ -1441,6 +1441,40 @@ fn ci_line(root: &Path, base: &str, code: i32) -> String {
     stdout.lines().last().unwrap_or_default().to_owned()
 }
 
+#[cfg(unix)]
+#[test]
+fn ci_empties_the_findings_file_on_an_early_red_verdict() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::write(root.join(OsStr::from_bytes(b"bad\xff.py")), "").unwrap();
+    commit(root);
+    let output = tempdir().unwrap();
+    let file = output.path().join("findings.tsv");
+    fs::write(&file, "core/no-suppression\tstale.py\t1\n").unwrap();
+    let out = run(
+        root,
+        &[
+            "ci",
+            "--base",
+            &base,
+            "--head",
+            "HEAD",
+            "--findings",
+            file.to_str().unwrap(),
+        ],
+        1,
+    );
+    assert!(
+        out.stdout.ends_with(b"blackhole ci: red (unreadable)\n"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
+}
+
 #[test]
 fn ci_judges_the_policy_directory_entry() {
     let dir = repo();

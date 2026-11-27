@@ -237,7 +237,10 @@ pub fn run_with_findings(
     out: &mut impl Write,
 ) -> io::Result<State> {
     let result = match judge(base, head, approvals, today, artifacts, findings) {
-        Err(e) if crate::mark(&e) == Some(crate::Fault::Red) => Ok(Verdict::unreadable(&e)),
+        // An early red names no findings, so a reused file must not keep the last run's.
+        Err(e) if crate::mark(&e) == Some(crate::Fault::Red) => findings
+            .map_or(Ok(()), |path| fs::write(path, b"").map_err(named(path)))
+            .map(|()| Verdict::unreadable(&e)),
         result => result,
     };
     // The judge reads fetched commits, so a failure nobody marked is the fetch or the machine, not the change.
