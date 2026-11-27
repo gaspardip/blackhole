@@ -15,7 +15,8 @@ LEDGER = ".blackhole/ledger"
 POLICY = ("blackhole.toml", LEDGER)
 OBJECTIONS = ".blackhole/objections"
 STATES = {0: "green", 1: "red", 3: "waiting", 75: "no_verdict"}
-RED_GATES = re.compile(r"blackhole ci: red \(([a-z]+(?:, [a-z]+)*)\)")
+GATES = r"\(([a-z]+(?:, [a-z]+)*)\)"
+VERDICT_GATES = re.compile(rf"blackhole ci: (?:red {GATES}(?:; waiting {GATES})?|waiting {GATES}: .*)")
 ALTERNATE = re.compile(rb'"((?:[^"\\]|\\(?:[abfnrtv"\\]|[0-3][0-7]{2}))*)".?|([^\n]+)', re.DOTALL)
 
 
@@ -193,8 +194,8 @@ def judge(
                 findings.append(Finding(path, int(number), rule))
     last_line = result.stdout.removesuffix("\n").rpartition("\n")[2] or None
     gates = []
-    if state == "red" and last_line and (match := RED_GATES.fullmatch(last_line)):
-        gates = match[1].split(", ")
+    if state in {"red", "waiting"} and last_line and (match := VERDICT_GATES.fullmatch(last_line)):
+        gates = [gate for group in match.groups() if group for gate in group.split(", ")]
     return Verdict(state, today, result.returncode, last_line, findings, gates=gates)
 
 
