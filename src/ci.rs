@@ -87,6 +87,7 @@ fn evaluate(
     approved: bool,
     today: Date,
     artifacts: Option<&Path>,
+    records: Option<&mut Vec<u8>>,
 ) -> io::Result<Verdict> {
     if !git::ancestor(base, head)? {
         return Ok(Verdict::behind());
@@ -168,6 +169,7 @@ fn evaluate(
         },
         &base_config.guard,
         ctx.renames,
+        records,
     )?;
     if let Err(e) = &head_config {
         verdict
@@ -219,7 +221,22 @@ pub fn run_with_coverage(
     artifacts: Option<&Path>,
     out: &mut impl Write,
 ) -> io::Result<State> {
-    let result = match judge(base, head, approvals, today, artifacts) {
+    run_with_findings(base, head, approvals, today, artifacts, None, out)
+}
+
+/// Judges commits and optionally writes the reported findings as tab-separated records.
+/// # Errors
+/// Returns an error when git, base policy, approval data or output is unavailable.
+pub fn run_with_findings(
+    base: &str,
+    head: &str,
+    approvals: Option<&Path>,
+    today: Option<Date>,
+    artifacts: Option<&Path>,
+    findings: Option<&Path>,
+    out: &mut impl Write,
+) -> io::Result<State> {
+    let result = match judge(base, head, approvals, today, artifacts, findings) {
         Err(e) if crate::mark(&e) == Some(crate::Fault::Red) => Ok(Verdict::unreadable(&e)),
         result => result,
     };
@@ -241,32 +258,43 @@ fn judge(
     approvals: Option<&Path>,
     today: Option<Date>,
     artifacts: Option<&Path>,
+    findings: Option<&Path>,
 ) -> io::Result<Verdict> {
     let base = git::commit(base)?;
     let head = git::commit(head)?;
     let approved = match approvals {
         Some(path) => {
-            let bytes = fs::read(path).map_err(|e| {
-                // The caller named the file, so only the machine running out of something is an outage.
-                if crate::fault(&e) == crate::Fault::NoVerdict {
-                    e
-                } else {
-                    crate::usage(format!("{}: {e}", path.display()))
-                }
-            })?;
+            let bytes = fs::read(path).map_err(named(path))?;
             serde_json::from_slice::<Approvals>(&bytes)
                 .map_err(|e| crate::usage(format!("{}: {e}", path.display())))?
                 .approved(&head)
         }
         None => false,
     };
-    evaluate(
+    let mut records = Vec::new();
+    let result = evaluate(
         &base,
         &head,
         approved,
         today.map_or_else(Date::today, Ok)?,
         artifacts,
-    )
+        findings.map(|_| &mut records),
+    )?;
+    if let Some(path) = findings {
+        fs::write(path, records).map_err(named(path))?;
+    }
+    Ok(result)
+}
+
+/// The caller named the file, so only the machine running out of something is an outage.
+fn named(path: &Path) -> impl Fn(io::Error) -> io::Error + '_ {
+    move |e| {
+        if crate::fault(&e) == crate::Fault::NoVerdict {
+            e
+        } else {
+            crate::usage(format!("{}: {e}", path.display()))
+        }
+    }
 }
 
 fn write_verdict(result: Verdict, out: &mut impl Write) -> io::Result<State> {
