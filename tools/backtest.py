@@ -15,6 +15,8 @@ LEDGER = ".blackhole/ledger"
 POLICY = ("blackhole.toml", LEDGER)
 OBJECTIONS = ".blackhole/objections"
 STATES = {0: "green", 1: "red", 3: "waiting", 75: "no_verdict"}
+# A waiting change was judged; only a person's approval is missing.
+JUDGED = {"green", "red", "waiting"}
 GATES = r"\(([a-z]+(?:, [a-z]+)*)\)"
 VERDICT_GATES = re.compile(rf"blackhole ci: (?:red {GATES}(?:; waiting {GATES})?|waiting {GATES}: .*)")
 ALTERNATE = re.compile(rb'"((?:[^"\\]|\\(?:[abfnrtv"\\]|[0-3][0-7]{2}))*)".?|([^\n]+)', re.DOTALL)
@@ -188,7 +190,7 @@ def judge(
     with tempfile.NamedTemporaryFile(dir=tree.parent, mode="r", encoding="utf-8") as records:
         result = dated_ci(tree, env, binary, base, head, today, "--findings", records.name)
         state = STATES.get(result.returncode, "error")
-        if state in {"green", "red", "waiting"}:
+        if state in JUDGED:
             for record in records:
                 rule, path, number = record.removesuffix("\n").split("\t")
                 findings.append(Finding(path, int(number), rule))
@@ -266,11 +268,11 @@ def backtest(repo: Path, binary: Path, out: Path, mode: str, limit: int) -> None
                     verdict = judge(tree, env, binary, change)
                 rows.write(json.dumps({**asdict(change), **asdict(verdict)}) + "\n")
                 states[verdict.state] += 1
-                if verdict.state in {"green", "red"}:
+                if verdict.state in JUDGED:
                     rules.update({finding.rule for finding in verdict.findings})
                     if "coverage" in verdict.gates:
                         rules["coverage"] += 1
-        judged = states["green"] + states["red"]
+        judged = sum(states[state] for state in JUDGED)
         summary = {
             "judged": judged,
             "skipped": states["skipped"],

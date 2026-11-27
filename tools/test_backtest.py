@@ -303,6 +303,21 @@ class Backtest(unittest.TestCase):
         self.assertEqual(rows[0]["findings"], [])
         self.assertEqual(rows[0]["gates"], ["protected"])
 
+    def test_waiting_changes_are_judged_and_count_their_findings(self) -> None:
+        kept = 'test("a", () => { expect("a".length).toBe(1); });\n'
+        self.commit("a.test.ts", kept + 'test("b", () => { expect("b".length).toBe(1); });\n')
+        removal, _, _ = self.merge("a.test.ts", kept)
+        skipped, _, _ = self.merge("b.test.ts", 'test.skip("b", () => { expect("b".length).toBe(1); });\n')
+
+        rows, summary = self.run_backtest(self.binary)
+        self.assertEqual(
+            [(row["commit"], row["state"], row["gates"]) for row in rows],
+            [(skipped, "red", ["findings"]), (removal, "waiting", ["tests"])],
+        )
+        self.assertEqual(summary["judged"], 2)
+        rules = {rule: value["flag_rate"] for rule, value in summary["rules"].items()}
+        self.assertEqual(sorted(rules.values()), [0.5, 0.5], rules)
+
     def test_coverage_gate_counts_as_coverage(self) -> None:
         config = ROOT / "evasion/coverage-changed/base/blackhole.toml"
         self.commit("blackhole.toml", config.read_text())
@@ -439,7 +454,7 @@ class Backtest(unittest.TestCase):
         for row in records[:2]:
             self.assertEqual(row["last_line"], "no usable verdict")
             self.assertEqual(row["findings"], [])
-        self.assertEqual(summary["judged"], 0)
+        self.assertEqual(summary["judged"], 1)
         self.assertEqual(summary["states"]["no_verdict"], 1)
         self.assertEqual(summary["states"]["error"], 1)
         self.assertEqual(summary["states"]["waiting"], 1)
