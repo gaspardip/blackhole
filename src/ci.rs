@@ -212,7 +212,9 @@ pub enum State {
 }
 
 // An approval of the head clears these gates, and nothing the author does can.
-const WAITING: [&str; 2] = ["protected", "tests"];
+pub(crate) const WAITING: [&str; 2] = ["protected", "tests"];
+/// How a waiting verdict starts; the canary reads the gates after it.
+pub(crate) const WAITING_LINE: &str = "blackhole ci: waiting (";
 
 /// Judges two commits against the repository policy.
 /// # Errors
@@ -335,7 +337,7 @@ fn write_verdict(result: Verdict, out: &mut impl Write) -> io::Result<State> {
     } else if !waiting.is_empty() {
         writeln!(
             out,
-            "blackhole ci: waiting ({waiting}): a person with write access who wrote none of the change approves the head"
+            "{WAITING_LINE}{waiting}): a person with write access who wrote none of the change approves the head"
         )?;
         State::Waiting
     } else {
