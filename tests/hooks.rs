@@ -39,7 +39,7 @@ fn edits_and_stop_share_check_output() {
     let dir = repo();
     let root = dir.path();
     fs::write(root.join("a.py"), "# noqa").unwrap();
-    let _ = run(root, &["init"], "", 0, false);
+    let _ = run(root, &["init"], "", 1, false);
     assert_eq!(check(root, &[], 0), b"");
     assert_eq!(hook(root, "post-edit", &edit("Write", "a.py"), 0), b"");
     assert_eq!(hook(root, "stop", &json!({}), 0), b"");
@@ -164,7 +164,7 @@ fn post_edit_agrees_with_check_for_a_listed_external_link() {
         assert_eq!(hook(&root, "pre-edit", &payload, 0), b"");
         assert_eq!(hook(&root, "post-edit", &payload, 2), expected);
     }
-    let _ = run(&root, &["init"], "", 0, false);
+    let _ = run(&root, &["init"], "", 1, false);
     fs::write(root.join("clean.py"), "pass").unwrap();
     fs::write(dir.path().join("outside.py"), "pass").unwrap();
     assert_eq!(
@@ -439,7 +439,7 @@ fn post_edit_reports_stale_selected_allowance() {
     for name in ["a.py", "b.py"] {
         fs::write(root.join(name), "# noqa").unwrap();
     }
-    let _ = run(root, &["init"], "", 0, false);
+    let _ = run(root, &["init"], "", 1, false);
     for name in ["a.py", "b.py"] {
         fs::write(root.join(name), "pass").unwrap();
     }
@@ -658,7 +658,7 @@ fn delete_and_move_report_departed_ledger_rows() {
         let dir = repo();
         let root = dir.path();
         fs::write(root.join("a.py"), "# noqa").unwrap();
-        let _ = run(root, &["init"], "", 0, false);
+        let _ = run(root, &["init"], "", 1, false);
         let mut args = vec!["check", "a.py"];
         let hunk = if moved {
             fs::rename(root.join("a.py"), root.join("b.py")).unwrap();
@@ -917,7 +917,7 @@ fn checkout_alias_preserves_the_departed_ledger_name() {
     fs::create_dir(root.join("d")).unwrap();
     fs::write(root.join("d/gone.py"), "# noqa").unwrap();
     fs::write(root.join("unrelated.py"), "# noqa").unwrap();
-    let _ = run(root, &["init"], "", 0, false);
+    let _ = run(root, &["init"], "", 1, false);
     fs::rename(root.join("d"), root.join("real")).unwrap();
     symlink("real", root.join("d")).unwrap();
     fs::rename(root.join("real/gone.py"), root.join("moved.py")).unwrap();
@@ -960,7 +960,7 @@ fn departed_rows_survive_nested_and_external_directory_aliases() {
     symlink(root, &view).unwrap();
     fs::create_dir_all(root.join("sub/d")).unwrap();
     fs::write(root.join("sub/d/gone.py"), "# noqa").unwrap();
-    let _ = run(root, &["init"], "", 0, false);
+    let _ = run(root, &["init"], "", 1, false);
     fs::rename(root.join("sub/d/gone.py"), root.join("moved.py")).unwrap();
     symlink("sub", root.join("alias")).unwrap();
     symlink("sub/d", root.join("chain")).unwrap();
@@ -1764,5 +1764,61 @@ fn coverage_skips_the_size_limit_for_an_unchanged_oversized_blob() {
             Some("blackhole ci: green"),
             "{change}"
         );
+    }
+}
+
+#[test]
+fn post_edit_judges_file_names_with_packages_like_check() {
+    let dir = repo();
+    let root = dir.path();
+    fs::create_dir_all(root.join("tests/pkg")).unwrap();
+    for name in ["tests/pkg/package.json", "tests/pkg/good.ts", "a.specs.ts"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    let red = check(root, &["a.specs.ts"], 1);
+    assert!(String::from_utf8_lossy(&red).contains("a.specs.ts:1:1 ts/test-file-names"));
+    assert_eq!(
+        hook(root, "post-edit", &edit("Write", "a.specs.ts"), 2),
+        red
+    );
+    assert_eq!(check(root, &["tests/pkg/good.ts"], 0), b"");
+    assert_eq!(
+        hook(root, "post-edit", &edit("Write", "tests/pkg/good.ts"), 0),
+        b""
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_json_directory_does_not_change_a_scoped_check() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, os::unix::fs::PermissionsExt};
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("normal.ts"), "").unwrap();
+    let scoped = |root: &Path| {
+        (
+            check(root, &["normal.ts"], 0),
+            hook(root, "post-edit", &edit("Write", "normal.ts"), 0),
+        )
+    };
+    let expected = scoped(root);
+    let blocked = root.join("package.json/blocked");
+    fs::create_dir_all(&blocked).unwrap();
+    fs::write(blocked.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("package.json")
+            .join(OsStr::from_bytes(b"\xff.ts")),
+        "",
+    )
+    .unwrap();
+    common::git(root, &["add", "."]).unwrap();
+    assert_eq!(scoped(root), expected);
+    let uid = common::command("id").arg("-u").output().unwrap();
+    assert!(uid.status.success());
+    if uid.stdout != b"0\n" {
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let actual = scoped(root);
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(actual, expected);
     }
 }

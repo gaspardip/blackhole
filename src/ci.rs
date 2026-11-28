@@ -14,9 +14,18 @@ use std::{
     path::Path,
 };
 
-fn configuration(bytes: Option<Vec<u8>>) -> io::Result<config::Config> {
+fn parse_configuration(bytes: Option<Vec<u8>>) -> io::Result<config::Config> {
     config::parse(&bytes.unwrap_or_default())
 }
+
+pub(crate) fn ledger(tree: &Tree, batch: &mut Batch) -> io::Result<ledger::Counts> {
+    ledger::load(tree.policy(LEDGER_PATH, batch)?.as_deref())
+}
+pub(crate) fn configuration(tree: &Tree, batch: &mut Batch) -> io::Result<config::Config> {
+    config::parse(&tree.policy("blackhole.toml", batch)?.unwrap_or_default())
+}
+/// How the last line of a red verdict starts; the canary reads the gates after it.
+pub(crate) const RED: &str = "blackhole ci: red (";
 
 // A red failure leaves the gates that do not depend on it; any other failure ends the judgment.
 fn red_or<T>(result: io::Result<T>) -> io::Result<io::Result<T>> {
@@ -98,7 +107,7 @@ fn evaluate(
     let mut batch = Batch::start()?;
     let mut base_policy = |path| base_tree.policy(path, &mut batch);
     let base_config = base_policy("blackhole.toml")
-        .and_then(configuration)
+        .and_then(parse_configuration)
         .map_err(crate::no_verdict)?;
     let base_ledger = base_policy(LEDGER_PATH)
         .and_then(|bytes| ledger::load(bytes.as_deref()))
@@ -108,7 +117,7 @@ fn evaluate(
         .map_err(crate::no_verdict)?;
     // The head's policy is judged whether or not it is approved, and applied only once it is.
     let head_config =
-        red_or(head_tree.policy("blackhole.toml", &mut batch))?.and_then(configuration);
+        red_or(head_tree.policy("blackhole.toml", &mut batch))?.and_then(parse_configuration);
     let head_ledger = red_or(head_tree.policy(LEDGER_PATH, &mut batch))?
         .and_then(|bytes| ledger::load(bytes.as_deref()));
     let head_rows = red_or(head_tree.policy(OBJECTIONS_PATH, &mut batch))?
@@ -137,20 +146,28 @@ fn evaluate(
         .map(|lcov| red_or(coverage::changed(&mut ctx, &mut delta)).map(|status| (lcov, status)))
         .transpose()?;
     let findings = match red_or(result)? {
-        Ok(()) => red_or(crate::scan_files(
-            scan_config,
-            diff.diagnostics,
-            head_tree.paths(),
-            &mut *ctx.batch,
-            |batch| head_tree.repository_paths(batch),
-            |batch, path| {
-                head_tree
-                    .blob(path, batch)?
-                    .filter(|id| !delta.skipped_blobs.contains(id))
-                    .map(|id| batch.read(id))
-                    .transpose()
-            },
-        ))?,
+        Ok(()) => red_or(
+            crate::package_dirs(scan_config, head_tree.paths(), |path| {
+                Ok(head_tree.blob(path, ctx.batch)?.is_some())
+            })
+            .and_then(|packages| {
+                crate::scan_files(
+                    scan_config,
+                    diff.diagnostics,
+                    head_tree.paths(),
+                    &packages,
+                    &mut *ctx.batch,
+                    |batch| head_tree.repository_paths(batch),
+                    |batch, path| {
+                        head_tree
+                            .blob(path, batch)?
+                            .filter(|id| !delta.skipped_blobs.contains(id))
+                            .map(|id| batch.read(id))
+                            .transpose()
+                    },
+                )
+            }),
+        )?,
         Err(e) => Err(e),
     };
     let removals = diff.removals;
@@ -313,7 +330,7 @@ fn write_verdict(result: Verdict, out: &mut impl Write) -> io::Result<State> {
         } else {
             format!("; waiting ({waiting})")
         };
-        writeln!(out, "blackhole ci: red ({red}){pending}")?;
+        writeln!(out, "{RED}{red}){pending}")?;
         State::Red
     } else if !waiting.is_empty() {
         writeln!(

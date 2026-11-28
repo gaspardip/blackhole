@@ -23,7 +23,7 @@ pub(crate) fn command() -> Command {
     ]);
     command
 }
-fn failure(status: ExitStatus, stderr: &[u8]) -> io::Error {
+pub(crate) fn failure(status: ExitStatus, stderr: &[u8]) -> io::Error {
     // Only a signal sent from outside (HUP, INT, KILL, TERM) means git never judged; a crash could come from what it read.
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {

@@ -4,6 +4,7 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
+    time::Duration,
 };
 
 #[derive(Parser)]
@@ -45,6 +46,12 @@ enum Action {
     },
     Check {
         paths: Vec<PathBuf>,
+    },
+    /// Opens a draft pull request of forgeries and reports which ones the blackhole check stopped.
+    Canary {
+        /// Seconds to wait for the blackhole check.
+        #[arg(long, default_value_t = 1200)]
+        timeout: u64,
     },
 }
 
@@ -96,16 +103,14 @@ fn main() -> ExitCode {
     };
     let ci = matches!(command, Action::Ci { .. });
     let result = match command {
-        Action::Init => {
-            return init::run(&mut out).map_or_else(
-                |e| {
-                    let _ = writeln!(io::stderr().lock(), "blackhole: {e}");
-                    ExitCode::from(2)
-                },
-                |()| ExitCode::SUCCESS,
-            );
-        }
+        Action::Init => return report(init::run(&mut out)),
         Action::Hook { event } => return hooks::run(event),
+        Action::Canary { timeout } => {
+            return report(blackhole_check::canary::run(
+                Duration::from_secs(timeout),
+                &mut out,
+            ));
+        }
         Action::Check { paths } => blackhole_check::check(&paths, &mut out).map(u8::from),
         Action::Object {
             rule,
@@ -161,4 +166,15 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(code)
+}
+
+// Init and the canary print their own result; any error they return is a usage failure.
+fn report(result: io::Result<u8>) -> ExitCode {
+    result.map_or_else(
+        |e| {
+            let _ = writeln!(io::stderr().lock(), "blackhole: {e}");
+            ExitCode::from(2)
+        },
+        ExitCode::from,
+    )
 }

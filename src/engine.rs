@@ -1,7 +1,8 @@
 pub use crate::packs::boundary::RepoCtx;
 use crate::{
+    config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::boundary::{Reader, RepositoryPaths},
+    packs::boundary::{Import, Reader, RepositoryPaths},
     verdict::Change,
 };
 use globset::GlobSet;
@@ -14,7 +15,13 @@ use oxc::{
     span::SourceType,
     syntax::{line_terminator::is_line_terminator, node::NodeId},
 };
-use std::{cell::Cell, collections::BTreeMap, io, num::NonZeroUsize, path::Path};
+use std::{
+    cell::{Cell, OnceCell},
+    collections::{BTreeMap, BTreeSet},
+    io,
+    num::NonZeroUsize,
+    path::Path,
+};
 
 pub enum Family {
     Judge,
@@ -46,6 +53,7 @@ pub enum Run {
     Ts(fn(&TsCtx<'_>, &mut Findings)),
     TsConservative(fn(&TsCtx<'_>, &mut Findings)),
     Repo(fn(&TsCtx<'_>, &RepoCtx<'_, '_>, &mut Findings)),
+    Structure(fn(&StructureCtx<'_>, &mut Vec<String>)),
     Diff(fn(&mut DiffCtx<'_>, &mut DiffFindings) -> io::Result<()>),
     Lines(fn(&str, &str, usize, &mut Findings)),
     ParseError,
@@ -85,8 +93,32 @@ pub struct FileCtx<'a> {
     pub comments: Option<&'a [Comment]>,
 }
 
+pub struct StructureCtx<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) bytes: &'a [u8],
+    packages: &'a BTreeSet<&'a Path>,
+    work: Cell<u64>,
+}
+
+impl StructureCtx<'_> {
+    pub(crate) fn record_work(&self, steps: usize) {
+        self.work.set(self.work.get().saturating_add(steps as u64));
+    }
+
+    pub(crate) fn is_package(&self, dir: &Path) -> bool {
+        self.packages.contains(dir)
+    }
+}
+
+pub(crate) fn package_dir(path: &str) -> Option<&Path> {
+    let path = Path::new(path);
+    path.parent()
+        .filter(|_| path.file_name().is_some_and(|name| name == "package.json"))
+}
+
 pub struct TsCtx<'a> {
     work: Cell<u64>,
+    pub(crate) imports: OnceCell<Vec<Import>>,
     pub(crate) arena: &'a Allocator,
     pub(crate) resolution: crate::packs::ts::values::Resolution<'a>,
     pub path: &'a str,
@@ -186,6 +218,7 @@ pub fn registry() -> &'static [Rule] {
     &[
         crate::packs::boundary::BANNED,
         crate::packs::boundary::SIZE,
+        crate::packs::boundary::FOLDER,
         crate::packs::core::no_suppression::RULE,
         UNPARSEABLE,
         #[cfg(test)]
@@ -216,7 +249,9 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_unsafe_dictionary_type::RULE,
         crate::packs::ts::no_unsignaled_poll::RULE,
         crate::packs::ts::no_widen_then_assert::RULE,
+        crate::packs::ts::package_exports::RULE,
         crate::packs::ts::strict_msw::RULE,
+        crate::packs::ts::test_file_names::RULE,
     ]
 }
 
@@ -312,6 +347,7 @@ fn parse<'a>(
     }
     Ok(TsCtx {
         work: Cell::new(0),
+        imports: OnceCell::new(),
         arena,
         resolution: crate::packs::ts::values::Resolution::default(),
         has_module_syntax: parsed.module_record.has_module_syntax,
@@ -321,6 +357,24 @@ fn parse<'a>(
         semantic: built.semantic,
         comments: &program.comments,
     })
+}
+
+pub(crate) fn parse_dependency<T>(
+    parent: &TsCtx<'_>,
+    path: &str,
+    bytes: &[u8],
+    kind: SourceType,
+    inspect: impl FnOnce(&TsCtx<'_>) -> T,
+) -> Result<T, String> {
+    let source = Source::new(bytes);
+    let arena = Allocator::default();
+    let ts = source
+        .encoding()
+        .and_then(|()| parse(&arena, path, source.text(), kind))
+        .map_err(|(_, note)| format!("{path}: {note}"))?;
+    let result = inspect(&ts);
+    parent.take_work(usize::try_from(ts.work.get()).unwrap_or(usize::MAX));
+    Ok(result)
 }
 
 pub(crate) fn source_type(path: &str) -> Option<SourceType> {
@@ -384,7 +438,7 @@ fn collect<'r>(
                     check(ts, repository, &mut findings);
                 }
             }
-            Run::Diff(_) => (),
+            Run::Diff(_) | Run::Structure(_) => (),
         }
         hits.extend(findings.0.into_iter().map(|(at, note)| (at, rule, note)));
     }
@@ -540,16 +594,39 @@ impl Scanner<'_, '_> {
         &self,
         path: &str,
         bytes: &[u8],
+        packages: &BTreeSet<&Path>,
         result: &mut Vec<Finding>,
     ) -> std::io::Result<u64> {
-        run_file(
+        let ctx = StructureCtx {
+            path,
+            bytes,
+            packages,
+            work: Cell::new(0),
+        };
+        for rule in self.rules {
+            if let Run::Structure(check) = rule.run {
+                let mut notes = Vec::new();
+                ctx.record_work(1);
+                check(&ctx, &mut notes);
+                result.extend(notes.into_iter().map(|note| Finding {
+                    rule: rule.id,
+                    gate: rule.gate,
+                    path: path.to_owned(),
+                    line: 1,
+                    col: 1,
+                    note: Some(note),
+                }));
+            }
+        }
+        let parsed_work = run_file(
             self.rules,
             path,
             bytes,
             self.settings,
             self.repository.as_ref(),
             result,
-        )
+        )?;
+        Ok(parsed_work.saturating_add(ctx.work.get()))
     }
 
     fn unparseable(&self, path: &str, bytes: &[u8], message: String, result: &mut Vec<Finding>) {
@@ -570,13 +647,14 @@ impl Scanner<'_, '_> {
 pub(crate) fn scan<'source, S, T>(
     rules: &[Rule],
     settings: Settings,
-    bans: &[String],
+    policy: ImportPolicy<'_>,
     prepare: impl FnOnce(bool) -> (Option<Result<RepositoryPaths, String>>, Reader<'source>, S),
     check: impl FnOnce(Scanner<'_, 'source>, &Reader<'source>, S) -> T,
 ) -> T {
-    let enabled = !bans.is_empty() && rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
+    let enabled = (!policy.bans.is_empty() || !policy.folder_denies.is_empty())
+        && rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
     let (paths, reader, state) = prepare(enabled);
-    let repository = paths.map(|paths| RepoCtx::new(paths, &reader, bans));
+    let repository = paths.map(|paths| RepoCtx::new(paths, &reader, policy));
     check(
         Scanner {
             rules,
@@ -594,7 +672,7 @@ pub fn run<'a>(
     rules: &[Rule],
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
 ) -> Vec<Finding> {
-    run_configured(rules, Settings::default(), &[], files)
+    run_with_work(rules, &Config::default(), files).0
 }
 
 /// Applies configured rules to files already selected by the caller.
@@ -607,31 +685,34 @@ pub fn run_configured<'a>(
     bans: &[String],
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
 ) -> Vec<Finding> {
-    run_with_work(rules, settings, bans, files).0
+    run_with_work(rules, &Config::for_banned_imports(settings, bans), files).0
 }
 
 /// Runs configured rules and returns findings and counted work across the supplied files.
 ///
 /// # Panics
 /// Panics if a rule reports an offset past the end of its input.
-#[doc(hidden)]
 #[must_use]
 pub fn run_with_work<'a>(
     rules: &[Rule],
-    settings: Settings,
-    bans: &[String],
+    config: &Config,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
 ) -> (Vec<Finding>, u64) {
     let mut findings = Vec::new();
+    let structural = rules
+        .iter()
+        .any(|rule| matches!(rule.run, Run::Structure(_)));
     scan(
         rules,
-        settings,
-        bans,
+        config.engine_settings(),
+        config.import_policy(),
         |enabled| {
             let mut pending = files.into_iter();
             let mut inventory = Vec::new();
-            let (paths, by_name) = if enabled {
+            if enabled || structural {
                 inventory.extend(pending.by_ref());
+            }
+            let (paths, by_name) = if enabled {
                 let by_name: BTreeMap<_, _> = inventory.iter().copied().collect();
                 let paths = RepositoryPaths {
                     files: by_name
@@ -647,15 +728,22 @@ pub fn run_with_work<'a>(
             (
                 paths,
                 Reader::new(move |name| Ok(by_name.get(name).map(|bytes| bytes.to_vec()))),
-                inventory.into_iter().chain(pending),
+                (inventory, pending),
             )
         },
-        |scanner, _, files| {
+        |scanner, _, (inventory, pending)| {
             let mut work = 0u64;
-            for (path, bytes) in files {
+            let mut packages = BTreeSet::new();
+            if structural {
+                for (path, _) in &inventory {
+                    work = work.saturating_add(1);
+                    packages.extend(package_dir(path));
+                }
+            }
+            for (path, bytes) in inventory.into_iter().chain(pending) {
                 // A library caller has no verdict to withhold, so a file the machine cannot parse is a finding.
                 let counted = scanner
-                    .file(path, bytes, &mut findings)
+                    .file(path, bytes, &packages, &mut findings)
                     .unwrap_or_else(|error| {
                         scanner.unparseable(path, bytes, error.to_string(), &mut findings);
                         0

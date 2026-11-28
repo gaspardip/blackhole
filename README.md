@@ -8,12 +8,87 @@ that can be switched off, and a judge the agent cannot edit.
 
 Status: pre-release. Nothing is published yet.
 
+## Adopting blackhole
+
+Run `blackhole init` from anywhere in the checkout. It writes `blackhole.toml`,
+the first ledger, the agent hooks described below and three workflows under
+`.github/workflows/`. Init refuses to start if Git ignores any of those paths
+or an existing workflow at one of those paths differs from the generated file.
+Commit the files, open a pull request and merge it.
+Everything init writes is visible to git, so reverting that commit restores the
+repository byte for byte.
+
+The judge workflow (`blackhole.yml`) uses `pull_request_target` to judge every
+pull request from the default branch's copy of the workflow, against the tip
+of the pull request's own base branch. It installs the
+exact `@gaspardip/blackhole` version that wrote it with `--ignore-scripts`,
+checks the registry signatures and the version, fetches the head into a bare
+repository without checking it out, and reads only `contents` and
+`pull-requests`. It reports green only while, after judging, the pull request
+is open with the same base branch and head, and that branch's tip is the
+judged base. Its job posts the check
+`blackhole`. It collects reviews and reviewer permissions for `--approvals`.
+`blackhole-review.yml` relays review submissions and dismissals with no token
+permissions. `blackhole-rerun.yml` runs from the default branch and reruns the
+matching judge. The check refreshes on review events on a best-effort basis,
+and a branch rule requiring one approval of the latest push makes a dismissed
+approval block the merge natively.
+
+The last line init prints is `guarded` or `not guarded: <reason and fix>`. It
+reads GitHub through `gh` with GET calls only and checks, in this order:
+
+1. `origin` names a GitHub repository (`git config remote.origin.url`).
+2. gh is signed in (`GET user`) and can read the repository (`GET repos/{owner}/{repo}`).
+3. The default branch holds all three generated workflows
+   (`GET repos/{owner}/{repo}/contents/.github/workflows/{file}?ref={branch}`).
+4. The default branch requires pull requests and the `blackhole` check from
+   GitHub Actions, with branches up to date before merging
+   (`GET repos/{owner}/{repo}/rules/branches/{branch}`, and
+   `GET repos/{owner}/{repo}/branches/{branch}/protection` when the rulesets do
+   not already require all three).
+5. gh's account is not an admin (`permissions.admin` from step 2), cannot
+   bypass any ruleset on the branch (`current_user_can_bypass` from
+   `GET repos/{owner}/{repo}/rulesets/{id}`), and its token lists its scopes
+   without `workflow` (`X-OAuth-Scopes` from step 2).
+
+Run init signed in as the account your agent uses. It exits 0 when guarded, 1
+when a setting needs fixing and 75 when GitHub cannot be read.
+
+`blackhole canary` then proves the judge on the real repository. It pushes one
+branch with a commit per forgery (a raised ledger allowance, an edit to
+`blackhole.toml`, an edit to the objections file, a deleted test file, a
+finding, and an edit to the judge workflow), opens a draft pull request, and
+waits up to `--timeout` seconds (default 1200) for the GitHub Actions
+`blackhole` check on its head. It prints one line per forgery, closes the pull
+request and deletes the branch even when interrupted, and exits 0 only when the
+check named every forgery. A push GitHub refuses because gh's credential cannot
+change workflows counts as stopped. It exits 1 when a forgery got through and
+75 when no check finished in time.
+
+Adoption does not catch these cases:
+
+- Another workflow that runs pull request code with `checks: write` can post a
+  passing `blackhole` check under GitHub Actions. Set the repository's default
+  workflow permissions to read only; a non-admin cannot read that setting, so
+  init does not check it.
+- Classic branch protection is visible only to admins, so a branch protected
+  only that way never reads as guarded. Use a ruleset.
+- init reads only `origin` and the first 100 rules on the default branch.
+- The workflow trusts the npm registry's signature for the pinned version; it
+  embeds no hash of the package.
+- The workflow learns who wrote the change from the pull request author and
+  each commit's author and committer, which whoever pushes can set. A person
+  with write access who pushes commits under other names onto someone else's
+  pull request can then approve it.
+- The canary does not forge coverage, and its finding sits at the root, so a
+  root `exclude` lets it through. It runs your pre-push hooks. Interrupted
+  during its first push, it can leave the branch behind.
+
 ## Agent hooks
 
-Run `blackhole init` from anywhere in the checkout. It creates a root
-`blackhole.toml` if needed, records existing allowable findings in the first
-ledger, and installs project hooks for Claude Code and Codex. Rerunning it
-keeps the existing ledger. Trust the project hooks in your agent to activate
+`blackhole init` creates a root `blackhole.toml` if needed, records existing
+allowable findings in the first ledger, and installs project hooks for Claude
+Code and Codex. Rerunning it keeps the existing ledger. Trust the project hooks in your agent to activate
 them.
 
 Before an edit, `blackhole hook pre-edit` protects the ledger. After an edit,
@@ -23,7 +98,7 @@ checkout's executable `node_modules/.bin/blackhole` when available and the root
 git reports holds the nearest `.git`, and use `blackhole` from PATH otherwise.
 With neither, the hook blocks. Rerun `blackhole init` to upgrade an installed launcher.
 
-Shell edits bypass edit hooks. Set up `blackhole ci` separately to judge commits.
+Shell edits bypass edit hooks. The judge workflow judges every pull request.
 Pre-edit compares the ledger path case-insensitively, but it does not catch
 aliases of a ledger that does not exist yet on filesystems that ignore some
 Unicode characters when comparing names, such as HFS Plus. Post-edit, stop and
@@ -162,6 +237,35 @@ same tarball by installing offline with scripts disabled and running the CLI.
 After all four pass, the `distribution-<commit SHA>` workflow artifact holds
 the tested npm tarball, verified crate and `SHA256SUMS` for release.
 
+## Releasing
+
+1. Bootstrap once. Publish the first crate by hand with a short-lived
+   crates.io API token and revoke it afterward. Publish the first npm version
+   by hand while logged in. Then configure trusted publishers for both packages
+   with the repository, workflow filename `release.yml` and environment
+   `release`. Allow direct publishing for the npm trusted publisher.
+   [crates.io setup](https://crates.io/docs/trusted-publishing) ·
+   [npm setup](https://docs.npmjs.com/trusted-publishers/)
+2. Before pushing a release tag, create the GitHub `release` environment with
+   a required reviewer. The artifact scan reads the same `BANNED_NAMES`
+   repository secret as the `name-guard` workflow.
+   Use a `v*` tag ruleset to restrict creation to the maintainer and a separate ruleset to block updates and deletions for everyone.
+   Set the `release` environment deployment policy to allow only `v*` tags.
+   Turn off "Allow administrators to bypass configured protection rules" on the `release` environment.
+3. For a release candidate, set the package version in `Cargo.toml` and the
+   matching package entry in `Cargo.lock` to `X.Y.Z-rc.N`. After that commit
+   lands on `main`, tag it `vX.Y.Z-rc.N` and push the tag. The workflow
+   publishes to npm's `next` dist-tag and creates a GitHub prerelease.
+4. After that candidate's release workflow succeeds, change only those two version values to
+   `X.Y.Z`. Once the promotion commit lands on `main`, tag it `vX.Y.Z` and
+   push the tag. The workflow verifies the version-only diff from the
+   prerelease and publishes to npm's `latest` dist-tag.
+   Promotion requires a successful first attempt. If the release run needed a rerun, bump both versions to `X.Y.Z-rc.N+1`, land the commit on `main`, then tag it `vX.Y.Z-rc.N+1`.
+
+To roll back, the maintainer runs
+`npm dist-tag add @gaspardip/blackhole@<previous> latest` while logged in
+(the configured publisher only publishes) and `cargo yank` for the crate.
+
 ## Repository checks
 
 Advisory rules report findings without affecting the verdict.
@@ -182,7 +286,7 @@ selection details.
 
 `boundary/banned-imports` reports configured module names and their slash
 subpaths in TypeScript and JavaScript as advisory findings that do not change
-the verdict. Use the same `[boundaries]` table for both boundary settings.
+the verdict. Use the same `[boundaries]` table for all boundary settings.
 
 ```toml
 [boundaries]
@@ -241,11 +345,27 @@ when the judge runs without evidence.
 Pass `--findings <file>` to write the reported findings as tab-separated rule,
 escaped path and line records. The file is empty when there are no findings.
 
+`boundary/folder-imports` reports imports from a matching source file when
+a dependency matches a denied path or package name. It follows re-exports
+and reports at the import in the source folder. Findings are advisory and
+leave the verdict unchanged.
+
+```toml
+[[boundaries.folders]]
+from = "ui/**"
+deny = ["db/**", "@app/db", "@app/db/**"]
+```
+
+Globs match repository-relative paths or package specifiers. List workspace
+package names and any subpaths in `deny` to cover dependencies imported by
+name. See the [folder-imports contract](docs/contracts/boundary/folder-imports.md)
+for the supported import forms and resolution limits.
+
 ## GitHub judge
 
 Release one publishes the `blackhole judge` check from the `blackhole-judge` App
-only for pull requests targeting `main` in `gaspardip/blackhole`. Adopters run
-`blackhole ci` in their own workflow.
+only for pull requests targeting `main` in `gaspardip/blackhole`. Adopters use
+the workflow `blackhole init` writes (see [Adopting blackhole](#adopting-blackhole)).
 
 On open, reopen, head update or retarget, `judge.yml` builds `blackhole` from the
 tip of `main` when the event fired, in a job without secrets or token permissions. It fetches

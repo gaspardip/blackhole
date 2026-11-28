@@ -93,6 +93,24 @@ pub(crate) fn lock(root: &Path) -> io::Result<fs::File> {
     Ok(dir)
 }
 
+// A manifest can go away or turn into a directory between the listing and the check.
+pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::IsADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 // A link to a file is read under the link's name, or a link could hide what kind of file it is.
 pub(crate) fn read(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
     let path = root.join(name);

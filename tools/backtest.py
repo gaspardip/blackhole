@@ -127,7 +127,11 @@ def baseline(tree: Path, env: dict[str, str], binary: Path, base: str, today: st
         if validation.returncode not in (0, 1):
             raise CommandError(tree, validation)
         (tree / OBJECTIONS).unlink()
-    output = run(tree, env, binary, "init").stdout.splitlines()
+    init = run(tree, env, binary, "init", check=False)
+    output = init.stdout.splitlines()
+    # A replay tree has no GitHub origin, so init adopts it and then reports it unguarded.
+    if init.returncode and not (init.returncode == 1 and output and output[-1].startswith("not guarded: ")):
+        raise CommandError(tree, init)
     removed, restored = set(), False
     for line in output:
         action, _, path = line.partition(" ")
