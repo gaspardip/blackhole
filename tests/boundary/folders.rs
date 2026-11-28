@@ -1856,8 +1856,18 @@ fn empty_boundaries_are_rejected() {
         "[[boundaries.folders]]\nfrom='ui/**'\ndeny=[]",
         "[[boundaries.folders]]\nfrom='ui/**'\ndeny=['']",
     ] {
-        let out = judge(&[("blackhole.toml", policy)], &[], 1);
-        assert!(out.contains("empty folder boundary"), "{out}");
+        let dir = super::repository(&[("blackhole.toml", policy)], &[]);
+        let out = super::cli::check(dir.path(), &[], 1);
+        assert_eq!(
+            out.stdout,
+            b"blackhole: blackhole.toml: empty folder boundary\n"
+        );
+        // The base commit's policy is trusted, so ci cannot judge without it.
+        let out = super::cli::run(dir.path(), &["ci", "--base", "HEAD", "--head", "HEAD"], 75);
+        assert_eq!(
+            out.stdout,
+            b"blackhole ci: no verdict: blackhole.toml: empty folder boundary\n"
+        );
     }
 }
 

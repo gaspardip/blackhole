@@ -568,6 +568,21 @@ fn a_waiting_verdict_names_its_gates() {
 }
 
 #[test]
+fn policy_errors_are_red_verdicts() {
+    for log in [
+        "blackhole ci: red (configuration)\n",
+        "blackhole ci: red (unreadable); waiting (protected)\n",
+    ] {
+        let adopter = adopted();
+        finished(&adopter, "failure", log);
+        let (out, code) = canary(&adopter, &[]);
+        assert_cleaned(&adopter.fake);
+        assert_eq!(code, 1, "{out}");
+        assert!(!out.contains("did not emit a judge verdict"), "{out}");
+    }
+}
+
+#[test]
 fn a_moved_default_branch_has_no_verdict() {
     let adopter = adopted();
     finished(&adopter, "failure", "blackhole ci: red (behind)\n");

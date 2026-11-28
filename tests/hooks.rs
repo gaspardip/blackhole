@@ -1332,7 +1332,8 @@ fn coverage_keeps_a_head_blob_crash_red_and_preserves_pending_gates() {
 fn a_retry_judges_from_the_starting_directory() {
     let dir = repo();
     let root = dir.path();
-    let _ = run(root, &["init"], "", 0, false);
+    // A repository with no GitHub origin is not guarded, and init says so with exit 1.
+    let _ = run(root, &["init"], "", 1, false);
     fs::write(root.join("a.py"), "# noqa").unwrap();
     let expected = check(root, &["a.py"], 1);
     let shims = tempdir().unwrap();

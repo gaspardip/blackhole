@@ -673,14 +673,18 @@ fn ci_escapes_configuration_errors_that_spell_a_verdict() {
     commit(root);
     fs::write(
         root.join("blackhole.toml"),
-        "exclude = [\"[\\nblackhole ci: green\"]\n",
+        "[[boundaries.folders]]\nfrom = \"[\\nblackhole ci: green\"\ndeny = [\"db/**\"]\n",
     )
     .unwrap();
     commit(root);
     let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 1);
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        stdout.lines().all(|line| line != "blackhole ci: green"),
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("blackhole ci:"))
+            .count(),
+        1,
         "{stdout}"
     );
     assert!(
