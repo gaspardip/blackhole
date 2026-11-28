@@ -56,21 +56,54 @@ class ReleaseScenarios(unittest.TestCase):
             cli = root / "blackhole"
             cli.touch()
             cli.chmod(0o755)
-            for case, output, expected in (
-                (noted, "a.ts:1:1 boundary/rule [advisory] note", 0),
-                (noted, "", 1),
-                (noted, "a.ts:2:1 boundary/rule [advisory] note", 1),
-                (plain, "", 0),
-                (plain, "a.ts:1:1 boundary/rule [advisory] note", 1),
+            green = "blackhole ci: green"
+            note = "a.ts:1:1 boundary/rule [advisory] note"
+            for case, lines, expected in (
+                (noted, [note, green], 0),
+                (noted, [green], 1),
+                (noted, [note], 1),
+                (noted, ["a.ts:2:1 boundary/rule [advisory] note", green], 1),
+                (plain, [green], 0),
+                (plain, [], 1),
+                (plain, [note, green], 1),
             ):
-                with self.subTest(case=case.name, output=output):
-                    printed = f"echo '{output}'" if output else ":"
-                    cli.write_text(f"#!/bin/sh\n{printed}\nexit 0\n")
+                with self.subTest(case=case.name, lines=lines):
+                    printed = "".join(f"echo '{line}'\n" for line in lines)
+                    cli.write_text(f"#!/bin/sh\n{printed}exit 0\n")
                     only = root / "only"
                     shutil.rmtree(only, ignore_errors=True)
                     shutil.copytree(case, only / case.name)
                     done = subprocess.run(
                         [sys.executable, "-I", RUNNER, cli, only],
+                        text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual(done.returncode, expected, done.stderr)
+
+    def test_waiting_gates_follow_the_red_ones_and_wait_alone_with_exit_3(self) -> None:
+        waits = "a person with write access who wrote none of the change approves the head"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = root / "blackhole"
+            cli.touch()
+            cli.chmod(0o755)
+            for verdict, summary, code, expected in (
+                ("red protected tests", f"waiting (protected, tests): {waits}", 3, 0),
+                ("red protected", f"waiting (protected): {waits}", 1, 1),
+                ("red protected", "red (protected)", 1, 1),
+                ("red ledger protected", "red (ledger); waiting (protected)", 1, 0),
+                ("red ledger protected", "red (ledger, protected)", 1, 1),
+            ):
+                with self.subTest(verdict=verdict, summary=summary, code=code):
+                    cases = root / "cases"
+                    shutil.rmtree(cases, ignore_errors=True)
+                    case = cases / "example"
+                    for side in ("base", "head"):
+                        (case / side).mkdir(parents=True)
+                        (case / side / "file").write_text(side)
+                    (case / "expect").write_text(verdict + "\n")
+                    cli.write_text(f"#!/bin/sh\necho 'blackhole ci: {summary}'\nexit {code}\n")
+                    done = subprocess.run(
+                        [sys.executable, "-I", RUNNER, cli, cases],
                         text=True, capture_output=True, check=False,
                     )
                     self.assertEqual(done.returncode, expected, done.stderr)
