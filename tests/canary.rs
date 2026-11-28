@@ -547,6 +547,8 @@ fn malformed_red_verdicts_have_no_verdict() {
         "blackhole ci: red (ledger, protected)\n",
         "blackhole ci: red (ledger); waiting ()\n",
         "blackhole ci: red (ledger); waiting (ledger)\n",
+        "blackhole ci: red (ledger, ledger)\n",
+        "blackhole ci: waiting (protected, protected): a person with write access who wrote none of the change approves the head\n",
         "blackhole ci: waiting (tests, protected): a person with write access who wrote none of the change approves the head\n",
     ] {
         assert_no_verdict("failure", log);

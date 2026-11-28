@@ -2168,7 +2168,12 @@ fn the_judge_reports_green_only_while_the_base_tip_is_the_judged_one() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir(judged.runner.path().join("judge.git")).unwrap();
     let fake = bin.join("blackhole");
-    fs::write(&fake, "#!/bin/sh\nexit \"$FAKE_CODE\"\n").unwrap();
+    // Prints the summary the CLI prints for each exit code.
+    fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$FAKE_CODE\" = 0 ]; then echo 'blackhole ci: green'; else echo 'blackhole ci: red (findings)'; fi\nexit \"$FAKE_CODE\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     // gh answers with the pull request's state, base branch and head as the run sees them at the end.
     let shims = tempdir().unwrap();
@@ -2209,13 +2214,22 @@ fn the_judge_reports_green_only_while_the_base_tip_is_the_judged_one() {
         );
         let stdout = String::from_utf8(out.stdout.clone()).unwrap();
         assert_eq!(out.status.code(), Some(status), "{base} {pull}: {out:?}");
-        assert_eq!(
-            stdout.contains("blackhole ci: green"),
-            green,
-            "{base} {pull}: {stdout}"
-        );
-        if code == "0" && !green {
-            assert!(stdout.contains("changed while the judge ran"), "{stdout}");
+        // The canary reads the last summary line, so it must be the run's verdict.
+        let summaries: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("blackhole ci:"))
+            .collect();
+        let last = summaries.last().copied().unwrap_or("");
+        if green {
+            assert_eq!(summaries, ["blackhole ci: green"], "{stdout}");
+        } else if code == "0" {
+            assert!(
+                last.starts_with("blackhole ci: no verdict: ")
+                    && last.contains("changed while the judge ran"),
+                "{base} {pull}: {stdout}"
+            );
+        } else {
+            assert_eq!(last, "blackhole ci: red (findings)", "{stdout}");
         }
     }
 }
