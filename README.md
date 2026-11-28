@@ -242,7 +242,7 @@ selection details.
 
 `boundary/banned-imports` reports configured module names and their slash
 subpaths in TypeScript and JavaScript as advisory findings that do not change
-the verdict. Use the same `[boundaries]` table for both boundary settings.
+the verdict. Use the same `[boundaries]` table for all boundary settings.
 
 ```toml
 [boundaries]
@@ -300,6 +300,22 @@ when the judge runs without evidence.
 
 Pass `--findings <file>` to write the reported findings as tab-separated rule,
 escaped path and line records. The file is empty when there are no findings.
+
+`boundary/folder-imports` reports imports from a matching source file when
+a dependency matches a denied path or package name. It follows re-exports
+and reports at the import in the source folder. Findings are advisory and
+leave the verdict unchanged.
+
+```toml
+[[boundaries.folders]]
+from = "ui/**"
+deny = ["db/**", "@app/db", "@app/db/**"]
+```
+
+Globs match repository-relative paths or package specifiers. List workspace
+package names and any subpaths in `deny` to cover dependencies imported by
+name. See the [folder-imports contract](docs/contracts/boundary/folder-imports.md)
+for the supported import forms and resolution limits.
 
 ## GitHub judge
 
