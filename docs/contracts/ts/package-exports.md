@@ -6,7 +6,8 @@ line 1, column 1 of the manifest.
 ## Catches
 
 - A manifest the JSON decoder rejects, or a top-level value other than an object
-  (`invalid-json`, `non-object-manifest`).
+  (`invalid-json`, `non-object-manifest`). A leading UTF-8 byte order mark
+  is skipped first (`reads-manifests-that-start-with-a-byte-order-mark`).
 - An `exports` string target consisting of `*` or `*.<script extension>`
   at the package root or directly under `src`. Script extensions are
   `js`, `jsx`, `ts` and `tsx`, including their `c` or `m` prefixed forms.

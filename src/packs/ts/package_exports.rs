@@ -34,7 +34,9 @@ fn unrestricted(ctx: &StructureCtx<'_>, target: &str) -> bool {
 
 fn problem(ctx: &StructureCtx<'_>) -> Option<String> {
     ctx.record_work(ctx.bytes.len());
-    let Ok(Value::Object(manifest)) = serde_json::from_slice(ctx.bytes) else {
+    // Node and the boundary resolver accept a leading UTF-8 byte order mark.
+    let json = ctx.bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(ctx.bytes);
+    let Ok(Value::Object(manifest)) = serde_json::from_slice(json) else {
         return Some("package.json must contain a valid JSON object".into());
     };
     let mut targets = BTreeSet::new();
