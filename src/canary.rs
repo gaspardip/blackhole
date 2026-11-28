@@ -484,10 +484,11 @@ fn verdict<'a>(log: &'a str, conclusion: &str) -> Option<Vec<&'a str>> {
     }
 }
 
-// A gate list ci printed is non-empty, sorted and names only gates of its kind.
+// A gate list ci printed is non-empty, strictly sorted and names only gates of its kind.
 fn gates<'a>(list: &'a str, known: &[&str]) -> Option<Vec<&'a str>> {
     let gates: Vec<_> = list.split(", ").collect();
-    (gates.iter().all(|gate| known.contains(gate)) && gates.is_sorted()).then_some(gates)
+    (gates.iter().all(|gate| known.contains(gate)) && gates.is_sorted_by(|a, b| a < b))
+        .then_some(gates)
 }
 
 fn cleanup_process(repo: &Repo, branch: &str) -> io::Result<Child> {
