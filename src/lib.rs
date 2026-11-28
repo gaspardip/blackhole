@@ -401,7 +401,7 @@ fn scan(
     let packages = package_dirs(
         &rules.config,
         manifests.iter().map(String::as_str),
-        |name| files::is_file(&root.join(name)),
+        |name| files::is_file(&root.join(name)).map_err(|e| unreadable(name, &e)),
     )?;
     let findings = scan_files(
         &rules.config,
@@ -609,7 +609,6 @@ pub fn object(rule: String, path: String, reason: Option<&str>, renew: bool) -> 
     replace("objections", &contents)
 }
 
-/// Escapes characters that could disrupt a line of CLI output.
 /// Escapes the characters that would break a diagnostic line.
 #[must_use]
 pub fn diagnostic_text(text: &str) -> std::borrow::Cow<'_, str> {

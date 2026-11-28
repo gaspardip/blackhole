@@ -98,7 +98,7 @@ impl Verdict {
     pub(crate) fn unreadable(error: &io::Error) -> Self {
         Self {
             gates: BTreeSet::from(["unreadable"]),
-            lines: format!("{error}\n").into_bytes(),
+            lines: format!("{}\n", crate::diagnostic_text(&error.to_string())).into_bytes(),
         }
     }
 }

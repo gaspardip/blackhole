@@ -84,7 +84,7 @@ fn coverage_gate(
         Ok(()) => (),
         Err(e) => {
             verdict.gates.insert("unreadable");
-            writeln!(verdict.lines, "{e}")?;
+            writeln!(verdict.lines, "{}", crate::diagnostic_text(&e.to_string()))?;
         }
     }
     Ok(())
@@ -192,7 +192,7 @@ fn evaluate(
         verdict
             .gates
             .insert(verdict::unreadable_or(e, "configuration"));
-        writeln!(verdict.lines, "{e}")?;
+        writeln!(verdict.lines, "{}", crate::diagnostic_text(&e.to_string()))?;
     }
     if let Some((lcov, status)) = coverage_result {
         coverage_gate(&delta, status, lcov, artifacts, head, &mut verdict)?;
