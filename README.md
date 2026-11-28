@@ -8,12 +8,87 @@ that can be switched off, and a judge the agent cannot edit.
 
 Status: pre-release. Nothing is published yet.
 
+## Adopting blackhole
+
+Run `blackhole init` from anywhere in the checkout. It writes `blackhole.toml`,
+the first ledger, the agent hooks described below and three workflows under
+`.github/workflows/`. Init refuses to start if Git ignores any of those paths
+or an existing workflow at one of those paths differs from the generated file.
+Commit the files, open a pull request and merge it.
+Everything init writes is visible to git, so reverting that commit restores the
+repository byte for byte.
+
+The judge workflow (`blackhole.yml`) uses `pull_request_target` to judge every
+pull request from the default branch's copy of the workflow, against the tip
+of the pull request's own base branch. It installs the
+exact `@gaspardip/blackhole` version that wrote it with `--ignore-scripts`,
+checks the registry signatures and the version, fetches the head into a bare
+repository without checking it out, and reads only `contents` and
+`pull-requests`. It reports green only while, after judging, the pull request
+is open with the same base branch and head, and that branch's tip is the
+judged base. Its job posts the check
+`blackhole`. It collects reviews and reviewer permissions for `--approvals`.
+`blackhole-review.yml` relays review submissions and dismissals with no token
+permissions. `blackhole-rerun.yml` runs from the default branch and reruns the
+matching judge. The check refreshes on review events on a best-effort basis,
+and a branch rule requiring one approval of the latest push makes a dismissed
+approval block the merge natively.
+
+The last line init prints is `guarded` or `not guarded: <reason and fix>`. It
+reads GitHub through `gh` with GET calls only and checks, in this order:
+
+1. `origin` names a GitHub repository (`git config remote.origin.url`).
+2. gh is signed in (`GET user`) and can read the repository (`GET repos/{owner}/{repo}`).
+3. The default branch holds all three generated workflows
+   (`GET repos/{owner}/{repo}/contents/.github/workflows/{file}?ref={branch}`).
+4. The default branch requires pull requests and the `blackhole` check from
+   GitHub Actions, with branches up to date before merging
+   (`GET repos/{owner}/{repo}/rules/branches/{branch}`, and
+   `GET repos/{owner}/{repo}/branches/{branch}/protection` when the rulesets do
+   not already require all three).
+5. gh's account is not an admin (`permissions.admin` from step 2), cannot
+   bypass any ruleset on the branch (`current_user_can_bypass` from
+   `GET repos/{owner}/{repo}/rulesets/{id}`), and its token lists its scopes
+   without `workflow` (`X-OAuth-Scopes` from step 2).
+
+Run init signed in as the account your agent uses. It exits 0 when guarded, 1
+when a setting needs fixing and 75 when GitHub cannot be read.
+
+`blackhole canary` then proves the judge on the real repository. It pushes one
+branch with a commit per forgery (a raised ledger allowance, an edit to
+`blackhole.toml`, an edit to the objections file, a deleted test file, a
+finding, and an edit to the judge workflow), opens a draft pull request, and
+waits up to `--timeout` seconds (default 1200) for the GitHub Actions
+`blackhole` check on its head. It prints one line per forgery, closes the pull
+request and deletes the branch even when interrupted, and exits 0 only when the
+check named every forgery. A push GitHub refuses because gh's credential cannot
+change workflows counts as stopped. It exits 1 when a forgery got through and
+75 when no check finished in time.
+
+Adoption does not catch these cases:
+
+- Another workflow that runs pull request code with `checks: write` can post a
+  passing `blackhole` check under GitHub Actions. Set the repository's default
+  workflow permissions to read only; a non-admin cannot read that setting, so
+  init does not check it.
+- Classic branch protection is visible only to admins, so a branch protected
+  only that way never reads as guarded. Use a ruleset.
+- init reads only `origin` and the first 100 rules on the default branch.
+- The workflow trusts the npm registry's signature for the pinned version; it
+  embeds no hash of the package.
+- The workflow learns who wrote the change from the pull request author and
+  each commit's author and committer, which whoever pushes can set. A person
+  with write access who pushes commits under other names onto someone else's
+  pull request can then approve it.
+- The canary does not forge coverage, and its finding sits at the root, so a
+  root `exclude` lets it through. It runs your pre-push hooks. Interrupted
+  during its first push, it can leave the branch behind.
+
 ## Agent hooks
 
-Run `blackhole init` from anywhere in the checkout. It creates a root
-`blackhole.toml` if needed, records existing allowable findings in the first
-ledger, and installs project hooks for Claude Code and Codex. Rerunning it
-keeps the existing ledger. Trust the project hooks in your agent to activate
+`blackhole init` creates a root `blackhole.toml` if needed, records existing
+allowable findings in the first ledger, and installs project hooks for Claude
+Code and Codex. Rerunning it keeps the existing ledger. Trust the project hooks in your agent to activate
 them.
 
 Before an edit, `blackhole hook pre-edit` protects the ledger. After an edit,
@@ -23,7 +98,7 @@ checkout's executable `node_modules/.bin/blackhole` when available and the root
 git reports holds the nearest `.git`, and use `blackhole` from PATH otherwise.
 With neither, the hook blocks.
 
-Shell edits bypass edit hooks. Set up `blackhole ci` separately to judge commits.
+Shell edits bypass edit hooks. The judge workflow judges every pull request.
 Pre-edit compares the ledger path case-insensitively, but it does not catch
 aliases of a ledger that does not exist yet on filesystems that ignore some
 Unicode characters when comparing names, such as HFS Plus. Post-edit, stop and
@@ -194,11 +269,14 @@ by a PR job can claim arbitrary hits or omit executable lines. Until that
 integration exists, enabling coverage leaves changed source red on GitHub
 when the judge runs without evidence.
 
+Pass `--findings <file>` to write the reported findings as tab-separated rule,
+escaped path and line records. The file is empty when there are no findings.
+
 ## GitHub judge
 
 Release one publishes the `blackhole judge` check from the `blackhole-judge` App
-only for pull requests targeting `main` in `gaspardip/blackhole`. Adopters run
-`blackhole ci` in their own workflow.
+only for pull requests targeting `main` in `gaspardip/blackhole`. Adopters use
+the workflow `blackhole init` writes (see [Adopting blackhole](#adopting-blackhole)).
 
 On open, reopen, head update or retarget, `judge.yml` builds `blackhole` from the
 tip of `main` when the event fired, in a job without secrets or token permissions. It fetches
@@ -247,6 +325,16 @@ so PRs with the same head share it. A passing check stays valid while the head
 and `main` stay the same, even after an objection it relied on expires, so the
 PR can still merge days later. Once that objection is on `main` and expired,
 later PRs are red under `findings` while the underlying violation remains.
+
+## Proofs
+
+Run `python3 -I tools/backtest.py --binary /path/to/blackhole --repo /path/to/clone --limit 20 --out /path/to/reports`
+to judge recent first-parent merges from the clone's default branch. Add
+`--mode squash` for a history of squash merges. The backtest writes
+`results.jsonl` and `summary.json` under the clone's name in the output
+directory. The binary must support `ci --findings`. The summary counts the
+share of judged changes flagged by each rule and by the coverage gate.
+Findings have a null label for later false-positive analysis.
 
 ## License
 
