@@ -665,6 +665,30 @@ fn ci_gate_lines_escape_paths_that_spell_other_lines() {
     );
 }
 
+#[test]
+fn ci_escapes_configuration_errors_that_spell_a_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    fs::write(
+        root.join("blackhole.toml"),
+        "exclude = [\"[\\nblackhole ci: green\"]\n",
+    )
+    .unwrap();
+    commit(root);
+    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 1);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.lines().all(|line| line != "blackhole ci: green"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("blackhole ci: red (configuration); waiting (protected)\n"),
+        "{stdout}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn ci_writes_only_findings_to_the_requested_file() {
