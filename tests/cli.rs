@@ -163,7 +163,13 @@ fn path_filters_use_directory_components() {
 
 #[test]
 fn outside_repository() {
-    check(tempdir().unwrap().path(), &[], 2);
+    // The default temporary directory can sit under a stray `.git`, which is red, not outside a checkout.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let out = check(dir.path(), &[], 2);
+    assert!(
+        out.stderr
+            .starts_with(b"blackhole: not inside a git checkout")
+    );
 }
 
 #[cfg(unix)]
@@ -172,13 +178,13 @@ fn invalid_path_is_an_error() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let dir = repo();
     fs::write(dir.path().join(OsStr::from_bytes(b"bad\xff")), "").unwrap();
-    let message = check(dir.path(), &[], 2).stderr;
+    let message = check(dir.path(), &[], 1).stdout;
     assert_eq!(message, b"blackhole: path is not valid UTF-8: bad\\xff\n");
 }
 
 const HEADER: &str = "blackhole-ledger 1\n";
 const RULE: &str = "core/no-suppression";
-const MISMATCH: &[u8] = b"blackhole: checkout root mismatch\n";
+const MISMATCH: &[u8] = b"blackhole: checkout root mismatch: ";
 
 fn baseline(dir: &Path, rows: &[(&str, usize)]) -> Vec<u8> {
     fs::create_dir_all(dir.join(".blackhole")).unwrap();
@@ -506,10 +512,10 @@ fn invalid_baseline() {
     baseline(root, &[]);
     let path = root.join(".blackhole/ledger");
     fs::write(&path, b"invalid").unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
 }
 
 #[cfg(unix)]
@@ -520,7 +526,7 @@ fn symlink_baseline() {
     fs::create_dir(root.join(".blackhole")).unwrap();
     fs::write(root.join("target"), HEADER).unwrap();
     std::os::unix::fs::symlink("../target", root.join(".blackhole/ledger")).unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
 }
 
 #[cfg(unix)]
@@ -532,8 +538,8 @@ fn symlinked_ledger_directory() {
     let outside = baseline(other.path(), &[("a.py", 2)]);
     std::os::unix::fs::symlink(other.path().join(".blackhole"), root.join(".blackhole")).unwrap();
     fs::write(root.join("a.py"), "#noqa").unwrap();
-    check(root, &[], 2);
-    run(root, &["ledger"], 2);
+    check(root, &[], 1);
+    run(root, &["ledger"], 1);
     assert_eq!(
         fs::read(other.path().join(".blackhole/ledger")).unwrap(),
         outside
@@ -559,7 +565,8 @@ fn root_config_controls_check_and_ledger() {
 fn unknown_config_key_is_an_error() {
     let dir = repo();
     fs::write(dir.path().join("blackhole.toml"), "excludes = []").unwrap();
-    check(dir.path(), &[], 2);
+    let out = check(dir.path(), &[], 1);
+    assert!(out.stdout.starts_with(b"blackhole: blackhole.toml: "));
 }
 
 #[test]
@@ -568,7 +575,7 @@ fn lcov_requires_a_repository_relative_path() {
     let config = dir.path().join("blackhole.toml");
     for path in ["", "../report", "/tmp/report", "C:/tmp/report", "D:report"] {
         fs::write(&config, format!("[coverage]\nlcov = {path:?}")).unwrap();
-        check(dir.path(), &[], 2);
+        check(dir.path(), &[], 1);
     }
     fs::write(config, "[coverage]\nlcov = './reports/lcov.info'").unwrap();
     check(dir.path(), &[], 0);
@@ -609,14 +616,14 @@ fn objection_commands_and_shrink() {
     fs::write(&path, format!("{RULE}\tbad.py\t1\t2000-01-01\t-\treason\n")).unwrap();
     check(root, &[], 1);
     fs::write(path, "invalid").unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
 }
 
 #[test]
 fn ci_uses_commits_and_preserves_dirty_index_and_tree() {
     let dir = repo();
     let root = dir.path();
-    run(root, &["ci", "--base", "1234", "--head", "abcd"], 2);
+    run(root, &["ci", "--base", "1234", "--head", "abcd"], 75);
     fs::write(root.join("a.py"), "pass").unwrap();
     commit(root);
     fs::write(root.join("a.py"), "# noqa staged").unwrap();
@@ -625,7 +632,7 @@ fn ci_uses_commits_and_preserves_dirty_index_and_tree() {
     let index = fs::read(root.join(".git/index")).unwrap();
     assert_eq!(
         run(root, &["ci", "--base", "HEAD", "--head", "HEAD"], 0).stdout,
-        b""
+        b"blackhole ci: green\n"
     );
     assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
     let other = repo();
@@ -650,11 +657,39 @@ fn ci_gate_lines_escape_paths_that_spell_other_lines() {
     fs::create_dir_all(forged.parent().unwrap()).unwrap();
     fs::write(forged, "").unwrap();
     commit(root);
-    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 1);
+    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 3);
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(
         stdout,
-        "protected: .github/x\\nb.py:1:1 core/no-suppression forged: a person has to approve this change\nblackhole ci: red (protected)\n"
+        "protected: .github/x\\nb.py:1:1 core/no-suppression forged: a person has to approve this change\nblackhole ci: waiting (protected): a person with write access who wrote none of the change approves the head\n"
+    );
+}
+
+#[test]
+fn ci_escapes_configuration_errors_that_spell_a_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    fs::write(
+        root.join("blackhole.toml"),
+        "[[boundaries.folders]]\nfrom = \"[\\nblackhole ci: green\"\ndeny = [\"db/**\"]\n",
+    )
+    .unwrap();
+    commit(root);
+    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 1);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("blackhole ci:"))
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("blackhole ci: red (configuration); waiting (protected)\n"),
+        "{stdout}"
     );
 }
 
@@ -785,7 +820,7 @@ fn malformed_head_objection_identifies_key_and_discards_all_allowances() {
     );
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains(&format!("objection: {RULE} b.py:")));
-    assert!(stdout.ends_with("blackhole ci: red (findings, objections, protected)\n"));
+    assert!(stdout.ends_with("blackhole ci: red (findings, objections); waiting (protected)\n"));
 }
 
 #[test]
@@ -834,7 +869,12 @@ fn ci_reads_a_link_the_way_a_checkout_does() {
     ] {
         symlink(target, root.join("loop.py")).unwrap();
         commit(root);
-        run(root, &ci, 2);
+        let out = String::from_utf8(run(root, &ci, 1).stdout).unwrap();
+        assert!(
+            out.starts_with("loop.py: link target is not in the commit")
+                && out.ends_with("\nblackhole ci: red (unreadable)\n"),
+            "{target}: {out}"
+        );
         fs::remove_file(root.join("loop.py")).unwrap();
     }
 }
@@ -849,7 +889,7 @@ fn objections_refuse_a_linked_directory() {
     let row = format!("{RULE}\tbad.py\t1\t2026-01-01\t-\treason\n");
     fs::write(&outside, &row).unwrap();
     std::os::unix::fs::symlink(other.path(), root.join(".blackhole")).unwrap();
-    run(root, &["object", "--renew", RULE, "bad.py"], 2);
+    run(root, &["object", "--renew", RULE, "bad.py"], 1);
     assert_eq!(fs::read_to_string(&outside).unwrap(), row);
 }
 
@@ -889,14 +929,14 @@ fn parse_errors_cannot_be_banked_or_objected_to() {
         "blackhole-ledger 1\ncore/unparseable\t1\tbad.ts\n",
     )
     .unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
     fs::remove_file(policy.join("ledger")).unwrap();
     fs::write(
         policy.join("objections"),
         "core/unparseable\tbad.ts\t1\t2026-01-01\t-\tbroken\n",
     )
     .unwrap();
-    check(root, &[], 2);
+    check(root, &[], 1);
 }
 
 const RUNNER_CASES: &[(&str, &str, &str)] = &[
@@ -1225,9 +1265,9 @@ fn mismatched_root_is_rejected_before_locking() {
             .unwrap();
         wait_for_exit(&mut child);
         let out = child.wait_with_output().unwrap();
-        assert_eq!(out.status.code(), Some(2));
-        assert_eq!(out.stdout, b"");
-        assert_eq!(out.stderr, MISMATCH);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.starts_with(MISMATCH), "{out:?}");
+        assert_eq!(out.stderr, b"");
         assert_eq!(
             fs::read(main.path().join(".blackhole/ledger")).unwrap(),
             before
@@ -1249,13 +1289,13 @@ fn configured_worktree_must_resolve_to_the_checkout() {
     // Git walks past an entry named `.git` that is no repository; the root it then answers is not the nearest.
     let stray = root.join("stray");
     fs::create_dir_all(stray.join(".git")).unwrap();
-    assert_eq!(check(&stray, &[], 2).stderr, MISMATCH);
+    assert!(check(&stray, &[], 1).stdout.starts_with(MISMATCH));
     // A relative value is read from the git directory, so this one names the checkout itself.
     git(root, &["config", "core.worktree", ".."]);
     assert_eq!(check(&sub, &[], 1).stdout, expected);
     for value in [other.path().to_str().unwrap(), sub.to_str().unwrap(), "."] {
         git(root, &["config", "core.worktree", value]);
-        assert_eq!(check(root, &[], 2).stderr, MISMATCH);
+        assert!(check(root, &[], 1).stdout.starts_with(MISMATCH));
         assert_eq!(names(other.path()), [".git"]);
     }
 }
@@ -1317,7 +1357,8 @@ fn a_missing_object_is_not_fetched() {
     );
     assert!(!fetched.status.success());
     fs::remove_file(&marker).unwrap();
-    run(root, &["ci", "--base", &missing, "--head", "HEAD"], 2);
+    let out = run(root, &["ci", "--base", &missing, "--head", "HEAD"], 75);
+    assert!(out.stdout.starts_with(b"blackhole ci: no verdict: "));
     assert!(!marker.exists());
 }
 
@@ -1349,5 +1390,326 @@ fn ci_accepts_a_repaired_test_symlink() {
     .unwrap();
     commit(root);
     let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 0);
+    assert_eq!(out.stdout, b"blackhole ci: green\n");
+}
+
+#[test]
+fn check_exit_codes_name_the_verdict_state() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    check(root, &[], 0);
+    let usage = check(root, &["missing.py"], 2).stderr;
+    assert!(usage.starts_with(b"blackhole: no files match "));
+    fs::write(root.join("a.py"), "#noqa").unwrap();
+    check(root, &[], 1);
+    let empty = tempdir().unwrap();
+    let out = command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .env("PATH", empty.path())
+        .arg("check")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+    assert!(
+        out.stderr
+            .starts_with(b"blackhole: no verdict: cannot run git: ")
+    );
+}
+
+#[test]
+fn ci_last_line_names_the_verdict_state() {
+    const WAITING: &str =
+        "a person with write access who wrote none of the change approves the head";
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    fs::write(root.join("blackhole.toml"), "exclude = []\n").unwrap();
+    commit(root);
+    fs::write(root.join("bad.py"), "#noqa").unwrap();
+    commit(root);
+    let ci = |base: &str, head: &str, code| {
+        let out = run(root, &["ci", "--base", base, "--head", head], code);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(ci("HEAD~2", "HEAD~2", 0), "blackhole ci: green\n");
+    assert!(
+        ci("HEAD~2", "HEAD~", 3)
+            .ends_with(&format!("blackhole ci: waiting (protected): {WAITING}\n"))
+    );
+    assert!(ci("HEAD~", "HEAD", 1).ends_with("blackhole ci: red (findings)\n"));
+    assert!(
+        ci("HEAD~2", "HEAD", 1).ends_with("blackhole ci: red (findings); waiting (protected)\n")
+    );
+    let missing = "1".repeat(40);
+    let cause = ci(&missing, "HEAD", 75);
+    assert!(cause.starts_with("blackhole ci: no verdict: "), "{cause}");
+    assert_eq!(cause.lines().count(), 1);
+    let approvals = root.join("approvals.json");
+    fs::write(&approvals, "{").unwrap();
+    let args = ["ci", "--base", "HEAD", "--head", "HEAD", "--approvals"];
+    run(
+        root,
+        &[&args[..], &[approvals.to_str().unwrap()]].concat(),
+        2,
+    );
+}
+
+fn rev(root: &Path) -> String {
+    String::from_utf8(git_output(root, &["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn ci_line(root: &Path, base: &str, code: i32) -> String {
+    let out = run(root, &["ci", "--base", base, "--head", "HEAD"], code);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    stdout.lines().last().unwrap_or_default().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_empties_the_findings_file_on_an_early_red_verdict() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::write(root.join(OsStr::from_bytes(b"bad\xff.py")), "").unwrap();
+    commit(root);
+    let output = tempdir().unwrap();
+    let file = output.path().join("findings.tsv");
+    fs::write(&file, "core/no-suppression\tstale.py\t1\n").unwrap();
+    let out = run(
+        root,
+        &[
+            "ci",
+            "--base",
+            &base,
+            "--head",
+            "HEAD",
+            "--findings",
+            file.to_str().unwrap(),
+        ],
+        1,
+    );
+    assert!(
+        out.stdout.ends_with(b"blackhole ci: red (unreadable)\n"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
+}
+
+#[test]
+fn ci_judges_the_policy_directory_entry() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    // Local check refuses a `.blackhole` that is not a directory, so the judge must too.
+    fs::write(root.join(".blackhole"), "anything\n").unwrap();
+    commit(root);
+    assert_eq!(ci_line(root, &base, 1), "blackhole ci: red (unreadable)");
+    let broken = rev(root);
+    fs::remove_file(root.join(".blackhole")).unwrap();
+    fs::create_dir(root.join(".blackhole")).unwrap();
+    fs::write(root.join(".blackhole/ledger"), "blackhole-ledger 1\n").unwrap();
+    commit(root);
+    assert!(ci_line(root, &broken, 75).starts_with("blackhole ci: no verdict: "));
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_classifies_policy_entries_at_their_source() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::create_dir(root.join(".blackhole")).unwrap();
+    symlink("../a.py", root.join(".blackhole/ledger")).unwrap();
+    commit(root);
+    assert_eq!(
+        ci_line(root, &base, 1),
+        "blackhole ci: red (unreadable); waiting (protected)"
+    );
+    fs::remove_file(root.join(".blackhole/ledger")).unwrap();
+    fs::create_dir(root.join(".blackhole/objections")).unwrap();
+    fs::write(root.join(".blackhole/objections/x"), "").unwrap();
+    commit(root);
+    assert_eq!(
+        ci_line(root, &base, 1),
+        "blackhole ci: red (unreadable); waiting (protected)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_validates_head_policy_before_approval() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::write(root.join("blackhole.toml"), "broken = [").unwrap();
+    commit(root);
+    let out = run(root, &["ci", "--base", &base, "--head", "HEAD"], 1);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("blackhole.toml: unclosed array")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("\nblackhole ci: red (configuration); waiting (protected)\n"),
+        "{stdout}"
+    );
+    // A file the judge cannot read leaves the approval it can still name.
+    fs::remove_file(root.join("blackhole.toml")).unwrap();
+    fs::create_dir(root.join(".github")).unwrap();
+    fs::write(root.join(".github/x.yml"), "on: push\n").unwrap();
+    std::os::unix::fs::symlink("loop.py", root.join("loop.py")).unwrap();
+    commit(root);
+    assert_eq!(
+        ci_line(root, &base, 1),
+        "blackhole ci: red (unreadable); waiting (protected)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_coverage_reads_head_sources_strictly_and_base_sources_historically() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(
+        root.join("blackhole.toml"),
+        "[coverage]\nlcov = \"reports/lcov.info\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("real")).unwrap();
+    fs::write(root.join("real/x.txt"), "").unwrap();
+    symlink("nowhere", root.join("a.py")).unwrap();
+    commit(root);
+    let base = rev(root);
+    // A head that repairs an old dangling link is judged on its new file.
+    fs::remove_file(root.join("a.py")).unwrap();
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    commit(root);
+    assert_eq!(ci_line(root, &base, 1), "blackhole ci: red (coverage)");
+    symlink("real", root.join("b.py")).unwrap();
+    commit(root);
+    assert_eq!(ci_line(root, &base, 1), "blackhole ci: red (unreadable)");
+}
+
+#[test]
+fn ci_inputs_keep_usage_and_outages_apart() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("blackhole.toml"), "exclude = [\"a\\n[\"]\n").unwrap();
+    commit(root);
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    // A cause that spans lines must not break the verdict line.
+    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 75);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.starts_with("blackhole ci: no verdict: ") && stdout.lines().count() == 1,
+        "{stdout:?}"
+    );
+    let missing = root.join("missing/approvals.json");
+    let out = run(
+        root,
+        &[
+            "ci",
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--approvals",
+            missing.to_str().unwrap(),
+        ],
+        2,
+    );
     assert_eq!(out.stdout, b"");
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_keeps_test_removals_found_before_a_red_failure() {
+    let dir = repo();
+    let root = dir.path();
+    let test = "test('x', () => { expect(1).toBe(1); });\n";
+    fs::write(root.join("a.test.ts"), test).unwrap();
+    fs::write(root.join("b.test.ts"), test).unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::remove_file(root.join("a.test.ts")).unwrap();
+    fs::remove_file(root.join("b.test.ts")).unwrap();
+    std::os::unix::fs::symlink("b.test.ts", root.join("b.test.ts")).unwrap();
+    commit(root);
+    assert_eq!(
+        ci_line(root, &base, 1),
+        "blackhole ci: red (unreadable); waiting (tests)"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_refuses_a_source_link_to_a_directory() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    commit(root);
+    let base = rev(root);
+    fs::create_dir(root.join("real")).unwrap();
+    fs::write(root.join("real/x.txt"), "").unwrap();
+    // A link without a source name still points at a directory the way a checkout does.
+    std::os::unix::fs::symlink("real", root.join("dir")).unwrap();
+    commit(root);
+    assert_eq!(ci_line(root, &base, 0), "blackhole ci: green");
+    std::os::unix::fs::symlink("real", root.join("b.py")).unwrap();
+    commit(root);
+    let out = run(root, &["ci", "--base", &base, "--head", "HEAD"], 1);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        stdout.starts_with("b.py: ") && stdout.ends_with("\nblackhole ci: red (unreadable)\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn ci_refuses_a_gitlink_at_a_source_path() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    commit(root);
+    let base = rev(root);
+    for (path, status, verdict) in [
+        ("vendor", 0, "blackhole ci: green"),
+        ("x.py", 1, "blackhole ci: red (unreadable)"),
+    ] {
+        git(
+            root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{base},{path}"),
+            ],
+        );
+        common::git(root, &["commit", "-qm", "gitlink"]).unwrap();
+        let out = run(root, &["ci", "--base", &base, "--head", "HEAD"], status);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.lines().last(), Some(verdict), "{stdout}");
+        if status == 1 {
+            assert!(stdout.starts_with("x.py: "), "{stdout}");
+        }
+    }
 }

@@ -1,12 +1,12 @@
 mod lcov;
 
 use crate::{
+    engine::DiffCtx,
     files,
-    git::{self, Batch, Tree},
-    verdict::{Change, Kind},
+    git::{self, Batch},
+    verdict::Kind,
 };
-use globset::GlobSet;
-use std::{fs, io, ops::Range, path::Path};
+use std::{collections::HashSet, fs, io, ops::Range, path::Path};
 
 pub(crate) fn relative_path(value: &str) -> Option<&str> {
     let path = value.strip_prefix("./").unwrap_or(value);
@@ -14,10 +14,17 @@ pub(crate) fn relative_path(value: &str) -> Option<&str> {
     (!drive && !crate::ledger::invalid_path(path)).then_some(path)
 }
 
-pub(crate) struct Changed<'a> {
+struct Changed<'a> {
     path: &'a str,
     lines: usize,
     hunks: Vec<Range<usize>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Delta<'a> {
+    lines: Vec<Changed<'a>>,
+    pub(crate) oversized: Vec<&'a str>,
+    pub(crate) skipped_blobs: HashSet<&'a str>,
 }
 
 const EXTENSIONS: &[&str] = &[
@@ -26,6 +33,12 @@ const EXTENSIONS: &[&str] = &[
     "mm", "swift", "php", "sh", "bash", "dash", "ksh", "scala", "lua", "dart", "r", "ex", "exs",
     "erl", "clj", "groovy", "pl", "pm",
 ];
+
+pub(crate) fn source_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+}
 
 fn source(path: &str, bytes: &[u8]) -> bool {
     let path = path.to_ascii_lowercase();
@@ -39,7 +52,12 @@ fn source(path: &str, bytes: &[u8]) -> bool {
         || (ext == "py" && (stem.starts_with("test_") || stem.ends_with("_test")))
         || (ext == "rb" && (stem.ends_with("_spec") || stem.ends_with("_test")));
     let declaration = matches!(ext, "ts" | "cts" | "mts") && suffix == Some("d");
-    !test && !declaration && (EXTENSIONS.contains(&ext) || bytes.starts_with(b"#!"))
+    !test && !declaration && (source_name(&path) || bytes.starts_with(b"#!"))
+}
+
+fn fits_text_diff(old_size: usize, new_size: usize) -> bool {
+    // Git's xdi_diff checks MAX_XDIFF_SIZE from xdiff-interface.h for each input.
+    old_size.max(new_size) <= 1023 * 1024 * 1024
 }
 
 fn hunks(old: &str, new: &str) -> io::Result<Vec<Range<usize>>> {
@@ -83,40 +101,47 @@ fn hunks(old: &str, new: &str) -> io::Result<Vec<Range<usize>>> {
 }
 
 fn source_blob<'a>(
-    tree: &'a Tree,
+    id: Option<&'a str>,
     path: &str,
     batch: &mut Batch,
-) -> io::Result<Option<(&'a str, Vec<u8>)>> {
-    let Some(id) = tree.blob(path, batch)? else {
+) -> io::Result<Option<(&'a str, usize)>> {
+    let Some(id) = id.filter(|_| source(path, b"#!")) else {
         return Ok(None);
     };
-    let bytes = batch.read(id)?;
-    Ok(source(path, &bytes).then_some((id, bytes)))
+    let size = batch.size(id)?;
+    let covered = source(path, &[])
+        || if fits_text_diff(size, 0) {
+            batch.read(id)?.starts_with(b"#!")
+        } else {
+            git::shebang(id)?
+        };
+    Ok(covered.then_some((id, size)))
 }
 
-pub(crate) fn changed<'a>(
-    changes: &'a [Change],
-    excludes: &GlobSet,
-    base: &Tree,
-    head: &Tree,
-    batch: &mut Batch,
-) -> io::Result<Vec<Changed<'a>>> {
-    let mut delta = Vec::new();
-    for change in changes {
+pub(crate) fn changed<'a>(ctx: &mut DiffCtx<'a>, delta: &mut Delta<'a>) -> io::Result<()> {
+    let DiffCtx {
+        changes,
+        base_excludes: excludes,
+        base,
+        head,
+        batch,
+        ..
+    } = ctx;
+    for change in *changes {
         let path = change.path.as_str();
         if matches!(change.kind, Kind::Deleted) || excludes.is_match(path) {
             continue;
         }
-        let Some((new, bytes)) = source_blob(head, path, batch)? else {
+        let Some((new, new_size)) = source_blob(head.blob(path, batch)?, path, batch)? else {
             if source(path, &[]) {
-                return Err(io::Error::other(format!(
-                    "coverage: {path:?} has no source blob"
+                return Err(crate::red(format!(
+                    "coverage: {} has no source blob; make it a regular file",
+                    crate::diagnostic_text(path)
                 )));
             }
             continue;
         };
-        let lines = bytes.split_inclusive(|&b| b == b'\n').count();
-        if lines == 0 {
+        if new_size == 0 {
             continue;
         }
         let old_path = match &change.kind {
@@ -126,26 +151,40 @@ pub(crate) fn changed<'a>(
         let old = if excludes.is_match(old_path) {
             None
         } else {
-            source_blob(base, old_path, batch)?.map(|(id, _)| id)
+            source_blob(base.historical_blob(old_path, batch)?, old_path, batch)?
         };
+        if old.is_some_and(|(id, _)| id == new) {
+            continue;
+        }
+        // An added file needs no text diff, so git's limit applies only to a comparison of two blobs.
+        if old.is_some_and(|(_, old_size)| !fits_text_diff(old_size, new_size)) {
+            delta.oversized.push(path);
+            if !fits_text_diff(0, new_size) {
+                delta.skipped_blobs.insert(new);
+            }
+            continue;
+        }
+        let lines = batch.read(new)?.split_inclusive(|&b| b == b'\n').count();
         let hunks = match old {
-            Some(id) if id == new => continue,
-            Some(id) => hunks(id, new)?,
+            Some((id, _)) => hunks(id, new)?,
             None => std::iter::once(1..lines + 1).collect(),
         };
         if !hunks.is_empty() {
-            delta.push(Changed { path, lines, hunks });
+            delta.lines.push(Changed { path, lines, hunks });
         }
     }
-    Ok(delta)
+    Ok(())
 }
 
 pub(crate) fn check(
-    delta: &[Changed<'_>],
+    delta: &Delta<'_>,
     artifacts: Option<&Path>,
     head: &str,
     lcov: &str,
 ) -> io::Result<()> {
+    if delta.lines.is_empty() {
+        return Ok(());
+    }
     let root = fs::canonicalize(artifacts.ok_or_else(|| {
         io::Error::other("trusted report missing; supply --coverage-dir for this head")
     })?)?;
@@ -164,7 +203,7 @@ pub(crate) fn check(
     }
     let bytes = files::policy(&path)?.ok_or_else(|| io::Error::other("missing LCOV file"))?;
     let report = lcov::parse(std::str::from_utf8(&bytes).map_err(io::Error::other)?)?;
-    for file in delta {
+    for file in &delta.lines {
         let records = report
             .get(file.path)
             .ok_or_else(|| io::Error::other(format!("missing LCOV record for {:?}", file.path)))?;
@@ -187,4 +226,12 @@ pub(crate) fn check(
         }
     }
     Ok(())
+}
+
+#[test]
+fn both_blobs_must_fit_gits_text_diff_limit() {
+    let limit = 1_072_693_248;
+    assert!(fits_text_diff(limit, limit));
+    assert!(!fits_text_diff(limit + 1, 0), "oversize base blob");
+    assert!(!fits_text_diff(0, limit + 1), "oversize head blob");
 }

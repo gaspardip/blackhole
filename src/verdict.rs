@@ -79,7 +79,7 @@ pub struct Inputs<'a> {
     pub head_ledger: Result<&'a Counts, &'a io::Error>,
     pub base_rows: &'a Rows,
     pub head_rows: Result<&'a Rows, &'a io::Error>,
-    pub findings: &'a [Finding],
+    pub findings: Result<&'a [Finding], &'a io::Error>,
     pub test_removals: &'a [Finding],
 }
 #[derive(Default)]
@@ -94,6 +94,21 @@ impl Verdict {
             gates: BTreeSet::from(["behind"]),
             lines: b"head does not contain base; update the branch\n".to_vec(),
         }
+    }
+    pub(crate) fn unreadable(error: &io::Error) -> Self {
+        Self {
+            gates: BTreeSet::from(["unreadable"]),
+            lines: format!("{}\n", crate::diagnostic_text(&error.to_string())).into_bytes(),
+        }
+    }
+}
+
+// A policy entry in the wrong shape is red where it was read, apart from the gate its contents would fail.
+pub(crate) fn unreadable_or(error: &io::Error, gate: &'static str) -> &'static str {
+    if crate::mark(error) == Some(crate::Fault::Red) {
+        "unreadable"
+    } else {
+        gate
     }
 }
 
@@ -142,6 +157,10 @@ fn protected(i: &Inputs<'_>, moved: &Counts, guard: &GlobSet, v: &mut Verdict) -
 fn eligible(i: &Inputs<'_>, v: &mut Verdict) -> io::Result<Rows> {
     let mut rows = Rows::new();
     match i.head_rows {
+        Err(e) if crate::mark(e) == Some(crate::Fault::Red) => {
+            v.gates.insert("unreadable");
+            writeln!(v.lines, "{}", crate::diagnostic_text(&e.to_string()))?;
+        }
         Err(e) => {
             v.gates.insert("objections");
             write!(v.lines, "objection: ")?;
@@ -219,23 +238,34 @@ pub(crate) fn judge_with_guard(
     }
     let rows = eligible(i, &mut v)?;
     if let Err(e) = i.head_ledger {
-        v.gates.insert("ledger");
+        v.gates.insert(unreadable_or(e, "ledger"));
         writeln!(v.lines, "{}", crate::diagnostic_text(&e.to_string()))?;
     }
-    let actual = ledger::counts(i.findings);
-    let stale = ledger::excess(head, &actual);
-    if !stale.is_empty() {
-        v.gates.insert("ledger");
-        crate::report_stale(&stale, &actual, &mut v.lines)?;
-    }
-    let over = ledger::excess(&actual, &objections::allowances(&allowed, &rows, i.today));
-    if !over.is_empty() {
-        v.gates.insert("findings");
-    }
-    let findings = crate::reported_findings(i.findings, &over);
-    crate::print_findings(findings.clone(), &mut v.lines)?;
+    let over;
+    let reported: Vec<_> = match i.findings {
+        Err(e) => {
+            v.gates.insert("unreadable");
+            writeln!(v.lines, "{}", crate::diagnostic_text(&e.to_string()))?;
+            Vec::new()
+        }
+        Ok(findings) => {
+            let actual = ledger::counts(findings);
+            let stale = ledger::excess(head, &actual);
+            if !stale.is_empty() {
+                v.gates.insert("ledger");
+                crate::report_stale(&stale, &actual, &mut v.lines)?;
+            }
+            over = ledger::excess(&actual, &objections::allowances(&allowed, &rows, i.today));
+            if !over.is_empty() {
+                v.gates.insert("findings");
+            }
+            let shown = crate::reported_findings(findings, &over);
+            crate::print_findings(shown.clone(), &mut v.lines)?;
+            shown.collect()
+        }
+    };
     if let Some(records) = records {
-        let mut reported: Vec<_> = findings.chain(removals).collect();
+        let mut reported: Vec<_> = reported.into_iter().chain(removals).collect();
         reported.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         for finding in reported {
             writeln!(

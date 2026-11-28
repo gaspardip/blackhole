@@ -2,6 +2,8 @@ pub mod canary;
 pub mod ci;
 pub mod config;
 mod coverage;
+#[doc(hidden)]
+pub mod deadline;
 pub mod engine;
 mod files;
 mod git;
@@ -75,10 +77,117 @@ mod advisory_tests;
 
 use std::{
     collections::BTreeSet,
-    env, fs,
+    env, fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
+
+/// What a failed command leaves to its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The caller typed something invalid.
+    Usage,
+    /// The checkout's own content cannot be judged, which is the author's to fix.
+    Red,
+    /// Something outside the checkout's control kept the tool from judging.
+    NoVerdict,
+}
+
+#[derive(Debug)]
+struct Classified {
+    fault: Fault,
+    message: String,
+}
+
+impl fmt::Display for Classified {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Classified {}
+
+pub(crate) fn usage(message: impl fmt::Display) -> io::Error {
+    classified(Fault::Usage, message)
+}
+
+pub(crate) fn red(message: impl fmt::Display) -> io::Error {
+    classified(Fault::Red, message)
+}
+
+/// Marks a failure outside the checkout's control.
+#[must_use]
+pub fn no_verdict(message: impl fmt::Display) -> io::Error {
+    classified(Fault::NoVerdict, message)
+}
+
+// Classified by the cause, so a resource failure while reading stays no verdict.
+pub(crate) fn unreadable(name: &str, error: &io::Error) -> io::Error {
+    classified(
+        fault(error),
+        format!(
+            "cannot read {}: {error}; make it readable or remove it",
+            diagnostic_text(name)
+        ),
+    )
+}
+
+// A name no filesystem can hold or that leads nowhere is malformed input; any other failure keeps the class of its cause.
+// The caller escapes the name when its output does not.
+pub(crate) fn unresolvable(name: &str, error: &io::Error) -> io::Error {
+    use io::ErrorKind::{InvalidFilename, InvalidInput, NotADirectory, NotFound};
+    let message = format!("cannot resolve {name}: {error}");
+    if matches!(
+        error.kind(),
+        InvalidInput | InvalidFilename | NotFound | NotADirectory
+    ) {
+        usage(message)
+    } else {
+        classified(
+            fault(error),
+            format!("{message}; make it readable or remove it"),
+        )
+    }
+}
+
+fn classified(fault: Fault, message: impl fmt::Display) -> io::Error {
+    io::Error::other(Classified {
+        fault,
+        message: message.to_string(),
+    })
+}
+
+/// The fault an error was marked with where it was created.
+pub(crate) fn mark(error: &io::Error) -> Option<Fault> {
+    let classified = error.get_ref()?.downcast_ref::<Classified>()?;
+    Some(classified.fault)
+}
+
+/// Classifies an error from a command that judges the checkout.
+///
+/// The checkout's content can cause any unmarked failure, so it is red unless the system ran out of a resource.
+#[must_use]
+pub fn fault(error: &io::Error) -> Fault {
+    use io::ErrorKind::{
+        Interrupted, OutOfMemory, QuotaExceeded, ResourceBusy, StorageFull, TimedOut, WouldBlock,
+    };
+    mark(error).unwrap_or_else(|| {
+        if matches!(
+            error.kind(),
+            Interrupted
+                | OutOfMemory
+                | QuotaExceeded
+                | ResourceBusy
+                | StorageFull
+                | TimedOut
+                | WouldBlock
+        ) {
+            Fault::NoVerdict
+        } else {
+            Fault::Red
+        }
+    })
+}
 
 /// Checks the selected files and returns whether any rule was violated.
 ///
@@ -92,7 +201,7 @@ pub fn check(paths: &[PathBuf], output: &mut impl Write) -> io::Result<bool> {
     let policy = Policy::load(&root)?;
     let listing = files::list(&root, &cwd, paths, policy.paths())?;
     if let Some(path) = listing.unmatched {
-        return Err(io::Error::other(format!(
+        return Err(usage(format!(
             "no files match {}",
             diagnostic_text(&path.to_string_lossy())
         )));
@@ -159,7 +268,7 @@ pub fn regenerate(output: &mut impl Write) -> io::Result<bool> {
 // A link swapped in before the move shows as a working directory that is somewhere else.
 fn enter(root: &Path, directory: &str, create: bool) -> io::Result<bool> {
     let home = root.join(directory);
-    let misplaced = || io::Error::other(format!("{directory} must be a directory"));
+    let misplaced = || red(format!("{directory} must be a directory"));
     if create
         && let Err(e) = fs::create_dir(&home)
         && e.kind() != io::ErrorKind::AlreadyExists
@@ -233,10 +342,11 @@ struct Policy {
 impl Policy {
     fn load(root: &Path) -> io::Result<Self> {
         let config =
-            config::parse(&files::policy(&root.join("blackhole.toml"))?.unwrap_or_default())?;
+            config::parse(&files::policy(&root.join("blackhole.toml"))?.unwrap_or_default())
+                .map_err(red)?;
         let entered = enter(root, ".blackhole", false)?;
         let ledger_bytes = policy(entered, "ledger")?;
-        let base = ledger::load(ledger_bytes.as_deref())?;
+        let base = ledger::load(ledger_bytes.as_deref()).map_err(red)?;
         Ok(Self {
             config,
             entered,
@@ -291,7 +401,7 @@ fn scan(
     let packages = package_dirs(
         &rules.config,
         manifests.iter().map(String::as_str),
-        |name| files::is_file(&root.join(name)),
+        |name| files::is_file(&root.join(name)).map_err(|e| unreadable(name, &e)),
     )?;
     let findings = scan_files(
         &rules.config,
@@ -300,11 +410,11 @@ fn scan(
         &packages,
         (),
         |()| inventory(root, listing),
-        |(), name| files::read(&root.join(name)),
+        |(), name| files::read(root, name).map_err(|e| unreadable(name, &e)),
     )?;
     let actual = ledger::counts(&findings);
     let today = objections::Date::today()?;
-    let objections = objections::parse(&filed, today)?;
+    let objections = objections::parse(&filed, today).map_err(red)?;
     let over = ledger::excess(
         &actual,
         &objections::allowances(&rules.base, &objections, today),
@@ -370,7 +480,7 @@ fn scan_files<'a, S: Send>(
         |scanner, reader, ()| -> io::Result<()> {
             for name in names.filter(|name| !config.exclude.is_match(name)) {
                 if let Some(bytes) = reader.read(name)? {
-                    scanner.file(name, &bytes, packages, &mut findings);
+                    scanner.file(name, &bytes, packages, &mut findings)?;
                 }
             }
             Ok(())
@@ -433,25 +543,23 @@ pub fn object(rule: String, path: String, reason: Option<&str>, renew: bool) -> 
     let entered = enter(&root, ".blackhole", false)?;
     let bytes = policy(entered, "objections")?.unwrap_or_default();
     let today = objections::Date::today()?;
-    let rows = objections::parse(&bytes, today)?;
+    let rows = objections::parse(&bytes, today).map_err(red)?;
     // Old rows for a rule that became advisory still parse, but a new one would allow nothing.
     let advisory = engine::registry()
         .iter()
         .any(|r| r.id == rule && r.gate == engine::Gate::Advisory);
     if advisory || !engine::can_allow(engine::registry(), &rule) {
-        return Err(io::Error::other("rule cannot be objected to"));
+        return Err(usage("rule cannot be objected to"));
     }
     let key = (rule, path);
-    let mut contents = String::from_utf8(bytes).map_err(io::Error::other)?;
+    let mut contents = String::from_utf8(bytes).map_err(red)?;
     if renew {
         if reason.is_some() {
-            return Err(io::Error::other("renewal takes no reason"));
+            return Err(usage("renewal takes no reason"));
         }
-        let row = rows
-            .get(&key)
-            .ok_or_else(|| io::Error::other("no objection"))?;
+        let row = rows.get(&key).ok_or_else(|| usage("no objection"))?;
         if row.renewal.is_some() {
-            return Err(io::Error::other("already renewed once"));
+            return Err(usage("already renewed once"));
         }
         let renewed = objections::Objection {
             renewal: Some(today),
@@ -471,11 +579,11 @@ pub fn object(rule: String, path: String, reason: Option<&str>, renew: bool) -> 
             .collect();
     } else {
         if rows.contains_key(&key) {
-            return Err(io::Error::other("duplicate objection"));
+            return Err(usage("duplicate objection"));
         }
         let reason = reason
             .filter(|s| !s.trim().is_empty() && !s.contains(['\r', '\n', '\t']))
-            .ok_or_else(|| io::Error::other("invalid reason"))?;
+            .ok_or_else(|| usage("invalid reason"))?;
         let policy = Policy::load(&root)?;
         let scan = scan_all(&root, &policy, &mut io::sink())?;
         let extra = scan
@@ -485,7 +593,7 @@ pub fn object(rule: String, path: String, reason: Option<&str>, renew: bool) -> 
             .unwrap_or(0)
             .saturating_sub(policy.base.get(&key).copied().unwrap_or(0));
         if extra == 0 || ledger::invalid_path(&key.1) {
-            return Err(io::Error::other("no representable overage"));
+            return Err(usage("no representable overage"));
         }
         let filed = objections::Objection {
             extra,
@@ -501,8 +609,9 @@ pub fn object(rule: String, path: String, reason: Option<&str>, renew: bool) -> 
     replace("objections", &contents)
 }
 
-/// Escapes characters that could disrupt a line of CLI output.
-fn diagnostic_text(text: &str) -> std::borrow::Cow<'_, str> {
+/// Escapes the characters that would break a diagnostic line.
+#[must_use]
+pub fn diagnostic_text(text: &str) -> std::borrow::Cow<'_, str> {
     let control = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
     // A literal escape must remain distinguishable from the control character it spells.
     if !text.chars().any(control)

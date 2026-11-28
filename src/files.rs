@@ -52,28 +52,25 @@ pub(crate) fn resolve(path: &Path, seen: &mut Seen) -> io::Result<PathBuf> {
 // Found once per run: a repository that appears under the tree later must not move the ledger.
 pub(crate) fn root() -> io::Result<PathBuf> {
     let cwd = env::current_dir()?;
+    let dir = nearest_checkout(&cwd)?.ok_or_else(|| crate::usage("not inside a git checkout"))?;
     let output = git(&cwd, &["rev-parse", "--show-toplevel"])?;
     let top = std::str::from_utf8(output.strip_suffix(b"\n").unwrap_or(&output))
         .map_err(io::Error::other)?;
     let top = fs::canonicalize(top)?;
     // `core.worktree` can send git anywhere, so its answer must be where the nearest `.git` sits.
-    if let Some(dir) = nearest_checkout(&cwd)?
-        && fs::canonicalize(dir)? == top
-    {
+    if fs::canonicalize(dir)? == top {
         return Ok(top);
     }
-    Err(io::Error::other("checkout root mismatch"))
+    Err(crate::red(format!(
+        "checkout root mismatch: git reports {}, but the nearest .git is in {}; make core.worktree name this checkout or remove the stray .git",
+        crate::diagnostic_text(&top.to_string_lossy()),
+        crate::diagnostic_text(&dir.to_string_lossy()),
+    )))
 }
 
-pub(crate) fn in_checkout() -> bool {
-    env::current_dir().is_ok_and(|cwd| {
-        nearest_checkout(&cwd).is_ok_and(|dir| {
-            dir.is_some_and(|dir| {
-                let git = dir.join(".git");
-                git.is_file() || git.join("HEAD").is_file()
-            })
-        })
-    })
+// Only a search that finds no `.git` at all establishes that; a failed search or a broken marker may still be a checkout.
+pub(crate) fn outside_checkout() -> bool {
+    env::current_dir().is_ok_and(|cwd| nearest_checkout(&cwd).is_ok_and(|dir| dir.is_none()))
 }
 
 fn nearest_checkout(cwd: &Path) -> io::Result<Option<&Path>> {
@@ -96,25 +93,10 @@ pub(crate) fn lock(root: &Path) -> io::Result<fs::File> {
     Ok(dir)
 }
 
+// A manifest can go away or turn into a directory between the listing and the check.
 pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
-    Ok(with_file(path, || Ok(()))?.is_some())
-}
-
-pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    with_file(path, || fs::read(path))
-}
-
-// A file can go away or turn into a directory between the listing and the read, and then it has nothing to check.
-// A link to a file is read under the link's name, or a link could hide what kind of file it is.
-fn with_file<T>(path: &Path, use_file: impl FnOnce() -> io::Result<T>) -> io::Result<Option<T>> {
-    let found = fs::metadata(path).and_then(|meta| {
-        if meta.is_file() {
-            use_file().map(Some)
-        } else {
-            Ok(None)
-        }
-    });
-    match found {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
         Err(e)
             if matches!(
                 e.kind(),
@@ -123,10 +105,60 @@ fn with_file<T>(path: &Path, use_file: impl FnOnce() -> io::Result<T>) -> io::Re
                     | io::ErrorKind::IsADirectory
             ) =>
         {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// A link to a file is read under the link's name, or a link could hide what kind of file it is.
+pub(crate) fn read(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+    let path = root.join(name);
+    crate::deadline::activity(|| format!("reading {}", crate::diagnostic_text(name)));
+    let found = fs::symlink_metadata(&path).and_then(|meta| {
+        let link = meta.is_symlink();
+        let meta = if link { fs::metadata(&path)? } else { meta };
+        if meta.is_file() {
+            fs::read(&path).map(Some)
+        } else if meta.is_dir() && (link || !tracked_file(root, name)?) {
+            Ok(None)
+        } else {
+            Err(io::Error::other("expected a regular file"))
+        }
+    });
+    match found {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
             Ok(None)
         }
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory && !tracked_file(root, name)? => Ok(None),
         other => other,
     }
+}
+
+fn tracked_file(root: &Path, name: &str) -> io::Result<bool> {
+    let entries = git(
+        root,
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            name,
+        ],
+    )?;
+    Ok(entries.split(|&b| b == 0).any(|entry| {
+        let mut fields = entry.splitn(2, |&b| b == b'\t');
+        fields
+            .next()
+            .is_some_and(|mode| !mode.starts_with(b"160000 "))
+            && fields.next() == Some(name.as_bytes())
+    }))
 }
 
 // What two names of one file share, wherever a link or a second name leads to it.
@@ -179,7 +211,7 @@ pub(crate) fn policy(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn not_regular(path: &Path) -> io::Error {
-    io::Error::other(format!("{} must be a regular file", path.display()))
+    crate::red(format!("{} must be a regular file", path.display()))
 }
 
 pub(crate) fn regular(path: &Path) -> io::Result<Option<fs::Metadata>> {
@@ -217,8 +249,7 @@ pub(crate) fn list<'a>(
     for path in paths {
         let named = cwd.join(path);
         let real = resolve(&named, &mut seen).map_err(|e| {
-            let path = named.to_string_lossy();
-            io::Error::new(e.kind(), format!("{}: {e}", crate::diagnostic_text(&path)))
+            crate::unresolvable(&crate::diagnostic_text(&named.to_string_lossy()), &e)
         })?;
         let literal = named.strip_prefix(root).ok().filter(|p| {
             !p.components()
@@ -306,7 +337,7 @@ pub(crate) fn listed_matching<'a>(
                 }
             }
             let name = std::str::from_utf8(name).map_err(|_| {
-                io::Error::other(format!("path is not valid UTF-8: {}", name.escape_ascii()))
+                crate::red(format!("path is not valid UTF-8: {}", name.escape_ascii()))
             })?;
             #[cfg(not(unix))]
             if !matches(Path::new(name)) {
@@ -330,7 +361,7 @@ pub(crate) fn repository_paths<'a>(
         let virtual_path = Path::new("/").join(name);
         match fs::symlink_metadata(&real) {
             Ok(meta) if meta.is_symlink() => {
-                let target = fs::read_link(&real)?;
+                let target = fs::read_link(&real).map_err(|e| crate::unreadable(name, &e))?;
                 let target = match target.strip_prefix(root) {
                     Ok(local) => {
                         let up: PathBuf =
@@ -350,7 +381,7 @@ pub(crate) fn repository_paths<'a>(
                     e.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                 ) => {}
-            Err(e) => return Err(io::Error::new(e.kind(), format!("{name:?}: {e}"))),
+            Err(e) => return Err(crate::unreadable(name, &e)),
         }
     }
     Ok(paths)

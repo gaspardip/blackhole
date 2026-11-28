@@ -34,6 +34,30 @@ fn previous_launcher(event: &str) -> String {
     old_launcher("git --no-lazy-fetch rev-parse --show-toplevel", event)
 }
 
+fn checked_launcher(event: &str) -> String {
+    format!(
+        r#"if root=$({ISOLATED_ROOT} 2>/dev/null) && top=$(cd -P -- "$root" && pwd -P) && dir=$(pwd -P) && while [ "$dir" != / ] && [ ! -e "$dir/.git" ] && [ ! -L "$dir/.git" ]; do dir=${{dir%/*}}; dir=${{dir:-/}}; done && {{ [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; }} && [ "$dir" = "$top" ] && local_bin="$top/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]; then exec "$local_bin" hook {event}; fi; command -v blackhole >/dev/null 2>&1 || {{ echo "blackhole: hook {event} needs blackhole on PATH or installed in this checkout" >&2; exit 2; }}; exec blackhole hook {event}"#
+    )
+}
+
+fn project_launcher(event: &str) -> String {
+    let checked = checked_launcher(event);
+    let (local, global) = checked.split_once("; fi; command -v blackhole").unwrap();
+    format!(
+        r#"{local}; fi; if ! command -v git >/dev/null 2>&1 && [ -n "${{CLAUDE_PROJECT_DIR:-}}" ] && local_bin="$CLAUDE_PROJECT_DIR/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]; then exec "$local_bin" hook {event}; fi; command -v blackhole{global}"#
+    )
+}
+
+fn status_127_launcher(event: &str) -> String {
+    let checked = checked_launcher(event);
+    let (local, on_path) = checked.split_once("; fi; command -v blackhole").unwrap();
+    let condition = local.split_once("; then exec").unwrap().0;
+    let (on_path, _) = on_path.rsplit_once("; exec").unwrap();
+    format!(
+        r#"{condition}; then hook_bin="$local_bin"; else command -v blackhole{on_path}; hook_bin=blackhole; fi; hook_status=0; (exec "$hook_bin" hook {event}) || hook_status=$?; case "$hook_status" in 126|127) echo "blackhole: hook {event} could not run blackhole (exit $hook_status)" >&2; exit 2;; esac; exit "$hook_status""#
+    )
+}
+
 const NO_REMOTE: &str = "not guarded: origin names no GitHub repository (add the GitHub repository as the origin remote)";
 
 // A checkout without a GitHub remote completes the install and reads as not guarded without calling gh.
@@ -75,6 +99,9 @@ fn installs_and_merges_once() {
                     {"type":"command","command":"blackhole hook stop"},
                     {"type":"command","command":previous_launcher("stop")},
                     {"type":"command","command":old_launcher(ISOLATED_ROOT, "stop")},
+                    {"type":"command","command":checked_launcher("stop")},
+                    {"type":"command","command":project_launcher("stop")},
+                    {"type":"command","command":status_127_launcher("stop")},
                     {"type":"command","command":"second"}
                 ]}
             ],
@@ -96,6 +123,7 @@ fn installs_and_merges_once() {
         fs::read(root.join(".blackhole/ledger")).unwrap(),
         b"blackhole-ledger 1\n"
     );
+    let mut installed = None;
     for (name, matcher) in HOOK_FILES
         .into_iter()
         .zip(["^(Edit|Write|MultiEdit|NotebookEdit)$", "^apply_patch$"])
@@ -107,8 +135,13 @@ fn installs_and_merges_once() {
         assert_ne!(stop, "blackhole hook stop");
         assert_ne!(stop, &Value::String(previous_launcher("stop")));
         assert_ne!(stop, &Value::String(old_launcher(ISOLATED_ROOT, "stop")));
+        assert_ne!(stop, &Value::String(checked_launcher("stop")));
+        assert_ne!(stop, &Value::String(project_launcher("stop")));
+        if let Some(previous) = installed.replace(stop.clone()) {
+            assert_eq!(stop, &previous);
+        }
         let mut upgraded = original.clone();
-        for index in [0, 1, 2] {
+        for index in 0..6 {
             upgraded["hooks"]["Stop"][1]["hooks"][index]["command"] = stop.clone();
         }
         for event in ["PreToolUse", "PostToolUse"] {
@@ -825,6 +858,150 @@ fn narrower_guards_get_a_full_one_beside_them() {
 }
 
 #[test]
+fn the_launcher_uses_only_path_without_git() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "/node_modules/\n").unwrap();
+    init(root, true);
+    let local = root.join("node_modules/.bin/blackhole");
+    fs::create_dir_all(local.parent().unwrap()).unwrap();
+    symlink(env!("CARGO_BIN_EXE_blackhole"), &local).unwrap();
+    // Without git a stray marker must not pick the binary beside it.
+    let stray = root.join("stray");
+    let fake = stray.join("node_modules/.bin/blackhole");
+    fs::create_dir_all(fake.parent().unwrap()).unwrap();
+    fs::write(stray.join(".git"), "").unwrap();
+    fs::write(&fake, "#!/bin/sh\n: >\"$0.ran\"\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let empty = tempdir().unwrap();
+    let global = tempdir().unwrap();
+    symlink(
+        env!("CARGO_BIN_EXE_blackhole"),
+        global.path().join("blackhole"),
+    )
+    .unwrap();
+    for name in HOOK_FILES {
+        let doc: Value = serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+        let command = doc["hooks"]["Stop"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        for cwd in [root, &stray] {
+            for (path, active, status, expected) in [
+                (
+                    empty.path(),
+                    true,
+                    2,
+                    "blackhole: hook stop needs blackhole on PATH",
+                ),
+                (
+                    empty.path(),
+                    false,
+                    2,
+                    "blackhole: hook stop needs blackhole on PATH",
+                ),
+                (
+                    global.path(),
+                    true,
+                    0,
+                    "blackhole: no verdict: cannot run git: ",
+                ),
+                (
+                    global.path(),
+                    false,
+                    2,
+                    "blackhole: no verdict: cannot run git: ",
+                ),
+            ] {
+                let output = agent::run_input(
+                    common::command("/bin/sh")
+                        .args(["-c", command])
+                        .current_dir(cwd)
+                        .env("PATH", path)
+                        .env("CLAUDE_PROJECT_DIR", root),
+                    json!({"stop_hook_active": active}).to_string().as_bytes(),
+                    status,
+                    false,
+                );
+                // A released stop shows its warning as a systemMessage, since hosts drop stderr on exit 0.
+                let shown = if status == 0 {
+                    let message: Value = serde_json::from_slice(&output.stdout).unwrap();
+                    message["systemMessage"]
+                        .as_str()
+                        .unwrap()
+                        .as_bytes()
+                        .to_vec()
+                } else {
+                    output.stderr.clone()
+                };
+                assert!(
+                    shown.starts_with(expected.as_bytes()),
+                    "{name} {cwd:?} {active}: {output:?}"
+                );
+            }
+        }
+    }
+    assert!(!stray.join("node_modules/.bin/blackhole.ran").exists());
+}
+
+#[test]
+fn generated_stop_blocks_when_the_selected_binary_cannot_start() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let root = dir.path();
+    init(root, true);
+    let ambient = git_only_path();
+    let local = root.join("node_modules/.bin/blackhole");
+    fs::create_dir_all(local.parent().unwrap()).unwrap();
+    for bin in [local, ambient.path().join("blackhole")] {
+        for (script, status, launch_failed) in [
+            ("#!/no/such/blackhole-interpreter\n", 2, true),
+            ("#!/bin/sh\nexit 126\n", 2, true),
+            ("#!/bin/sh\nexit 127\n", 2, true),
+            ("", 2, true),
+            ("#!/bin/sh\nexit 1\n", 2, true),
+            ("#!/bin/sh\nulimit -c 0; kill -ABRT $$\n", 2, true),
+            ("#!/bin/sh\nexit 0\n", 0, false),
+            ("#!/bin/sh\nexit 2\n", 2, false),
+            ("#!/bin/sh\nexit 75\n", 75, false),
+        ] {
+            fs::write(&bin, script).unwrap();
+            fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+            for name in HOOK_FILES {
+                let doc: Value =
+                    serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+                let command = doc["hooks"]["Stop"][0]["hooks"][0]["command"]
+                    .as_str()
+                    .unwrap();
+                let output = common::command("/bin/sh")
+                    .args(["-c", &format!("blackhole() {{ exit 0; }}; {command}")])
+                    .current_dir(root)
+                    .env("PATH", ambient.path())
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    output.status.code(),
+                    Some(status),
+                    "{name} {bin:?}: {output:?}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr)
+                        .lines()
+                        .filter(
+                            |line| line.starts_with("blackhole: hook stop could not run blackhole")
+                        )
+                        .count(),
+                    usize::from(launch_failed),
+                    "{name} {bin:?}: {output:?}"
+                );
+            }
+        }
+        fs::remove_file(bin).unwrap();
+    }
+}
+
+#[test]
 fn writes_the_judge_workflow_pinned_to_this_version() {
     let dir = repo();
     let root = dir.path();
@@ -857,7 +1034,8 @@ fn writes_the_judge_workflow_pinned_to_this_version() {
     assert!(text.contains(
         "(cd \"${RUNNER_TEMP}/judge.git\" && env -u GH_TOKEN \"${RUNNER_TEMP}/blackhole/node_modules/.bin/blackhole\" ci \\\n            --base \"${BASE_SHA}\" --head \"${HEAD_SHA}\" --approvals \"${RUNNER_TEMP}/approvals.json\")"
     ));
-    assert!(text.contains(r"printf '\nblackhole ci: green\n'"));
+    // Only the CLI prints green, so the workflow cannot report one the judge did not reach.
+    assert!(!text.contains("blackhole ci: green"));
     let uses: Vec<_> = text.lines().filter(|line| line.contains("uses:")).collect();
     assert_ne!(uses.len(), 0);
     for line in uses {
@@ -1991,7 +2169,12 @@ fn the_judge_reports_green_only_while_the_base_tip_is_the_judged_one() {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir(judged.runner.path().join("judge.git")).unwrap();
     let fake = bin.join("blackhole");
-    fs::write(&fake, "#!/bin/sh\nexit \"$FAKE_CODE\"\n").unwrap();
+    // Prints the summary the CLI prints for each exit code.
+    fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$FAKE_CODE\" = 0 ]; then echo 'blackhole ci: green'; else echo 'blackhole ci: red (findings)'; fi\nexit \"$FAKE_CODE\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     // gh answers with the pull request's state, base branch and head as the run sees them at the end.
     let shims = tempdir().unwrap();
@@ -2032,13 +2215,22 @@ fn the_judge_reports_green_only_while_the_base_tip_is_the_judged_one() {
         );
         let stdout = String::from_utf8(out.stdout.clone()).unwrap();
         assert_eq!(out.status.code(), Some(status), "{base} {pull}: {out:?}");
-        assert_eq!(
-            stdout.contains("blackhole ci: green"),
-            green,
-            "{base} {pull}: {stdout}"
-        );
-        if code == "0" && !green {
-            assert!(stdout.contains("changed while the judge ran"), "{stdout}");
+        // The canary reads the last summary line, so it must be the run's verdict.
+        let summaries: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("blackhole ci:"))
+            .collect();
+        let last = summaries.last().copied().unwrap_or("");
+        if green {
+            assert_eq!(summaries, ["blackhole ci: green"], "{stdout}");
+        } else if code == "0" {
+            assert!(
+                last.starts_with("blackhole ci: no verdict: ")
+                    && last.contains("changed while the judge ran"),
+                "{base} {pull}: {stdout}"
+            );
+        } else {
+            assert_eq!(last, "blackhole ci: red (findings)", "{stdout}");
         }
     }
 }

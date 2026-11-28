@@ -453,7 +453,8 @@ pub(crate) fn parser_thread<T: Send>(
     std::thread::scope(|scope| {
         Ok(std::thread::Builder::new()
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, f)?
+            .spawn_scoped(scope, f)
+            .map_err(|e| crate::no_verdict(format!("cannot start parser thread: {e}")))?
             .join())
     })
 }
@@ -555,6 +556,9 @@ pub(crate) fn test_counts(
     }
 }
 
+// The outer error is the machine's; this one is the file's and becomes a finding.
+type Parsed<'r> = Result<(Vec<Hit<'r>>, u64), (usize, String)>;
+
 fn parsed_hits<'r>(
     rules: &'r [Rule],
     path: &str,
@@ -562,16 +566,17 @@ fn parsed_hits<'r>(
     kind: SourceType,
     settings: Settings,
     repository: Option<&RepoCtx<'_, '_>>,
-) -> Result<(Vec<Hit<'r>>, u64), (usize, String)> {
-    source.encoding()?;
-    parser_thread(|| {
+) -> std::io::Result<Parsed<'r>> {
+    if let Err(error) = source.encoding() {
+        return Ok(Err(error));
+    }
+    let parsed = parser_thread(|| {
         let arena = Allocator::default();
         let mut ts = parse(&arena, path, source.text(), kind)?;
         let hits = collect(rules, path, source, settings, repository, Ok(Some(&mut ts)));
         Ok((hits, ts.work.get()))
-    })
-    .map_err(|e| (0, format!("Cannot start parser thread: {e}")))?
-    .map_err(|_| (0, "Parser panicked".to_owned()))?
+    })?;
+    Ok(parsed.unwrap_or_else(|_| Err((0, "Parser panicked".to_owned()))))
 }
 
 pub(crate) fn sort_findings(result: &mut [Finding]) {
@@ -591,7 +596,7 @@ impl Scanner<'_, '_> {
         bytes: &[u8],
         packages: &BTreeSet<&Path>,
         result: &mut Vec<Finding>,
-    ) -> u64 {
+    ) -> std::io::Result<u64> {
         let ctx = StructureCtx {
             path,
             bytes,
@@ -620,8 +625,22 @@ impl Scanner<'_, '_> {
             self.settings,
             self.repository.as_ref(),
             result,
+        )?;
+        Ok(parsed_work.saturating_add(ctx.work.get()))
+    }
+
+    fn unparseable(&self, path: &str, bytes: &[u8], message: String, result: &mut Vec<Finding>) {
+        let source = Source::new(bytes);
+        let error = (0, message);
+        let hits = collect(
+            self.rules,
+            path,
+            &source,
+            self.settings,
+            self.repository.as_ref(),
+            Err(&error),
         );
-        parsed_work.saturating_add(ctx.work.get())
+        source.locate(path, hits, result);
     }
 }
 
@@ -722,7 +741,14 @@ pub fn run_with_work<'a>(
                 }
             }
             for (path, bytes) in inventory.into_iter().chain(pending) {
-                work = work.saturating_add(scanner.file(path, bytes, &packages, &mut findings));
+                // A library caller has no verdict to withhold, so a file the machine cannot parse is a finding.
+                let counted = scanner
+                    .file(path, bytes, &packages, &mut findings)
+                    .unwrap_or_else(|error| {
+                        scanner.unparseable(path, bytes, error.to_string(), &mut findings);
+                        0
+                    });
+                work = work.saturating_add(counted);
             }
             sort_findings(&mut findings);
             (findings, work)
@@ -737,24 +763,23 @@ fn run_file(
     settings: Settings,
     repository: Option<&RepoCtx<'_, '_>>,
     result: &mut Vec<Finding>,
-) -> u64 {
+) -> std::io::Result<u64> {
     let source = Source::new(bytes);
     let (hits, work) = match source_type(path) {
-        Some(kind) => {
-            parsed_hits(rules, path, &source, kind, settings, repository).unwrap_or_else(|error| {
+        Some(kind) => parsed_hits(rules, path, &source, kind, settings, repository)?
+            .unwrap_or_else(|error| {
                 (
                     collect(rules, path, &source, settings, repository, Err(&error)),
                     0,
                 )
-            })
-        }
+            }),
         None => (
             collect(rules, path, &source, settings, repository, Ok(None)),
             0,
         ),
     };
     source.locate(path, hits, result);
-    work
+    Ok(work)
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ use std::{
     collections::BTreeMap,
     env,
     io::{self, BufRead, BufReader, Read, Write},
-    process::{Child, ChildStdout, Command, Output, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
 };
 
 // The caller's git variables must not point at another repository or index, and a replace ref must not swap an object.
@@ -23,21 +23,33 @@ pub(crate) fn command() -> Command {
     ]);
     command
 }
-pub(crate) fn failure(out: &Output) -> io::Error {
+pub(crate) fn failure(status: ExitStatus, stderr: &[u8]) -> io::Error {
+    // Only a signal sent from outside (HUP, INT, KILL, TERM) means git never judged; a crash could come from what it read.
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return if matches!(signal, 1 | 2 | 9 | 15) {
+            crate::no_verdict(format!("git did not finish: {status}"))
+        } else {
+            crate::red(format!("git crashed: {status}"))
+        };
+    }
     io::Error::other(
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(stderr)
             .lines()
             .next()
-            .unwrap_or("git failed")
-            .to_owned(),
+            .map_or_else(|| format!("git failed: {status}"), str::to_owned),
     )
 }
+// Git missing or unable to start is the machine's problem, never the checkout's.
+fn start(error: &io::Error) -> io::Error {
+    crate::no_verdict(format!("cannot run git: {error}"))
+}
 pub(crate) fn output(command: &mut Command) -> io::Result<Vec<u8>> {
-    let out = command.output()?;
+    let out = crate::deadline::output(command).map_err(|e| start(&e))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
-        Err(failure(&out))
+        Err(failure(out.status, &out.stderr))
     }
 }
 fn run(args: &[&str]) -> io::Result<String> {
@@ -64,30 +76,44 @@ pub(crate) fn commit(rev: &str) -> io::Result<String> {
 pub(crate) fn ancestor(base: &str, head: &str) -> io::Result<bool> {
     let out = command()
         .args(["merge-base", "--is-ancestor", base, head])
-        .output()?;
+        .output()
+        .map_err(|e| start(&e))?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(failure(&out)),
+        _ => Err(failure(out.status, &out.stderr)),
     }
 }
 
 enum Entry {
     File(String),
     Link(String),
+    Directory,
+    Gitlink,
     Other,
 }
 enum Blob<'a> {
     File(&'a str),
     Absent,
     UnresolvedLink,
+    Gitlink,
+    // A link that ends at a directory or another kind of entry.
+    NotFile,
 }
 
 pub(crate) struct Tree(BTreeMap<String, Entry>);
 impl Tree {
     pub(crate) fn load(sha: &str) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
-        let listing = run(&["ls-tree", "--full-tree", "-r", "-t", "-z", sha])?;
+        let listing = String::from_utf8(output(command().args([
+            "ls-tree",
+            "--full-tree",
+            "-r",
+            "-t",
+            "-z",
+            sha,
+        ]))?)
+        .map_err(|_| crate::red(format!("commit {sha} has a path that is not valid UTF-8")))?;
         for line in listing.split_terminator('\0') {
             let (header, path) = line
                 .split_once('\t')
@@ -99,17 +125,33 @@ impl Tree {
             let entry = match (kind, mode) {
                 ("blob", "100644" | "100755") => Entry::File(id.into()),
                 ("blob", "120000") => Entry::Link(id.into()),
+                ("tree", _) => Entry::Directory,
+                ("commit", "160000") => Entry::Gitlink,
                 _ => Entry::Other,
             };
             entries.insert(path.into(), entry);
         }
         Ok(Self(entries))
     }
-    pub(crate) fn judge_file(&self, path: &str, batch: &mut Batch) -> io::Result<Option<Vec<u8>>> {
+    // Local check refuses a `.blackhole` that is not a directory, so a commit cannot hide its policy files behind one.
+    pub(crate) fn policy(&self, path: &str, batch: &mut Batch) -> io::Result<Option<Vec<u8>>> {
+        if path.starts_with(".blackhole/")
+            && self
+                .0
+                .get(".blackhole")
+                .is_some_and(|entry| !matches!(entry, Entry::Directory))
+        {
+            return Err(crate::red(
+                ".blackhole must be a directory; make it a directory or remove it",
+            ));
+        }
         match self.0.get(path) {
             None => Ok(None),
             Some(Entry::File(id)) => batch.read(id).map(Some),
-            Some(_) => Err(io::Error::other(format!("{path} must be a regular blob"))),
+            Some(_) => Err(crate::red(format!(
+                "{} must be a regular blob",
+                crate::diagnostic_text(path)
+            ))),
         }
     }
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
@@ -127,24 +169,37 @@ impl Tree {
                     paths.files.insert(path);
                 }
                 Entry::Link(id) => {
-                    let target = String::from_utf8(batch.read(id)?).map_err(io::Error::other)?;
+                    let target = String::from_utf8(batch.read(id)?).map_err(|_| {
+                        crate::red(format!(
+                            "{}: link target is not valid UTF-8",
+                            crate::diagnostic_text(name)
+                        ))
+                    })?;
                     paths.links.insert(path, target.into());
                 }
-                Entry::Other => (),
+                Entry::Directory | Entry::Gitlink | Entry::Other => (),
             }
         }
         Ok(paths)
     }
 
-    // A link to a file is read under the link's name, as a checkout reads it. A directory has nothing to read.
-    pub(crate) fn read(&self, path: &str, batch: &mut Batch) -> io::Result<Option<Vec<u8>>> {
-        self.blob(path, batch)?.map(|id| batch.read(id)).transpose()
-    }
     pub(crate) fn blob(&self, path: &str, batch: &mut Batch) -> io::Result<Option<&str>> {
         match self.resolve_blob(path, batch)? {
             Blob::File(id) => Ok(Some(id)),
-            Blob::Absent => Ok(None),
-            Blob::UnresolvedLink => Err(io::Error::other("link target is not in the commit")),
+            // A source name must hold source, or a link to a directory would leave it unjudged.
+            Blob::NotFile if crate::coverage::source_name(path) => Err(crate::red(format!(
+                "{}: link does not point at a file; point the link at a file in the commit or remove it",
+                crate::diagnostic_text(path)
+            ))),
+            Blob::Gitlink if crate::coverage::source_name(path) => Err(crate::red(format!(
+                "{}: gitlink at a source path; replace it with a regular file or move the submodule",
+                crate::diagnostic_text(path)
+            ))),
+            Blob::Absent | Blob::Gitlink | Blob::NotFile => Ok(None),
+            Blob::UnresolvedLink => Err(crate::red(format!(
+                "{}: link target is not in the commit; point the link at a file in the commit or remove it",
+                crate::diagnostic_text(path)
+            ))),
         }
     }
 
@@ -156,7 +211,7 @@ impl Tree {
     ) -> io::Result<Option<&str>> {
         match self.resolve_blob(path, batch)? {
             Blob::File(id) => Ok(Some(id)),
-            Blob::Absent | Blob::UnresolvedLink => Ok(None),
+            Blob::Absent | Blob::UnresolvedLink | Blob::Gitlink | Blob::NotFile => Ok(None),
         }
     }
 
@@ -164,6 +219,7 @@ impl Tree {
         match self.0.get(path) {
             Some(Entry::File(id)) => Ok(Blob::File(id)),
             Some(Entry::Link(_)) => self.follow(path, batch),
+            Some(Entry::Gitlink) => Ok(Blob::Gitlink),
             _ => Ok(Blob::Absent),
         }
     }
@@ -197,12 +253,14 @@ impl Tree {
                     pending.extend(target.rsplit('/').map(str::to_owned));
                 }
                 (Some(Entry::File(id)), true) => return Ok(Blob::File(id)),
-                (Some(Entry::Other), true) => return Ok(Blob::Absent),
-                (Some(Entry::Other), false) => {}
+                (Some(Entry::Directory | Entry::Gitlink | Entry::Other), true) => {
+                    return Ok(Blob::NotFile);
+                }
+                (Some(Entry::Directory | Entry::Gitlink | Entry::Other), false) => {}
                 _ => return Ok(Blob::UnresolvedLink),
             }
         }
-        Ok(Blob::Absent)
+        Ok(Blob::NotFile)
     }
 }
 
@@ -248,31 +306,92 @@ pub(crate) fn changes(base: &str, head: &str) -> io::Result<Vec<Change>> {
 pub(crate) struct Batch {
     child: Child,
     reader: BufReader<ChildStdout>,
+    terminal: Option<io::Error>,
 }
 impl Batch {
     pub(crate) fn start() -> io::Result<Self> {
         let mut child = command()
-            .args(["cat-file", "--batch"])
+            .args(["cat-file", "--batch-command"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| start(&e))?;
         let reader = BufReader::new(
             child
                 .stdout
                 .take()
                 .ok_or_else(|| io::Error::other("missing git stdout"))?,
         );
-        Ok(Self { child, reader })
+        Ok(Self {
+            child,
+            reader,
+            terminal: None,
+        })
     }
     pub(crate) fn read(&mut self, id: &str) -> io::Result<Vec<u8>> {
+        self.query("contents", id, |reader, size| {
+            let mut bytes = vec![0; size];
+            reader.read_exact(&mut bytes)?;
+            let mut nl = [0];
+            reader.read_exact(&mut nl)?;
+            if nl != *b"\n" {
+                return Err(io::Error::other("invalid git blob terminator"));
+            }
+            Ok(bytes)
+        })
+    }
+
+    pub(crate) fn size(&mut self, id: &str) -> io::Result<usize> {
+        self.query("info", id, |_, size| Ok(size))
+    }
+
+    fn query<T>(
+        &mut self,
+        action: &str,
+        id: &str,
+        receive: impl FnOnce(&mut BufReader<ChildStdout>, usize) -> io::Result<T>,
+    ) -> io::Result<T> {
+        if let Some(error) = &self.terminal {
+            return Err(repeat(error));
+        }
+        let result = self
+            .header(action, id)
+            .and_then(|size| receive(&mut self.reader, size));
+        match result {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                let status = self.child.wait()?;
+                let error = if status.success() {
+                    e
+                } else {
+                    failure(status, b"git cat-file failed")
+                };
+                self.terminal = Some(repeat(&error));
+                Err(error)
+            }
+            result => result,
+        }
+    }
+
+    fn header(&mut self, action: &str, id: &str) -> io::Result<usize> {
         let input = self
             .child
             .stdin
             .as_mut()
             .ok_or_else(|| io::Error::other("missing git stdin"))?;
-        writeln!(input, "{id}")?;
+        writeln!(input, "{action} {id}")?;
         let mut line = String::new();
         self.reader.read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "incomplete git blob header",
+            ));
+        }
         let header: Vec<_> = line.split_ascii_whitespace().collect();
         let &[oid, "blob", size] = header.as_slice() else {
             return Err(io::Error::other("missing or invalid git blob"));
@@ -280,23 +399,50 @@ impl Batch {
         if oid != id {
             return Err(io::Error::other("unexpected git blob"));
         }
-        let mut bytes = vec![0; size.parse().map_err(io::Error::other)?];
-        self.reader.read_exact(&mut bytes)?;
-        let mut nl = [0];
-        self.reader.read_exact(&mut nl)?;
-        if nl != *b"\n" {
-            return Err(io::Error::other("invalid git blob terminator"));
-        }
-        Ok(bytes)
+        size.parse().map_err(io::Error::other)
     }
     pub(crate) fn finish(mut self) -> io::Result<()> {
-        if self.child.wait()?.success() {
+        // A read already reported this failure, so waiting again would discard the gates found.
+        if self.terminal.is_some() {
+            return Ok(());
+        }
+        let status = self.child.wait()?;
+        if status.success() {
             Ok(())
         } else {
-            Err(io::Error::other("git cat-file failed"))
+            Err(failure(status, b"git cat-file failed"))
         }
     }
 }
+// A large extensionless blob only needs its first two bytes to decide if coverage applies.
+pub(crate) fn shebang(id: &str) -> io::Result<bool> {
+    let mut child = command()
+        .args(["cat-file", "blob", id])
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| start(&e))?;
+    let mut prefix = [0; 2];
+    let read = child.stdout.take().unwrap().read_exact(&mut prefix);
+    if read.is_ok() {
+        let _ = child.kill();
+        child.wait()?;
+        return Ok(prefix == *b"#!");
+    }
+    let status = child.wait()?;
+    if status.success() {
+        read.map(|()| false)
+    } else {
+        Err(failure(status, b"git cat-file failed"))
+    }
+}
+
+fn repeat(error: &io::Error) -> io::Error {
+    match crate::mark(error) {
+        Some(fault) => crate::classified(fault, error),
+        None => io::Error::new(error.kind(), error.to_string()),
+    }
+}
+
 impl Drop for Batch {
     fn drop(&mut self) {
         let _ = self.child.kill();

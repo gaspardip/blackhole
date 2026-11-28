@@ -66,10 +66,10 @@ fn link_directory_suffix_requires_a_directory() {
                 "ui/a.mjs:1:8 boundary/folder-imports [advisory] unreadable repository link: ui/alias.mjs"
             ]
         );
-        let out = super::cli::run(dir.path(), &["ci", "--base", "HEAD", "--head", "HEAD"], 2);
+        let out = super::cli::run(dir.path(), &["ci", "--base", "HEAD", "--head", "HEAD"], 1);
         assert_eq!(
-            String::from_utf8(out.stderr).unwrap(),
-            "blackhole: \"ui/alias.mjs\": link target is not in the commit\n"
+            String::from_utf8(out.stdout).unwrap(),
+            "ui/alias.mjs: link target is not in the commit; point the link at a file in the commit or remove it\nblackhole ci: red (unreadable)\n"
         );
         let out = judge(
             &[
@@ -1856,8 +1856,18 @@ fn empty_boundaries_are_rejected() {
         "[[boundaries.folders]]\nfrom='ui/**'\ndeny=[]",
         "[[boundaries.folders]]\nfrom='ui/**'\ndeny=['']",
     ] {
-        let out = judge(&[("blackhole.toml", policy)], &[], 2);
-        assert!(out.contains("empty folder boundary"), "{out}");
+        let dir = super::repository(&[("blackhole.toml", policy)], &[]);
+        let out = super::cli::check(dir.path(), &[], 1);
+        assert_eq!(
+            out.stdout,
+            b"blackhole: blackhole.toml: empty folder boundary\n"
+        );
+        // The base commit's policy is trusted, so ci cannot judge without it.
+        let out = super::cli::run(dir.path(), &["ci", "--base", "HEAD", "--head", "HEAD"], 75);
+        assert_eq!(
+            out.stdout,
+            b"blackhole ci: no verdict: blackhole.toml: empty folder boundary\n"
+        );
     }
 }
 
@@ -1873,13 +1883,16 @@ fn unapproved_removal_keeps_the_base_folder_policy() {
     super::put(root, "blackhole.toml", "");
     git(&["commit", "-qam", "remove policy"]);
 
-    let out = super::cli::run(root, &["ci", "--base", "HEAD^", "--head", "HEAD"], 1);
+    let out = super::cli::run(root, &["ci", "--base", "HEAD^", "--head", "HEAD"], 3);
     let out = String::from_utf8(out.stdout).unwrap();
     assert_eq!(
         lines_for(&out, "ui/a.ts:"),
         ["ui/a.ts:1:8 boundary/folder-imports [advisory] db/x"]
     );
-    assert!(out.ends_with("blackhole ci: red (protected)\n"), "{out}");
+    assert!(
+        out.ends_with("blackhole ci: waiting (protected): a person with write access who wrote none of the change approves the head\n"),
+        "{out}"
+    );
 }
 
 #[test]

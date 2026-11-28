@@ -96,7 +96,7 @@ Before an edit, `blackhole hook pre-edit` protects the ledger. After an edit,
 a turn, `blackhole hook stop` checks the whole repository. The launchers use the
 checkout's executable `node_modules/.bin/blackhole` when available and the root
 git reports holds the nearest `.git`, and use `blackhole` from PATH otherwise.
-With neither, the hook blocks.
+With neither, the hook blocks. Rerun `blackhole init` to upgrade an installed launcher.
 
 Shell edits bypass edit hooks. The judge workflow judges every pull request.
 Pre-edit compares the ledger path case-insensitively, but it does not catch
@@ -106,12 +106,56 @@ Unicode characters when comparing names, such as HFS Plus. Post-edit, stop and
 
 The hooks also do not catch these cases:
 
-- The npm install's `blackhole` needs `node` on the hook's PATH. Without it the
-  shim exits 127, which Codex treats as non-blocking.
 - A checkout directory whose name ends in a newline can make the launcher
   resolve the wrong root.
 - A Codex hook that rewrites a patch after blackhole has checked it can change
   which files the edit touches.
+
+## Exit codes
+
+`check`, `ledger`, `ci` and `object` end in one of five states, and each state
+has one next move.
+
+| Exit | State | Next move |
+| --- | --- | --- |
+| 0 | green | None. |
+| 1 | red | The author fixes what the output names. |
+| 1 (check), 2 (hook) | deadline exceeded | Fix the operation named in the diagnostic. Both commands cap the entire run at 300 seconds. |
+| 3 | waiting | A person with write access who wrote none of the change approves the head. Only `ci` waits, on its `protected` and `tests` gates. |
+| 75 | no verdict | The tool could not judge for a reason outside the checkout: git is missing, cannot start or was stopped from outside (hangup, interrupt, kill or terminate), its own output failed, the system ran out of memory, disk, threads or time, or a fetched commit could not be read. Run it again or repair the environment. |
+| 2 | usage | Fix the flags, arguments, paths or other input you typed, or run it inside a git checkout. |
+| 2 (launcher) | blocked | Replace an empty executable or fix the failure reported by the launcher. It passes through only 0, 2 and 75. |
+
+Anything the checkout's own content can cause is red, and the message names the
+path and the fix: an unreadable or non-regular file, a looping link, a checkout
+root that git places elsewhere, a git failure caused by the checkout's own
+configuration, or a malformed `blackhole.toml`, ledger or objections file. In
+`ci`, a link that resolves outside the head commit, a file it cannot judge
+there, or a `.blackhole` that is not a directory is the red gate `unreadable`.
+A head `blackhole.toml` that does not parse is the red gate `configuration`,
+approved or not, and the waiting gates the judge could still name stay listed.
+The same policy broken on the base commit is no verdict, because the pull
+request cannot fix `main`. When red
+and waiting gates are both set, `ci` is red and still lists the waiting gates.
+Its last line names the state:
+
+```text
+blackhole ci: green
+blackhole ci: red (findings)
+blackhole ci: red (findings); waiting (protected)
+blackhole ci: waiting (protected): a person with write access who wrote none of the change approves the head
+blackhole ci: no verdict: <cause>
+```
+
+The agent hooks block on red. On no verdict they judge once more, then block
+with `blackhole: no verdict: <cause>`, post-edit included. The stop hook lets
+the agent stop when Claude Code or Codex sets `stop_hook_active`, so an outage
+cannot loop forever, and shows the cause as a `systemMessage`. Only no verdict
+releases it: a red stop still blocks.
+Without git, both launchers need `blackhole` on PATH and block without it.
+Invoked directly, the post-edit hook exits 1 on an unreadable payload, and a
+failing hook also exits 1 where no `.git` exists in any parent directory. The
+launcher turns both into a block.
 
 ## Working on this repo
 
@@ -327,7 +371,16 @@ On open, reopen, head update or retarget, `judge.yml` builds `blackhole` from th
 tip of `main` when the event fired, in a job without secrets or token permissions. It fetches
 the PR head into a fresh bare Git repository and judges it as commit data.
 The verdict excludes review data. The workflow omits `--approvals`, so a
-protected change or test removal stays red and requires a maintainer merge.
+protected change or test removal waits for a person and requires a maintainer merge.
+
+The check run follows the exit code of `ci`. Exit 0 publishes success and exit
+1 failure. Exit 3 publishes `action_required`, titled `blackhole ci: waiting on a
+person`, with the waiting line as the summary and the workflow run as the
+details link. GitHub does not count `action_required` as passing, so a required
+check still blocks the merge. On exit 75 the job runs `ci` once more, and a
+second 75 publishes failure titled `blackhole ci: no verdict` with the cause.
+Any other exit publishes failure. The judge never publishes `neutral` or
+`skipped`, since both pass a required check.
 
 If a head branch name that looks like a commit SHA prevents `pull_request_target`
 from running, push the commits to a branch with another name and open a new PR
@@ -378,7 +431,8 @@ to judge recent first-parent merges from the clone's default branch. Add
 `--mode squash` for a history of squash merges. The backtest writes
 `results.jsonl` and `summary.json` under the clone's name in the output
 directory. The binary must support `ci --findings`. The summary counts the
-share of judged changes flagged by each rule and by the coverage gate.
+share of judged changes (green, red or waiting) flagged by each rule and by the
+coverage gate.
 Findings have a null label for later false-positive analysis.
 
 ## License

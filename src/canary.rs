@@ -129,7 +129,7 @@ fn hash(bytes: &[u8]) -> io::Result<String> {
         .write_all(bytes)?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        return Err(git::failure(&out));
+        return Err(git::failure(out.status, &out.stderr));
     }
     text(out.stdout)
 }
@@ -202,7 +202,7 @@ fn forgeries(tip: &str) -> io::Result<(Vec<Forgery>, Forgery)> {
     let mut batch = Batch::start()?;
     let mut counts = ci::ledger(&tree, &mut batch)?;
     let config = ci::configuration(&tree, &mut batch)?;
-    let mut read = |path| tree.judge_file(path, &mut batch);
+    let mut read = |path| tree.policy(path, &mut batch);
     if let Some(count) = counts.values_mut().next() {
         *count += 1;
     } else {
@@ -282,7 +282,7 @@ fn push(url: &str, sha: &str, branch: &str) -> io::Result<Push> {
     }
     Err(io::Error::other(format!(
         "git push failed: {}",
-        crate::diagnostic_text(&git::failure(&out).to_string())
+        crate::diagnostic_text(&git::failure(out.status, &out.stderr).to_string())
     )))
 }
 
@@ -450,24 +450,45 @@ fn verdict<'a>(log: &'a str, conclusion: &str) -> Option<Vec<&'a str>> {
     match (conclusion, summary) {
         ("success", Some("blackhole ci: green")) => Some(Vec::new()),
         ("failure", Some(summary)) => {
-            let gates = summary.strip_prefix(ci::RED)?.strip_suffix(')')?;
-            let gates: Vec<_> = gates.split(", ").collect();
-            (gates.iter().all(|gate| {
-                matches!(
-                    *gate,
-                    "behind"
-                        | "coverage"
-                        | "findings"
-                        | "ledger"
-                        | "objections"
-                        | "protected"
-                        | "tests"
-                )
-            }) && gates.is_sorted_by(|left, right| left < right))
-            .then_some(gates)
+            let (red, waiting) = match summary.strip_prefix(ci::RED) {
+                Some(rest) => match rest.split_once("); waiting (") {
+                    Some((red, waiting)) => (Some(red), Some(waiting.strip_suffix(')')?)),
+                    None => (Some(rest.strip_suffix(')')?), None),
+                },
+                None => (
+                    None,
+                    Some(summary.strip_prefix(ci::WAITING_LINE)?.split_once("): ")?.0),
+                ),
+            };
+            let mut named = match red {
+                Some(red) => gates(
+                    red,
+                    &[
+                        "behind",
+                        "configuration",
+                        "coverage",
+                        "findings",
+                        "ledger",
+                        "objections",
+                        "unreadable",
+                    ],
+                )?,
+                None => Vec::new(),
+            };
+            if let Some(waiting) = waiting {
+                named.extend(gates(waiting, &ci::WAITING)?);
+            }
+            Some(named)
         }
         _ => None,
     }
+}
+
+// A gate list ci printed is non-empty, strictly sorted and names only gates of its kind.
+fn gates<'a>(list: &'a str, known: &[&str]) -> Option<Vec<&'a str>> {
+    let gates: Vec<_> = list.split(", ").collect();
+    (gates.iter().all(|gate| known.contains(gate)) && gates.is_sorted_by(|a, b| a < b))
+        .then_some(gates)
 }
 
 fn cleanup_process(repo: &Repo, branch: &str) -> io::Result<Child> {

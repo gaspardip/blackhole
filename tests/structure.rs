@@ -104,8 +104,12 @@ fn package_discovery_checks_only_ancestors_of_selected_scripts() -> common::Resu
     assert_eq!(scoped.stdout, b"");
     assert_eq!(scoped.stderr, b"");
     let unscoped = unscoped?;
-    assert_eq!(unscoped.status.code(), Some(2), "{unscoped:?}");
-    assert!(String::from_utf8(unscoped.stderr)?.contains("Permission denied"));
+    assert_eq!(unscoped.status.code(), Some(1), "{unscoped:?}");
+    assert!(
+        String::from_utf8_lossy(&unscoped.stdout)
+            .starts_with("blackhole: cannot read blocked/package.json: Permission denied"),
+        "{unscoped:?}"
+    );
     Ok(())
 }
 

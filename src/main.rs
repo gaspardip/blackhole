@@ -1,4 +1,4 @@
-use blackhole_check::{hooks, init};
+use blackhole_check::{Fault, ci::State, deadline, hooks, init};
 use clap::{Parser, Subcommand};
 use std::{
     io::{self, Write},
@@ -55,27 +55,69 @@ enum Action {
     },
 }
 
+// Exit 3: only a person's decision clears the verdict.
+const WAITING: u8 = 3;
+// Exit 75, EX_TEMPFAIL: the tool could not judge, so the caller retries or reports instead of reading a verdict.
+const NO_VERDICT: u8 = 75;
+
+// The tool's own output failing says nothing about the checkout.
+struct Output<'a>(io::StdoutLock<'a>);
+
+impl Write for Output<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes).map_err(|e| output(&e))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush().map_err(|e| output(&e))
+    }
+}
+
+fn output(error: &io::Error) -> io::Error {
+    blackhole_check::no_verdict(format!("cannot write output: {error}"))
+}
+
 fn main() -> ExitCode {
-    let mut out = io::stdout().lock();
-    let result = match Args::parse().command {
-        Action::Init => match init::run(&mut out) {
-            Ok(code) => return ExitCode::from(code),
-            Err(e) => Err(e),
-        },
+    let mut out = Output(io::stdout().lock());
+    let command = Args::parse().command;
+    let deadline = match &command {
+        Action::Check { .. } => Some((1, "checking the repository")),
+        Action::Hook { .. } => Some((2, "reading the hook payload")),
+        _ => None,
+    };
+    let _deadline = match deadline
+        .map(|(code, activity)| deadline::start(code, activity))
+        .transpose()
+    {
+        Ok(deadline) => deadline,
+        Err(e) => {
+            let _ = writeln!(
+                io::stderr(),
+                "blackhole: no verdict: cannot start the deadline: {e}"
+            );
+            return ExitCode::from(if matches!(command, Action::Hook { .. }) {
+                2
+            } else {
+                NO_VERDICT
+            });
+        }
+    };
+    let ci = matches!(command, Action::Ci { .. });
+    let result = match command {
+        Action::Init => return report(init::run(&mut out)),
         Action::Hook { event } => return hooks::run(event),
         Action::Canary { timeout } => {
-            match blackhole_check::canary::run(Duration::from_secs(timeout), &mut out) {
-                Ok(code) => return ExitCode::from(code),
-                Err(e) => Err(e),
-            }
+            return report(blackhole_check::canary::run(
+                Duration::from_secs(timeout),
+                &mut out,
+            ));
         }
-        Action::Check { paths } => blackhole_check::check(&paths, &mut out),
+        Action::Check { paths } => blackhole_check::check(&paths, &mut out).map(u8::from),
         Action::Object {
             rule,
             path,
             reason,
             renew,
-        } => blackhole_check::object(rule, path, reason.as_deref(), renew).map(|()| false),
+        } => blackhole_check::object(rule, path, reason.as_deref(), renew).map(|()| 0),
         Action::Ci {
             base,
             head,
@@ -91,14 +133,48 @@ fn main() -> ExitCode {
             coverage_dir.as_deref(),
             findings.as_deref(),
             &mut out,
-        ),
-        Action::Ledger => blackhole_check::regenerate(&mut out),
+        )
+        .map(|state| match state {
+            State::Green => 0,
+            State::Red => 1,
+            State::Waiting => WAITING,
+        }),
+        Action::Ledger => blackhole_check::regenerate(&mut out).map(u8::from),
     };
-    match result {
-        Ok(found) => ExitCode::from(u8::from(found)),
-        Err(e) => {
+    let error = match result {
+        Ok(code) => return ExitCode::from(code),
+        Err(error) => error,
+    };
+    // A closed pipe must not change the exit code, which is the verdict.
+    let code = match blackhole_check::fault(&error) {
+        Fault::Usage => {
+            let _ = writeln!(io::stderr().lock(), "blackhole: {error}");
+            2
+        }
+        Fault::Red => {
+            let _ = writeln!(out, "blackhole: {error}");
+            1
+        }
+        Fault::NoVerdict if ci => {
+            let cause = blackhole_check::diagnostic_text(&error.to_string()).into_owned();
+            let _ = writeln!(out, "blackhole ci: no verdict: {cause}");
+            NO_VERDICT
+        }
+        Fault::NoVerdict => {
+            let _ = writeln!(io::stderr().lock(), "blackhole: no verdict: {error}");
+            NO_VERDICT
+        }
+    };
+    ExitCode::from(code)
+}
+
+// Init and the canary print their own result; any error they return is a usage failure.
+fn report(result: io::Result<u8>) -> ExitCode {
+    result.map_or_else(
+        |e| {
             let _ = writeln!(io::stderr().lock(), "blackhole: {e}");
             ExitCode::from(2)
-        }
-    }
+        },
+        ExitCode::from,
+    )
 }

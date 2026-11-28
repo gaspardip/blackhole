@@ -24,7 +24,7 @@ pub(crate) fn origin(root: &Path) -> io::Result<Option<Repo>> {
     match out.status.code() {
         Some(0) => Ok(parse(String::from_utf8_lossy(&out.stdout).trim_end())),
         Some(1) => Ok(None),
-        _ => Err(crate::git::failure(&out)),
+        _ => Err(crate::git::failure(out.status, &out.stderr)),
     }
 }
 

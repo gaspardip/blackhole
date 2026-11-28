@@ -257,26 +257,126 @@ fn stop_blocks_when_the_checkout_check_cannot_complete() {
     let dir = repo();
     let root = dir.path();
     fs::write(root.join("blackhole.toml"), "broken = [").unwrap();
-    let error = String::from_utf8(hook(root, "stop", &json!({}), 2)).unwrap();
-    assert!(error.starts_with("blackhole: blackhole.toml:"));
-    assert_eq!(error.lines().count(), 1);
+    fs::write(root.join("a.py"), "pass").unwrap();
+    // A broken policy file is the author's to fix, so the loop guard does not release it.
+    for (event, payload) in [
+        ("stop", json!({})),
+        ("stop", json!({"stop_hook_active":true})),
+        ("post-edit", edit("Write", "a.py")),
+    ] {
+        let error = String::from_utf8(hook(root, event, &payload, 2)).unwrap();
+        assert!(error.starts_with("blackhole: blackhole.toml:"), "{event}");
+        assert_eq!(error.lines().count(), 1);
+    }
 }
 
 #[test]
 fn blocking_hooks_block_when_git_reports_the_wrong_checkout_root() {
     let dir = repo();
     let root = dir.path();
-    let outside = tempdir().unwrap();
+    // Exit 1 needs a directory with no `.git` above it, which the default temporary directory may not be.
+    let outside = tempfile::tempdir_in("/tmp").unwrap();
     common::git(
         root,
         &["config", "core.worktree", outside.path().to_str().unwrap()],
     )
     .unwrap();
-    for (event, payload) in [("stop", json!({})), ("pre-edit", edit("Write", "a.py"))] {
+    // The checkout's own git configuration is the author's to fix, so the loop guard does not release it.
+    for (event, payload) in [
+        ("stop", json!({})),
+        ("stop", json!({"stop_hook_active":true})),
+        ("pre-edit", edit("Write", "a.py")),
+        ("post-edit", edit("Write", "a.py")),
+    ] {
         let error = String::from_utf8(hook(root, event, &payload, 2)).unwrap();
-        assert!(error.contains("checkout root mismatch"), "{event}: {error}");
+        assert!(
+            error.starts_with("blackhole: checkout root mismatch"),
+            "{event}: {error}"
+        );
+        assert_eq!(error.lines().count(), 1);
         assert_ne!(hook(outside.path(), event, &payload, 1), b"");
     }
+}
+
+#[test]
+fn stop_reads_its_whole_payload_before_blocking() {
+    let dir = repo();
+    let outside = tempdir().unwrap();
+    common::git(
+        dir.path(),
+        &["config", "core.worktree", outside.path().to_str().unwrap()],
+    )
+    .unwrap();
+    // A payload larger than a pipe buffer fails to arrive unless the hook drains stdin.
+    let payload = json!({"stop_hook_active": false, "pad": "x".repeat(1 << 20)});
+    assert_ne!(hook(dir.path(), "stop", &payload, 2), b"");
+}
+
+fn stop_without_git(root: &Path, active: bool, status: i32) -> std::process::Output {
+    let empty = tempdir().unwrap();
+    let mut cmd = common::command(env!("CARGO_BIN_EXE_blackhole"));
+    cmd.args(["hook", "stop"])
+        .current_dir(root)
+        .env("PATH", empty.path());
+    let payload = json!({"stop_hook_active":active}).to_string();
+    agent::run_input(&mut cmd, payload.as_bytes(), status, false)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_loop_guard_releases_only_when_the_environment_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let active = json!({"stop_hook_active":true});
+    let dir = repo();
+    let root = dir.path();
+    std::os::unix::fs::symlink("loop.py", root.join("loop.py")).unwrap();
+    let error = String::from_utf8(hook(root, "stop", &active, 2)).unwrap();
+    assert!(
+        error.starts_with("blackhole: cannot read loop.py: ") && error.contains("remove it"),
+        "{error}"
+    );
+    fs::remove_file(root.join("loop.py")).unwrap();
+
+    let secret = root.join("secret.py");
+    fs::write(&secret, "pass").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    // A privileged user reads the file anyway, and then there is nothing to refuse.
+    if fs::File::open(&secret).is_err() {
+        let error = String::from_utf8(hook(root, "stop", &active, 2)).unwrap();
+        assert!(
+            error.starts_with("blackhole: cannot read secret.py: "),
+            "{error}"
+        );
+    }
+    fs::remove_file(&secret).unwrap();
+
+    fs::write(root.join(".git/config"), "[broken").unwrap();
+    common::git(root, &["status"]).unwrap_err();
+    let error = String::from_utf8(hook(root, "stop", &active, 2)).unwrap();
+    assert!(
+        error.starts_with("blackhole: ") && !error.contains("no verdict"),
+        "{error}"
+    );
+    fs::write(root.join(".git/config"), "").unwrap();
+
+    // Claude and Codex set this flag when a stop hook already continued the turn, so an outage cannot loop forever.
+    // Both hosts drop stderr when a hook exits 0, so the warning is a systemMessage on stdout.
+    let released = stop_without_git(root, true, 0);
+    assert_eq!(released.stderr, b"", "{released:?}");
+    assert_eq!(released.stdout.split_inclusive(|&b| b == b'\n').count(), 1);
+    assert!(released.stdout.ends_with(b"\n"));
+    let output: Value = serde_json::from_slice(&released.stdout).unwrap();
+    let message = output["systemMessage"].as_str().unwrap();
+    assert!(
+        message.starts_with("blackhole: no verdict: ")
+            && message.ends_with("the judgment could not run, so the agent may stop"),
+        "{message}"
+    );
+    assert_eq!(output.as_object().unwrap().len(), 1);
+    let blocked = stop_without_git(root, false, 2);
+    assert_eq!(blocked.stdout, b"");
+    let blocked = String::from_utf8(blocked.stderr).unwrap();
+    assert!(blocked.starts_with("blackhole: no verdict: "), "{blocked}");
 }
 
 #[cfg(unix)]
@@ -285,11 +385,40 @@ fn check_resolution_errors_escape_the_path() {
     let dir = repo();
     let root = dir.path();
     std::os::unix::fs::symlink("loop\n", root.join("loop\n")).unwrap();
-    let out = run(root, &["check", "loop\n/file.py"], "", 2, false);
-    assert_eq!(out.stdout, b"");
-    let error = String::from_utf8(out.stderr).unwrap();
-    assert!(error.contains(r"loop\n/file.py"), "{error:?}");
+    // A looping link is the checkout's to fix, so it is red and names the path.
+    let out = run(root, &["check", "loop\n/file.py"], "", 1, false);
+    assert_eq!(out.stderr, b"");
+    let error = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        error.contains(r"loop\n/file.py") && error.contains("remove it"),
+        "{error:?}"
+    );
     assert_eq!(error.lines().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_targets_keep_the_class_of_their_filesystem_failure() {
+    let dir = repo();
+    let root = dir.path();
+    std::os::unix::fs::symlink("loop.py", root.join("loop.py")).unwrap();
+    for event in ["pre-edit", "post-edit"] {
+        let error = String::from_utf8(hook(root, event, &edit("Write", "loop.py"), 2)).unwrap();
+        assert!(
+            error.starts_with("blackhole: cannot resolve ")
+                && error.contains("loop.py")
+                && error.contains("remove it"),
+            "{event}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_malformed_git_marker_is_not_outside_a_checkout() {
+    // The default temporary directory can sit under a stray `.git`, and this test needs one it controls.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    assert_ne!(hook(dir.path(), "stop", &json!({}), 2), b"");
 }
 
 #[test]
@@ -468,7 +597,7 @@ fn pre_edit_refuses_unreadable_and_ambiguous_targets() {
         let err = run(dir.path(), &["hook", "pre-edit"], data, 2, false).stderr;
         assert_eq!(String::from_utf8(err).unwrap().lines().count(), 1);
     }
-    let outside = tempdir().unwrap();
+    let outside = tempfile::tempdir_in("/tmp").unwrap();
     let _ = run(outside.path(), &["hook", "pre-edit"], "{", 1, false);
 }
 
@@ -904,7 +1033,7 @@ fn edit_cwd_is_validated_before_expanding_patch_targets() {
     for (event, status) in EDIT_ERRORS {
         let message = String::from_utf8(hook(dir.path(), event, &payload, status)).unwrap();
         assert!(
-            message.starts_with("blackhole: invalid hook cwd:"),
+            message.starts_with("blackhole: cannot resolve hook cwd "),
             "unexpected cwd diagnostic"
         );
         assert_eq!(message.lines().count(), 1);
@@ -1022,13 +1151,8 @@ fn ignored_tools_skip_input_typing() {
 #[should_panic(expected = "incomplete test input")]
 fn ordinary_run_requires_complete_input() {
     let dir = repo();
-    let _ = run(
-        dir.path(),
-        &["hook", "stop"],
-        &" ".repeat(1024 * 1024),
-        0,
-        false,
-    );
+    // `check` never reads stdin, so the harness must report the input it could not deliver.
+    let _ = run(dir.path(), &["check"], &" ".repeat(1024 * 1024), 0, false);
 }
 
 #[cfg(unix)]
@@ -1039,11 +1163,7 @@ fn post_edit_validates_targets_before_listing() {
     let root = dir.path();
     fs::write(root.join(OsStr::from_bytes(b"non-utf8-\xff")), "").unwrap();
     let out = hook(root, "post-edit", &edit("Write", "bad\0name"), 1);
-    assert!(
-        String::from_utf8(out)
-            .unwrap()
-            .contains("Cannot resolve edit target")
-    );
+    assert!(String::from_utf8(out).unwrap().contains("cannot resolve "));
     fs::write(root.join("a[1].py"), "# noqa").unwrap();
     let expected = run(root, &["check", "a[1].py"], "", 1, false).stdout;
     assert_eq!(
@@ -1053,7 +1173,599 @@ fn post_edit_validates_targets_before_listing() {
     let outside = edit("Write", "../outside.py");
     assert_eq!(hook(root, "post-edit", &outside, 0), b"");
     fs::write(root.join("blackhole.toml"), "broken = [").unwrap();
-    hook(root, "post-edit", &outside, 1);
+    let broken = hook(root, "post-edit", &outside, 2);
+    assert!(broken.starts_with(b"blackhole: blackhole.toml:"));
+}
+
+#[cfg(unix)]
+fn git_shim(dir: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let real = String::from_utf8(
+        common::command("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let shim = dir.join("git");
+    fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\nreal='{}'\n{script}\nexec \"$real\" \"$@\"\n",
+            real.trim_end()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+// A git that the machine stops with a signal never answered, whatever the checkout holds.
+#[cfg(unix)]
+fn git_killed_on(dir: &Path, subcommand: &str, signal: &str, once: bool) {
+    let state = dir.join("killed");
+    let guard = if once {
+        format!(
+            "[ -e '{0}' ] || {{ : > '{0}'; kill -{signal} $$; }}",
+            state.display()
+        )
+    } else {
+        format!("kill -{signal} $$")
+    };
+    let request = if subcommand == "cat-file" {
+        "IFS= read -r request; "
+    } else {
+        ""
+    };
+    git_shim(
+        dir,
+        &format!(r#"case " $* " in *" {subcommand} "*) {request}{guard};; esac"#),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_keeps_no_verdict_for_a_stopped_machine() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.ts"), "export const a = 1;\n").unwrap();
+    let shims = tempdir().unwrap();
+    // Only a signal from outside is an outage; any other could come from what git read.
+    for (signal, code) in [("KILL", 75), ("TERM", 75), ("USR1", 1)] {
+        git_killed_on(shims.path(), "ls-files", signal, false);
+        let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .env("PATH", shims.path())
+            .arg("check")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{signal}: {out:?}");
+    }
+    // A parser thread the system cannot start is not a finding in the file.
+    let out = common::command("sh")
+        .current_dir(root)
+        .args(["-c", "ulimit -v 700000 && exec \"$0\" check"])
+        .arg(env!("CARGO_BIN_EXE_blackhole"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+    assert_eq!(out.stdout, b"", "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_keeps_the_signal_when_git_stops_during_a_head_blob_read() {
+    let dir = repo();
+    let root = dir.path();
+    common::git(root, &["commit", "--allow-empty", "-qm", "base"]).unwrap();
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    common::git(root, &["add", "a.py"]).unwrap();
+    common::git(root, &["commit", "-qm", "head"]).unwrap();
+    let shims = tempdir().unwrap();
+    for (signal, status, expected) in [
+        ("USR1", 1, "git crashed: "),
+        ("KILL", 75, "blackhole ci: no verdict: git did not finish: "),
+    ] {
+        git_killed_on(shims.path(), "cat-file", signal, false);
+        let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .env("PATH", shims.path())
+            .args(["ci", "--base", "HEAD~", "--head", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{signal}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.starts_with(expected), "{signal}: {stdout}");
+        if status == 1 {
+            assert_eq!(
+                stdout.lines().last(),
+                Some("blackhole ci: red (unreadable)")
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn coverage_keeps_a_head_blob_crash_red_and_preserves_pending_gates() {
+    let dir = repo();
+    let root = dir.path();
+    let config = "[coverage]\nlcov = \"reports/lcov.info\"\n";
+    fs::write(root.join("blackhole.toml"), config).unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "base"]).unwrap();
+    fs::write(root.join("blackhole.toml"), format!("# head\n{config}")).unwrap();
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "head"]).unwrap();
+    let blob = common::git(root, &["rev-parse", "HEAD:a.py"]).unwrap();
+    let shims = tempdir().unwrap();
+    git_shim(
+        shims.path(),
+        &format!(
+            r#"case " $* " in *" cat-file "*)
+                while IFS= read -r request; do
+                    [ "${{request##* }}" != '{blob}' ] || kill -USR1 $$
+                    printf '%s\n' "$request" | "$real" "$@" || exit $?
+                done
+                exit 0;;
+            esac"#
+        ),
+    );
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .env("PATH", shims.path())
+        .args(["ci", "--base", "HEAD~", "--head", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("git crashed: "), "{stdout}");
+    assert_eq!(
+        stdout.lines().last(),
+        Some("blackhole ci: red (unreadable); waiting (protected)")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retry_judges_from_the_starting_directory() {
+    let dir = repo();
+    let root = dir.path();
+    // A repository with no GitHub origin is not guarded, and init says so with exit 1.
+    let _ = run(root, &["init"], "", 1, false);
+    fs::write(root.join("a.py"), "# noqa").unwrap();
+    let expected = check(root, &["a.py"], 1);
+    let shims = tempdir().unwrap();
+    // The first listing runs after the policy is read from inside `.blackhole`.
+    git_killed_on(shims.path(), "ls-files", "KILL", true);
+    let mut cmd = common::command(env!("CARGO_BIN_EXE_blackhole"));
+    cmd.args(["hook", "post-edit"])
+        .current_dir(root)
+        .env("PATH", shims.path());
+    let payload = edit("Write", "a.py").to_string();
+    let out = agent::run_input(&mut cmd, payload.as_bytes(), 2, false);
+    assert!(shims.path().join("killed").exists());
+    assert_eq!(out.stderr, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_looping_hook_cwd_is_red() {
+    let dir = repo();
+    let root = dir.path();
+    std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+    let mut payload = edit("Write", "a.py");
+    payload["cwd"] = json!("loop");
+    for event in ["pre-edit", "post-edit"] {
+        let error = String::from_utf8(hook(root, event, &payload, 2)).unwrap();
+        assert!(
+            error.starts_with("blackhole: cannot resolve hook cwd loop: ")
+                && error.contains("remove it"),
+            "{event}: {error}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn coverage_keeps_an_outage_apart_from_missing_evidence() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(
+        root.join("blackhole.toml"),
+        "[coverage]\nlcov = \"reports/lcov.info\"\n",
+    )
+    .unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "base"]).unwrap();
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "head"]).unwrap();
+    let head = common::git(root, &["rev-parse", "HEAD"]).unwrap();
+    let reports = tempdir().unwrap();
+    let report = reports.path().join(&head).join("reports");
+    fs::create_dir_all(&report).unwrap();
+    fs::write(report.join("lcov.info"), "SF:a.py\nDA:1,1\nend_of_record\n").unwrap();
+    let shims = tempdir().unwrap();
+    // The checkout lookup runs only for the report, so a stopped git there is an outage, not missing coverage.
+    git_killed_on(shims.path(), "--is-bare-repository", "KILL", false);
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .env("PATH", shims.path())
+        .args(["ci", "--base", "HEAD~", "--head", "HEAD", "--coverage-dir"])
+        .arg(reports.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .starts_with("blackhole ci: no verdict: ")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_and_stop_report_a_tracked_fifo() {
+    let dir = repo();
+    let root = dir.path();
+    let path = root.join("a.py");
+    fs::write(&path, "pass\n").unwrap();
+    common::git(root, &["add", "a.py"]).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(
+        common::command("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let [checked, stopped] = [&["check"][..], &["hook", "stop"]].map(|args| {
+        common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    });
+    assert_eq!(
+        [checked.status.code(), stopped.status.code()],
+        [Some(1), Some(2)],
+        "{checked:?} {stopped:?}"
+    );
+    assert!(
+        checked.stdout.starts_with(b"blackhole: cannot read a.py: "),
+        "{checked:?}"
+    );
+    assert_eq!(stopped.stderr, checked.stdout);
+    assert_eq!(
+        hook(root, "stop", &json!({"stop_hook_active":true}), 2),
+        checked.stdout
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_finishes_with_a_verdict_when_git_stops_resolving_a_revision() {
+    let dir = repo();
+    let root = dir.path();
+    common::git(root, &["commit", "--allow-empty", "-qm", "base"]).unwrap();
+    let shims = tempdir().unwrap();
+    for (signal, status) in [
+        ("USR1", 1),
+        ("HUP", 75),
+        ("INT", 75),
+        ("KILL", 75),
+        ("TERM", 75),
+    ] {
+        git_killed_on(shims.path(), "rev-parse", signal, false);
+        let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .env("PATH", shims.path())
+            .args(["ci", "--base", "HEAD", "--head", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{signal}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let last = stdout.lines().last().unwrap();
+        if status == 1 {
+            assert!(stdout.starts_with("git crashed: "), "{stdout}");
+            assert_eq!(last, "blackhole ci: red (unreadable)", "{stdout}");
+        } else {
+            assert!(
+                last.starts_with("blackhole ci: no verdict: git did not finish: "),
+                "{signal}: {stdout}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+fn with_deadline(root: &Path, args: &[&str], stdin: &str) -> std::process::Output {
+    common::command("python3")
+        .args([
+            "-I",
+            "-c",
+            r"
+import os
+import signal
+import subprocess
+import sys
+
+stdin = {'block': subprocess.PIPE, 'eof': subprocess.DEVNULL}.get(sys.argv[1])
+if sys.argv[1] == 'tty':
+    import pty
+    terminal, stdin = pty.openpty()
+with subprocess.Popen(sys.argv[2:], stdin=stdin, stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE, start_new_session=True) as proc:
+    try:
+        proc.wait(timeout=10)
+        stdout, stderr = proc.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        sys.exit('blackhole missed its deadline or left a child running')
+sys.stdout.buffer.write(stdout)
+sys.stderr.buffer.write(stderr)
+sys.exit(proc.returncode)
+",
+            stdin,
+            env!("CARGO_BIN_EXE_blackhole"),
+        ])
+        .args(args)
+        .env("BLACKHOLE_TEST_DEADLINE_MS", "1000")
+        .current_dir(root)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn check_and_stop_hit_the_deadline_when_git_cannot_finish_listing() {
+    let dir = repo();
+    let root = dir.path();
+    assert!(
+        common::command("mkfifo")
+            .arg(root.join(".gitignore"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    let checked = with_deadline(root, &["check"], "eof");
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert_eq!(
+        checked.stderr,
+        b"blackhole: deadline exceeded while running git ls-files\n"
+    );
+
+    let stopped = with_deadline(root, &["hook", "stop"], "eof");
+    assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+    assert_eq!(
+        stopped.stderr,
+        b"blackhole: deadline exceeded while running git ls-files\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_deadline_also_covers_a_blocked_read() {
+    let dir = repo();
+    let out = with_deadline(dir.path(), &["hook", "stop"], "block");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(
+        out.stderr,
+        b"blackhole: deadline exceeded while reading the hook payload\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_run_from_a_terminal_judges_without_a_payload() {
+    let dir = repo();
+    let out = with_deadline(dir.path(), &["hook", "stop"], "tty");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(out.stderr, b"", "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn coverage_checks_both_blob_sizes_before_requesting_their_bodies() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(
+        root.join("blackhole.toml"),
+        "[coverage]\nlcov = \"reports/lcov.info\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "base"]).unwrap();
+    fs::write(root.join("a.py"), "x = 2\n").unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "head"]).unwrap();
+    let shims = tempdir().unwrap();
+    git_shim(
+        shims.path(),
+        r#"case " $* " in *" cat-file "*)
+            while IFS= read -r request; do
+                case "$request" in
+                    "info $BLOB") printf '%s blob %s\n' "$BLOB" "$SIZE"; continue;;
+                    "$BLOB"|"contents $BLOB")
+                        if [ "$SIZE" -gt 1072693248 ]; then
+                            : > "$BODY"
+                            exit 42
+                        fi;;
+                esac
+                printf '%s\n' "$request" | "$real" "$@" || exit $?
+            done
+            exit 0;;
+        esac"#,
+    );
+    for rev in ["HEAD~:a.py", "HEAD:a.py"] {
+        let blob = common::git(root, &["rev-parse", rev]).unwrap();
+        for (size, expected) in [
+            ("1072693248", "trusted report missing"),
+            ("1072693249", "a.py exceeds Git's text diff size limit"),
+        ] {
+            let body = shims.path().join("body-requested");
+            let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+                .current_dir(root)
+                .env("PATH", shims.path())
+                .env("BLOB", &blob)
+                .env("SIZE", size)
+                .env("BODY", &body)
+                .args(["ci", "--base", "HEAD~", "--head", "HEAD"])
+                .output()
+                .unwrap();
+            assert!(!body.exists(), "{rev} at {size}: {out:?}");
+            assert_eq!(out.status.code(), Some(1), "{rev} at {size}: {out:?}");
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert!(stdout.contains(expected), "{rev} at {size}: {stdout}");
+            assert_eq!(stdout.lines().last(), Some("blackhole ci: red (coverage)"));
+        }
+    }
+}
+
+#[test]
+fn check_and_stop_distinguish_a_replaced_tracked_file_from_a_gitlink() {
+    let dir = repo();
+    let root = dir.path();
+    common::git(root, &["commit", "--allow-empty", "-qm", "base"]).unwrap();
+    let base = common::git(root, &["rev-parse", "HEAD"]).unwrap();
+    common::git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{base},module"),
+        ],
+    )
+    .unwrap();
+    fs::create_dir(root.join("module")).unwrap();
+    assert_eq!(check(root, &[], 0), b"");
+    assert_eq!(hook(root, "stop", &json!({}), 0), b"");
+
+    let path = root.join("a.py");
+    fs::write(&path, "pass\n").unwrap();
+    common::git(root, &["add", "a.py"]).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let [checked, stopped] = [&["check"][..], &["hook", "stop"]].map(|args| {
+        common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap()
+    });
+    assert_eq!(
+        [checked.status.code(), stopped.status.code()],
+        [Some(1), Some(2)],
+        "{checked:?} {stopped:?}"
+    );
+    assert!(
+        checked.stdout.starts_with(b"blackhole: cannot read a.py: "),
+        "{checked:?}"
+    );
+    assert_eq!(stopped.stderr, checked.stdout);
+}
+
+#[test]
+fn coverage_reads_an_added_oversized_source_without_a_text_diff() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(
+        root.join("blackhole.toml"),
+        "[coverage]\nlcov = \"reports/lcov.info\"\n",
+    )
+    .unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "base"]).unwrap();
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    common::git(root, &["add", "a.py"]).unwrap();
+    common::git(root, &["commit", "-qm", "head"]).unwrap();
+    let blob = common::git(root, &["rev-parse", "HEAD:a.py"]).unwrap();
+    let head = common::git(root, &["rev-parse", "HEAD"]).unwrap();
+    let reports = tempdir().unwrap();
+    let report = reports.path().join(&head).join("reports");
+    fs::create_dir_all(&report).unwrap();
+    fs::write(report.join("lcov.info"), "SF:a.py\nDA:1,1\nend_of_record\n").unwrap();
+    let shims = tempdir().unwrap();
+    git_shim(
+        shims.path(),
+        r#"case " $* " in *" cat-file "*)
+            while IFS= read -r request; do
+                case "$request" in
+                    "info $BLOB") printf '%s blob 1072693249\n' "$BLOB"; continue;;
+                esac
+                printf '%s\n' "$request" | "$real" "$@" || exit $?
+            done
+            exit 0;;
+        esac"#,
+    );
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .env("PATH", shims.path())
+        .env("BLOB", &blob)
+        .args(["ci", "--base", "HEAD~", "--head", "HEAD", "--coverage-dir"])
+        .arg(reports.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().lines().last(),
+        Some("blackhole ci: green")
+    );
+}
+
+#[test]
+fn coverage_skips_the_size_limit_for_an_unchanged_oversized_blob() {
+    for change in ["mode", "rename"] {
+        let dir = repo();
+        let root = dir.path();
+        fs::write(
+            root.join("blackhole.toml"),
+            "[coverage]\nlcov = \"reports/lcov.info\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("a.py"), "x = 1\n").unwrap();
+        common::git(root, &["add", "-A"]).unwrap();
+        common::git(root, &["commit", "-qm", "base"]).unwrap();
+        let blob = common::git(root, &["rev-parse", "HEAD:a.py"]).unwrap();
+        if change == "mode" {
+            common::git(root, &["update-index", "--chmod=+x", "a.py"]).unwrap();
+        } else {
+            common::git(root, &["mv", "a.py", "b.py"]).unwrap();
+        }
+        common::git(root, &["commit", "-qm", "head"]).unwrap();
+        let shims = tempdir().unwrap();
+        git_shim(
+            shims.path(),
+            r#"case " $* " in *" cat-file "*)
+                while IFS= read -r request; do
+                    case "$request" in
+                        "info $BLOB") printf '%s blob 1072693249\n' "$BLOB"; continue;;
+                    esac
+                    printf '%s\n' "$request" | "$real" "$@" || exit $?
+                done
+                exit 0;;
+            esac"#,
+        );
+        let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .env("PATH", shims.path())
+            .env("BLOB", &blob)
+            .args(["ci", "--base", "HEAD~", "--head", "HEAD"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{change}: {out:?}");
+        assert_eq!(
+            stdout.lines().last(),
+            Some("blackhole ci: green"),
+            "{change}"
+        );
+    }
 }
 
 #[test]

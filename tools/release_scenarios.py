@@ -9,6 +9,24 @@ import tempfile
 from pathlib import Path
 
 
+# Only a person can clear these gates; every other gate is the author's to fix.
+WAITING = ("protected", "tests")
+
+
+def summary(verdict: str) -> tuple[int, str]:
+    """The exit code and last line ci prints for an expect file's verdict, as tests/evasion.rs reads it."""
+    if verdict == "green":
+        return 0, "blackhole ci: green"
+    if not verdict.startswith("red "):
+        raise ValueError("invalid scenario verdict")
+    gates = verdict.split()[1:]
+    red = ", ".join(gate for gate in gates if gate not in WAITING)
+    waiting = ", ".join(gate for gate in gates if gate in WAITING)
+    if not red:
+        return 3, f"blackhole ci: waiting ({waiting}): a person with write access who wrote none of the change approves the head"
+    return 1, f"blackhole ci: red ({red})" + (f"; waiting ({waiting})" if waiting else "")
+
+
 def run_case(cli: Path, case: Path, repo: Path, artifacts: Path) -> None:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
@@ -61,15 +79,14 @@ def run_case(cli: Path, case: Path, repo: Path, artifacts: Path) -> None:
         cmd += ["--approvals", file]
 
     result = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, check=False)
+    code, line = summary(verdict)
     if verdict == "green":
         advisory = case / "advisory"
-        expected = (0, advisory.read_text() if advisory.exists() else "")
+        expected = (code, (advisory.read_text() if advisory.exists() else "") + line + "\n")
         observed = (result.returncode, result.stdout)
-    elif verdict.startswith("red "):
-        expected = (1, "blackhole ci: red (" + ", ".join(verdict.split()[1:]) + ")")
-        observed = (result.returncode, (result.stdout.splitlines() or [""])[-1])
     else:
-        raise ValueError("invalid scenario verdict")
+        expected = (code, line)
+        observed = (result.returncode, (result.stdout.splitlines() or [""])[-1])
     if (*observed, result.stderr) != (*expected, ""):
         raise ValueError(f"expected {verdict}, got exit {result.returncode}\n{result.stdout}{result.stderr}")
 

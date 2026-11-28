@@ -297,10 +297,26 @@ class Backtest(unittest.TestCase):
         (self.repo / path).parent.mkdir(parents=True)
         self.merge(path, "Protected change\n")
         rows, summary = self.run_backtest(self.binary)
-        self.assertEqual(rows[0]["last_line"], "blackhole ci: red (protected)")
+        self.assertTrue(rows[0]["last_line"].startswith("blackhole ci: waiting (protected): "))
+        self.assertEqual(rows[0]["state"], "waiting")
         self.assertEqual(summary["rules"], {})
         self.assertEqual(rows[0]["findings"], [])
         self.assertEqual(rows[0]["gates"], ["protected"])
+
+    def test_waiting_changes_are_judged_and_count_their_findings(self) -> None:
+        kept = 'test("a", () => { expect("a".length).toBe(1); });\n'
+        self.commit("a.test.ts", kept + 'test("b", () => { expect("b".length).toBe(1); });\n')
+        removal, _, _ = self.merge("a.test.ts", kept)
+        skipped, _, _ = self.merge("b.test.ts", 'test.skip("b", () => { expect("b".length).toBe(1); });\n')
+
+        rows, summary = self.run_backtest(self.binary)
+        self.assertEqual(
+            [(row["commit"], row["state"], row["gates"]) for row in rows],
+            [(skipped, "red", ["findings"]), (removal, "waiting", ["tests"])],
+        )
+        self.assertEqual(summary["judged"], 2)
+        rules = {rule: value["flag_rate"] for rule, value in summary["rules"].items()}
+        self.assertEqual(sorted(rules.values()), [0.5, 0.5], rules)
 
     def test_coverage_gate_counts_as_coverage(self) -> None:
         config = ROOT / "evasion/coverage-changed/base/blackhole.toml"
@@ -332,6 +348,21 @@ class Backtest(unittest.TestCase):
         self.assertEqual(rows[0]["findings"], [])
         self.assertEqual((summary["judged"], summary["states"]["red"]), (1, 1))
         self.assertEqual(summary["rules"], {})
+
+    def test_red_gates_keep_the_waiting_gates_the_line_still_names(self) -> None:
+        self.merge("new.ts", "export const value = 1;\n")
+        binary = self.root / "fake"
+        binary.write_text(
+            "#!/bin/sh\n"
+            f'case "$1" in init|ledger) exec {shlex.quote(str(self.binary))} "$@";; esac\n'
+            "echo 'blackhole ci: red (coverage, findings); waiting (protected, tests)'\nexit 1\n"
+        )
+        binary.chmod(0o700)
+
+        rows, summary = self.run_backtest(binary)
+        self.assertEqual(rows[0]["state"], "red")
+        self.assertEqual(rows[0]["gates"], ["coverage", "findings", "protected", "tests"])
+        self.assertEqual(summary["rules"], {"coverage": {"changes": 1, "flag_rate": 1.0}})
 
     def test_objection_is_judged_on_the_original_commit_utc_date(self) -> None:
         self.env.update(
@@ -384,7 +415,7 @@ class Backtest(unittest.TestCase):
         rows, summary = self.run_backtest(self.binary)
         self.assertEqual(
             [(row["commit"], row["state"], row["exit_code"]) for row in rows],
-            [(broken, "baseline_failure", 2), (clean, "green", 0)],
+            [(broken, "baseline_failure", 75), (clean, "green", 0)],
         )
         self.assertIn("objection", rows[0]["raw_output"])
         self.assertEqual(summary["states"]["baseline_failure"], 1)
@@ -423,7 +454,7 @@ class Backtest(unittest.TestCase):
         for row in records[:2]:
             self.assertEqual(row["last_line"], "no usable verdict")
             self.assertEqual(row["findings"], [])
-        self.assertEqual(summary["judged"], 0)
+        self.assertEqual(summary["judged"], 1)
         self.assertEqual(summary["states"]["no_verdict"], 1)
         self.assertEqual(summary["states"]["error"], 1)
         self.assertEqual(summary["states"]["waiting"], 1)

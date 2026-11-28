@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -16,25 +16,101 @@ pub enum Event {
     Stop,
 }
 
+const LIMIT: u64 = 64 * 1024 * 1024;
+
 #[must_use]
 pub fn run(event: Event) -> ExitCode {
-    let mut out = HookOutput(io::stderr().lock());
-    match handle(event, &mut out) {
-        Ok(false) => ExitCode::SUCCESS,
-        Ok(true) => ExitCode::from(2),
-        Err(error) => {
-            let _ = writeln!(
-                out,
-                "blackhole: {}",
-                crate::diagnostic_text(&error.to_string())
-            );
-            match event {
-                // A guard that cannot decide inside a checkout must block, since Codex ignores exit 1.
-                Event::PreEdit | Event::Stop if crate::files::in_checkout() => ExitCode::from(2),
-                _ => ExitCode::FAILURE,
-            }
+    // The agent writes the payload before it waits, so it is drained first; Stop needs it only for the loop guard.
+    let payload = match event {
+        // Run by hand from a terminal, Stop has no host payload to wait for.
+        Event::Stop if io::stdin().is_terminal() => Ok(Vec::new()),
+        _ => match payload() {
+            Err(_) if matches!(event, Event::Stop) => Ok(Vec::new()),
+            read => read,
+        },
+    };
+    crate::deadline::activity(|| "judging the hook".into());
+    // Reading the policy moves the process into `.blackhole`, and a retry must resolve the payload from where the agent started.
+    let start = std::env::current_dir();
+    let (bytes, (text, result)) = match payload {
+        Ok(bytes) => {
+            let first = attempt(event, &bytes);
+            // A failure that is no verdict can be transient, so it gets a second judgment.
+            let judged = if first
+                .1
+                .as_ref()
+                .is_err_and(|e| crate::fault(e) == crate::Fault::NoVerdict)
+            {
+                match start.as_ref().map(std::env::set_current_dir) {
+                    Ok(Err(e)) => (first.0, Err(e)),
+                    _ => attempt(event, &bytes),
+                }
+            } else {
+                first
+            };
+            (bytes, judged)
         }
+        Err(error) => (Vec::new(), (Vec::new(), Err(error))),
+    };
+    let mut out = HookOutput(io::stderr().lock());
+    let _ = out.write_all(&text);
+    let error = match result {
+        Ok(false) => return ExitCode::SUCCESS,
+        Ok(true) => return ExitCode::from(2),
+        Err(error) => error,
+    };
+    let cause = crate::diagnostic_text(&error.to_string()).into_owned();
+    let fault = crate::fault(&error);
+    if fault != crate::Fault::NoVerdict {
+        let _ = writeln!(out, "blackhole: {cause}");
+    } else if matches!(event, Event::Stop) && continued(&bytes) {
+        // Both hosts drop stderr when a hook exits 0 but show a systemMessage from stdout.
+        let message = format!(
+            "blackhole: no verdict: {cause}; the judgment could not run, so the agent may stop"
+        );
+        let _ = writeln!(
+            io::stdout(),
+            "{}",
+            serde_json::json!({ "systemMessage": message })
+        );
+        return ExitCode::SUCCESS;
+    } else {
+        let _ = writeln!(out, "blackhole: no verdict: {cause}");
     }
+    if crate::files::outside_checkout() {
+        return ExitCode::FAILURE;
+    }
+    match (fault, event) {
+        // The edit already happened, and a payload the hook cannot read leaves nothing to report on.
+        (crate::Fault::Usage, Event::PostEdit) => ExitCode::FAILURE,
+        // A guard that cannot decide inside a checkout must block, since Codex ignores exit 1.
+        _ => ExitCode::from(2),
+    }
+}
+
+fn attempt(event: Event, bytes: &[u8]) -> (Vec<u8>, io::Result<bool>) {
+    let mut text = Vec::new();
+    let result = handle(event, bytes, &mut text);
+    (text, result)
+}
+
+fn payload() -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    io::stdin().lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(crate::usage("hook payload exceeds 64 MiB"));
+    }
+    Ok(bytes)
+}
+
+// Claude Code and Codex set `stop_hook_active` once a stop hook has continued the turn; an unreadable payload keeps the block.
+fn continued(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Stop {
+        #[serde(default)]
+        stop_hook_active: bool,
+    }
+    serde_json::from_slice::<Stop>(bytes).is_ok_and(|stop| stop.stop_hook_active)
 }
 
 struct HookOutput<'a>(io::StderrLock<'a>);
@@ -50,9 +126,7 @@ impl Write for HookOutput<'_> {
     }
 }
 
-fn handle(event: Event, out: &mut HookOutput<'_>) -> io::Result<bool> {
-    const LIMIT: u64 = 64 * 1024 * 1024;
-
+fn handle(event: Event, bytes: &[u8], out: &mut Vec<u8>) -> io::Result<bool> {
     if matches!(event, Event::Stop) {
         let red = crate::check(&[], out)?;
         if red {
@@ -63,23 +137,18 @@ fn handle(event: Event, out: &mut HookOutput<'_>) -> io::Result<bool> {
         }
         return Ok(red);
     }
-    let mut bytes = Vec::new();
-    io::stdin().lock().take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("hook payload exceeds 64 MiB"));
-    }
-    let envelope: Envelope = serde_json::from_slice(&bytes)?;
+    let envelope: Envelope = serde_json::from_slice(bytes).map_err(crate::usage)?;
     let (field, is_patch): (fn(&Input) -> &Option<String>, _) = match envelope.tool_name.as_str() {
         "Edit" | "Write" | "MultiEdit" => (|p| &p.file_path, false),
         "NotebookEdit" => (|p| &p.notebook_path, false),
         "apply_patch" => (|p| &p.command, true),
         _ => return Ok(false),
     };
-    let payload: Payload = serde_json::from_slice(&bytes)?;
+    let payload: Payload = serde_json::from_slice(bytes).map_err(crate::usage)?;
     let value = field(&payload.tool_input)
         .as_deref()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| io::Error::other("cannot read edit target"))?;
+        .ok_or_else(|| crate::usage("cannot read edit target"))?;
     let mut names = if is_patch {
         patch::targets(value)?
     } else {
@@ -92,13 +161,13 @@ fn handle(event: Event, out: &mut HookOutput<'_>) -> io::Result<bool> {
     let spelling = std::env::current_dir()?.join(supplied);
     let cwd = fs::canonicalize(supplied)
         .and_then(|path| {
-            if path.is_dir() {
+            if fs::metadata(&path)?.is_dir() {
                 Ok(path)
             } else {
                 Err(io::Error::from(io::ErrorKind::NotADirectory))
             }
         })
-        .map_err(|e| io::Error::new(e.kind(), format!("invalid hook cwd: {e}")))?;
+        .map_err(|e| crate::unresolvable(&format!("hook cwd {}", supplied.display()), &e))?;
     names.sort_unstable();
     names.dedup();
     let root = crate::files::root()?;
@@ -137,7 +206,7 @@ fn handle(event: Event, out: &mut HookOutput<'_>) -> io::Result<bool> {
                         .is_ok_and(|real| real.as_deref().is_some_and(matches_protected))
             })
         {
-            return Err(io::Error::other(
+            return Err(crate::red(
                 "The ledger only changes through blackhole ledger. Fix code to shrink it, or file an exception with blackhole object.",
             ));
         }
@@ -165,22 +234,26 @@ fn edit_destination(path: &Path, seen: &mut crate::files::Seen) -> io::Result<Op
             {
                 return Ok(Some(path));
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                return Err(unresolved(&path, &e));
+            }
         }
     }
-    Err(io::Error::other(
-        "cannot resolve edit target: too many symbolic links",
+    Err(unresolved(
+        path,
+        &io::Error::other("too many levels of symbolic links"),
     ))
+}
+
+fn unresolved(path: &Path, e: &io::Error) -> io::Error {
+    crate::unresolvable(&format!("edit target {}", path.display()), e)
 }
 
 fn validate_target(path: &Path) -> io::Result<()> {
     if let Err(e) = fs::metadata(path)
         && e.kind() != io::ErrorKind::NotFound
     {
-        return Err(io::Error::new(
-            e.kind(),
-            format!("Cannot resolve edit target {}: {e}", path.display()),
-        ));
+        return Err(unresolved(path, &e));
     }
     Ok(())
 }
@@ -234,7 +307,7 @@ impl EditNames<'_> {
         .map(move |base| lexical(&base.join(name)))
     }
 
-    fn check(&self, root: &Path, out: &mut HookOutput<'_>) -> io::Result<bool> {
+    fn check(&self, root: &Path, out: &mut Vec<u8>) -> io::Result<bool> {
         let policy = crate::Policy::load(root)?;
         let (mut selected, written) = self.validate(root, policy.paths())?;
         if !selected.is_empty() && !written.is_empty() {
@@ -321,10 +394,7 @@ fn resolve(path: &Path, seen: &mut crate::files::Seen) -> io::Result<Option<Path
     match crate::files::resolve(path, seen) {
         Ok(p) => Ok(Some(p)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(io::Error::new(
-            e.kind(),
-            format!("Cannot resolve edit target {}: {e}", path.display()),
-        )),
+        Err(e) => Err(unresolved(path, &e)),
     }
 }
 

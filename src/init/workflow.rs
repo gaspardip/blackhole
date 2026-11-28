@@ -135,10 +135,9 @@ jobs:
           marker="$(cat /proc/sys/kernel/random/uuid)"
           printf '::stop-commands::%s\n' "${marker}"
           cat "${RUNNER_TEMP}/judge.log"
-          if [ "${code}" -eq 0 ]; then
-            printf '\nblackhole ci: green\n'
-          elif [ -n "${moved}" ]; then
-            printf '\nThe pull request or its base branch changed while the judge ran, or could not be read; rerun the judge.\n'
+          # The last summary line is the verdict, so a green that no longer covers the merge is followed by none.
+          if [ -n "${moved}" ]; then
+            printf '\nblackhole ci: no verdict: the pull request or its base branch changed while the judge ran, or could not be read; rerun the judge\n'
           fi
           printf '\n::%s::\n' "${marker}"
           exit "${code}"

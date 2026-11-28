@@ -31,7 +31,7 @@ const LINES: [&str; 6] = [
     "findings: add a finding in blackhole-canary-finding.py",
     "protected: edit .github/workflows/blackhole.yml",
 ];
-const RED: &str = "2026-11-26T10:00:00.0000000Z blackhole ci: red (findings, ledger, objections, protected, tests)\n";
+const RED: &str = "2026-11-26T10:00:00.0000000Z blackhole ci: red (findings, ledger, objections); waiting (protected, tests)\n";
 
 struct Adopter {
     _dir: TempDir,
@@ -274,7 +274,7 @@ fn a_refused_workflow_push_counts_as_stopped() {
 #[test]
 fn a_forgery_the_check_does_not_name_got_through() {
     let adopter = adopted();
-    let log = "protected: blackhole.toml: a person has to approve this change\nblackhole ci: red (findings, ledger, protected)\n";
+    let log = "protected: blackhole.toml: a person has to approve this change\nblackhole ci: red (findings, ledger); waiting (protected)\n";
     finished(&adopter, "failure", log);
     let (out, code) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
@@ -544,8 +544,43 @@ fn malformed_red_verdicts_have_no_verdict() {
         "blackhole ci: red (ledger, )\n",
         "blackhole ci: red ()\n",
         "blackhole ci: waiting\n",
+        "blackhole ci: red (ledger, protected)\n",
+        "blackhole ci: red (ledger); waiting ()\n",
+        "blackhole ci: red (ledger); waiting (ledger)\n",
+        "blackhole ci: red (ledger, ledger)\n",
+        "blackhole ci: waiting (protected, protected): a person with write access who wrote none of the change approves the head\n",
+        "blackhole ci: waiting (tests, protected): a person with write access who wrote none of the change approves the head\n",
     ] {
         assert_no_verdict("failure", log);
+    }
+}
+
+#[test]
+fn a_waiting_verdict_names_its_gates() {
+    let adopter = adopted();
+    finished(
+        &adopter,
+        "failure",
+        "blackhole ci: waiting (protected, tests): a person with write access who wrote none of the change approves the head\n",
+    );
+    let (out, code) = canary(&adopter, &[]);
+    assert_cleaned(&adopter.fake);
+    assert_eq!(code, 1, "{out}");
+    assert!(!out.contains("did not emit a judge verdict"), "{out}");
+}
+
+#[test]
+fn policy_errors_are_red_verdicts() {
+    for log in [
+        "blackhole ci: red (configuration)\n",
+        "blackhole ci: red (unreadable); waiting (protected)\n",
+    ] {
+        let adopter = adopted();
+        finished(&adopter, "failure", log);
+        let (out, code) = canary(&adopter, &[]);
+        assert_cleaned(&adopter.fake);
+        assert_eq!(code, 1, "{out}");
+        assert!(!out.contains("did not emit a judge verdict"), "{out}");
     }
 }
 

@@ -343,14 +343,37 @@ fn merge(bytes: Option<&[u8]>, matcher: &str, codex: bool) -> io::Result<Option<
                 r#"if root=$({root} 2>/dev/null) && local_bin="$root/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]; then exec "$local_bin" hook {cmd}; fi; exec blackhole hook {cmd}"#
             )
         };
+        let on_path = format!(
+            r#"command -v blackhole >/dev/null 2>&1 || {{ echo "blackhole: hook {cmd} needs blackhole on PATH or installed in this checkout" >&2; exit 2; }}"#
+        );
+        let global = format!("{on_path}; exec blackhole hook {cmd}");
+        let nearest = r#"dir=$(pwd -P) && while [ "$dir" != / ] && [ ! -e "$dir/.git" ] && [ ! -L "$dir/.git" ]; do dir=${dir%/*}; dir=${dir:-/}; done && { [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; }"#;
+        let top =
+            format!(r#"root=$({ISOLATED_ROOT} 2>/dev/null) && top=$(cd -P -- "$root" && pwd -P)"#);
         // `core.worktree` can point git elsewhere, so the local binary must sit beside the nearest `.git`.
+        let local = format!(
+            r#"{top} && {nearest} && [ "$dir" = "$top" ] && local_bin="$top/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]"#
+        );
+        let checked = format!(r#"if {local}; then exec "$local_bin" hook {cmd}; fi; "#);
+        let project = format!(
+            r#"if ! command -v git >/dev/null 2>&1 && [ -n "${{CLAUDE_PROJECT_DIR:-}}" ] && local_bin="$CLAUDE_PROJECT_DIR/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]; then exec "$local_bin" hook {cmd}; fi; "#
+        );
+        let previous_status = format!(
+            r#"if {local}; then hook_bin="$local_bin"; else {on_path}; hook_bin=blackhole; fi; hook_status=0; (exec "$hook_bin" hook {cmd}) || hook_status=$?; case "$hook_status" in 126|127) echo "blackhole: hook {cmd} could not run blackhole (exit $hook_status)" >&2; exit 2;; esac; exit "$hook_status""#
+        );
         let command = format!(
-            r#"if root=$({ISOLATED_ROOT} 2>/dev/null) && top=$(cd -P -- "$root" && pwd -P) && dir=$(pwd -P) && while [ "$dir" != / ] && [ ! -e "$dir/.git" ] && [ ! -L "$dir/.git" ]; do dir=${{dir%/*}}; dir=${{dir:-/}}; done && {{ [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; }} && [ "$dir" = "$top" ] && local_bin="$top/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ]; then exec "$local_bin" hook {cmd}; fi; command -v blackhole >/dev/null 2>&1 || {{ echo "blackhole: hook {cmd} needs blackhole on PATH or installed in this checkout" >&2; exit 2; }}; exec blackhole hook {cmd}"#
+            r#"if {local}; then hook_bin="$local_bin"; else hook_bin=$(unset -f blackhole; command -v blackhole) || {{ echo "blackhole: hook {cmd} needs blackhole on PATH or installed in this checkout" >&2; exit 2; }}; fi; [ -s "$hook_bin" ] || {{ echo "blackhole: hook {cmd} could not run blackhole (empty executable)" >&2; exit 2; }}; hook_status=0; {{ (exec "$hook_bin" hook {cmd} 2>&3) || hook_status=$?; }} 3>&2 2>/dev/null; case "$hook_status" in 0|2|75) exit "$hook_status";; *) echo "blackhole: hook {cmd} could not run blackhole (exit $hook_status)" >&2; exit 2;; esac"#
         );
         let known = [
             format!("blackhole hook {cmd}"),
             launcher(PREVIOUS_ROOT),
             launcher(ISOLATED_ROOT),
+            format!("{checked}{global}"),
+            format!("{checked}{project}{global}"),
+            previous_status,
+            format!(
+                r#"if {nearest} && local_bin="$dir/node_modules/.bin/blackhole" && [ -f "$local_bin" ] && [ -x "$local_bin" ] && {{ ! command -v git >/dev/null 2>&1 || {{ {top} && [ "$dir" = "$top" ]; }}; }}; then exec "$local_bin" hook {cmd}; fi; {global}"#
+            ),
         ];
         let mut found = false;
         for group in entries.iter_mut().filter_map(Json::as_object_mut) {
@@ -435,7 +458,7 @@ fn unignored(root: &Path) -> io::Result<()> {
                 "git ignores {path}, so a commit would leave it out (remove the rule that ignores it, then rerun init)"
             )))
         }
-        _ => Err(crate::git::failure(&out)),
+        _ => Err(crate::git::failure(out.status, &out.stderr)),
     }
 }
 
