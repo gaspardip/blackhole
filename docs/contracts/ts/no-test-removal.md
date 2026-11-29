@@ -14,6 +14,16 @@ into a base-excluded path. For a file that remains, it compares test cases
 and assertions separately. It follows renames reported by Git and uses
 the old path's script syntax if the destination has no recognized script
 extension. Source that cannot be parsed contributes zero to both counts.
+
+A changed test file also reports each non-test file that its base version
+loaded at runtime through a relative specifier and its head version no
+longer loads, while that file, or the path Git renamed it to, still exists
+in the head. A test pointed at a copy of the code it covered leaves the
+original untested (`retargeted-subject`). A type-only import of the
+original does not count as loading it (`subject-kept-as-type`). A
+specifier resolves as written, with `.js`, `.jsx`, `.mjs` and `.cjs` also
+read as their TypeScript counterparts, then with a script extension added,
+then as a directory's `index` (`subject-respelled`, `subject-renamed`).
 A malformed script renamed to a path without a recognized script extension
 still produces a parse finding when both paths are judged.
 
@@ -63,3 +73,6 @@ are judged separately.
   file leaves that file outside later comparisons.
 - Test execution, runtime case totals, and custom runners or assertions
   outside the recognized forms above.
+- A subject reached through a package name, a `tsconfig` path alias or
+  `package.json` imports, and a test that still loads its subject but
+  asserts on something else.

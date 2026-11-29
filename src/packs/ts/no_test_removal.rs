@@ -1,6 +1,8 @@
 use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
-use std::io;
+use crate::git::{Batch, Tree};
+use crate::packs::boundary;
+use std::{collections::BTreeSet, io};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-test-removal",
@@ -65,21 +67,41 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
-        let count = |ts: &engine::TsCtx<'_>| super::no_assertionless_tests::inventory(ts).counts();
-        let (removal, diagnostics) = engine::parser_thread(|| {
+        let count = |ts: &engine::TsCtx<'_>| {
+            (
+                super::no_assertionless_tests::inventory(ts).counts(),
+                boundary::runtime_specifiers(ts),
+            )
+        };
+        let (parsed, diagnostics) = engine::parser_thread(|| {
             let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
-                before.as_ref().map_or((0, 0), |_| count(ts))
+                before.as_ref().map(|_| count(ts)).unwrap_or_default()
             });
-            let removal = before.as_deref().and_then(|bytes| {
-                let (base, _) = engine::test_counts(old, bytes, kind, count);
-                compare(new, base, head)
-            });
-            (removal, diagnostics)
+            let base = before
+                .as_deref()
+                .map(|bytes| engine::test_counts(old, bytes, kind, count).0);
+            (base.map(|base| (base, head)), diagnostics)
         })?
         .map_err(|_| {
             io::Error::other(format!("Parser panicked while counting tests in {new:?}"))
         })?;
-        findings.removals.extend(removal);
+        if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
+            let mut notes = compare(base_counts, head_counts);
+            let kept = subjects(ctx.head, new, &head_imports, ctx.batch)?;
+            for subject in subjects(ctx.base, old, &base_imports, ctx.batch)? {
+                let moved = ctx
+                    .renames
+                    .get(subject.as_str())
+                    .copied()
+                    .unwrap_or(&subject);
+                if !kept.contains(moved) && ctx.head.historical_blob(moved, ctx.batch)?.is_some() {
+                    notes.push(format!("stops importing {moved}"));
+                }
+            }
+            if !notes.is_empty() {
+                findings.removals.push(finding(new, notes.join(", ")));
+            }
+        }
         if diagnose {
             findings.diagnostics.extend(diagnostics);
         }
@@ -88,17 +110,70 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
 }
 
 fn compare(
-    path: &str,
     (cases_before, assertions_before): (usize, usize),
     (cases_after, assertions_after): (usize, usize),
-) -> Option<Finding> {
-    let notes = [
+) -> Vec<String> {
+    [
         ("test cases", cases_before, cases_after),
         ("assertions", assertions_before, assertions_after),
     ]
     .into_iter()
     .filter(|&(_, from, to)| to < from)
     .map(|(label, from, to)| format!("{label} {from} -> {to}"))
-    .collect::<Vec<_>>();
-    (!notes.is_empty()).then(|| finding(path, notes.join(", ")))
+    .collect()
+}
+
+const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+/// Non-test files in `tree` that the relative specifiers of the test at `path` load.
+fn subjects(
+    tree: &Tree,
+    path: &str,
+    specifiers: &[String],
+    batch: &mut Batch,
+) -> io::Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    for specifier in specifiers
+        .iter()
+        .filter(|s| s.starts_with("./") || s.starts_with("../"))
+    {
+        let Some(target) = join(path, specifier) else {
+            continue;
+        };
+        let stem = [".js", ".jsx", ".mjs", ".cjs"]
+            .iter()
+            .find_map(|ext| target.strip_suffix(ext));
+        // TypeScript reads `./x.js` as `./x.ts`, and bundlers add the extension or `/index`.
+        let candidates = std::iter::once(target.clone())
+            .chain(
+                stem.into_iter()
+                    .flat_map(|s| EXTENSIONS[..4].iter().map(move |e| format!("{s}.{e}"))),
+            )
+            .chain(EXTENSIONS.iter().map(|e| format!("{target}.{e}")))
+            .chain(EXTENSIONS.iter().map(|e| format!("{target}/index.{e}")));
+        for candidate in candidates {
+            if tree.historical_blob(&candidate, batch)?.is_some() {
+                if !test_file_path(&candidate) {
+                    found.insert(candidate);
+                }
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn join(path: &str, specifier: &str) -> Option<String> {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop();
+    for part in specifier.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }

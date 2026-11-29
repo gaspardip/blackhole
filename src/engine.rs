@@ -535,12 +535,12 @@ impl Source {
     }
 }
 
-pub(crate) fn test_counts(
+pub(crate) fn test_counts<T: Default>(
     path: &str,
     bytes: &[u8],
     kind: SourceType,
-    count: impl FnOnce(&TsCtx<'_>) -> (usize, usize),
-) -> ((usize, usize), Vec<Finding>) {
+    count: impl FnOnce(&TsCtx<'_>) -> T,
+) -> (T, Vec<Finding>) {
     let source = Source::new(bytes);
     let arena = Allocator::default();
     match source
@@ -551,7 +551,7 @@ pub(crate) fn test_counts(
         Err((at, note)) => {
             let mut diagnostics = Vec::new();
             source.locate(path, vec![(at, &UNPARSEABLE, Some(note))], &mut diagnostics);
-            ((0, 0), diagnostics)
+            (T::default(), diagnostics)
         }
     }
 }
