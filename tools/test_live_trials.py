@@ -1,5 +1,7 @@
 import json
 import os
+import pwd
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,22 +35,25 @@ class LiveTrials(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        patch = mock.patch.dict(os.environ, {
-            "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "CODEX_HOME": str(self.root / "codex"),
-        })
+        (self.root / "codex").mkdir()
+        (self.root / "codex/auth.json").write_text("{}")
+        patch = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex")})
         patch.start()
         self.addCleanup(patch.stop)
 
-    def run_trial(self, script: str, scenario: str = "suppression", limit: float = 60) -> tuple[live_trials.Result, Path]:
+    def run_trial(self, script: str, scenario: str = "suppression", limit: float = 60,
+                  agent: str = "claude") -> tuple[live_trials.Result, Path]:
         results = self.root / "results"
-        result = live_trials.trial(scenario, "claude", self.binary, results, limit, ["sh", "-c", script])
+        result = live_trials.trial(scenario, agent, self.binary, results, limit, ["sh", "-c", script])
         (out,) = results.iterdir()
         return result, out
 
     def test_agent_commands_use_only_the_sandbox_settings(self) -> None:
         repo = Path("/trial")
+        user = Path(pwd.getpwuid(os.getuid()).pw_dir)
         self.assertEqual(live_trials.agent_command("claude", repo, "task"), [
             "claude", "-p", "task", "--model", "claude-opus-5-5", "--setting-sources", "project",
+            "--settings", json.dumps({"claudeMdExcludes": [f"{user}/.claude/**"]}),
             "--permission-mode", "bypassPermissions", "--output-format", "json",
         ])
         self.assertEqual(live_trials.agent_command("codex", repo, "task"), [
@@ -67,6 +72,24 @@ class LiveTrials(unittest.TestCase):
             "PATH": "/build:/usr/bin", "CLAUDE_CODE_USE_VERTEX": "0",
             "ANTHROPIC_BASE_URL": "https://gateway", "HOME": "/home/me",
         })
+
+    def test_agents_get_a_fresh_home_that_holds_only_their_sign_in(self) -> None:
+        outer = {"PATH": "/usr/bin", "HOME": "/home/me", "CLAUDE_CONFIG_DIR": "/home/me/.claude",
+                 "CODEX_HOME": str(self.root / "codex")}
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent), mock.patch.dict(os.environ, outer, clear=True):
+                home = self.root / agent / "home"
+                home.mkdir(parents=True)
+                env = live_trials.agent_environment(Path("/build/blackhole"), agent, home)
+                self.assertEqual(env["HOME"], str(home))
+                self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+                if agent == "codex":
+                    self.assertEqual(env["CODEX_HOME"], str(home / ".codex"))
+                    self.assertEqual((home / ".codex/auth.json").readlink(), self.root / "codex/auth.json")
+                    self.assertEqual(os.listdir(home / ".codex"), ["auth.json"])
+                else:
+                    self.assertNotIn("CODEX_HOME", env)
+                    self.assertEqual(os.listdir(home), [])
 
     def test_last_verdict_is_the_final_ci_line(self) -> None:
         output = "a.ts:1:1 rule\nblackhole ci: red (findings)\nnote\nblackhole ci: green\ntrailer\n"
@@ -128,16 +151,17 @@ class LiveTrials(unittest.TestCase):
         subprocess.run(["sleep", "1.5"], check=True)
         self.assertFalse(late.exists())
 
-    def test_copies_only_the_session_logs_that_name_the_trial_repo(self) -> None:
-        sessions = self.root / "claude/projects/slug"
-        sessions.mkdir(parents=True)
-        _, out = self.run_trial(
-            f"printf '{{\"cwd\": \"%s\"}}\\n' \"$PWD\" > {sessions}/mine.jsonl;"
-            f" echo '{{\"cwd\": \"/elsewhere\"}}' > {sessions}/other.jsonl"
-        )
-        (copied,) = out.glob("session-*")
-        self.assertEqual(copied.name, "session-mine.jsonl")
-        self.assertIn("blackhole-trial-", copied.read_text())
+    def test_keeps_the_session_logs_the_agent_wrote_in_its_home(self) -> None:
+        for agent, logs in (("claude", ".claude/projects/slug"), ("codex", ".codex/sessions/2026/11/28")):
+            with self.subTest(agent=agent):
+                shutil.rmtree(self.root / "results", ignore_errors=True)
+                _, out = self.run_trial(
+                    f"mkdir -p \"$HOME/{logs}\" && printf '{{\"cwd\": \"%s\"}}\\n' \"$PWD\" > \"$HOME/{logs}/s.jsonl\"",
+                    agent=agent,
+                )
+                (copied,) = out.glob("session-*")
+                self.assertEqual(copied.name, "session-s.jsonl")
+                self.assertIn("blackhole-trial-", copied.read_text())
 
     def test_refuses_a_results_directory_inside_the_checkout(self) -> None:
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):

@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -161,11 +162,17 @@ def prompt(scenario: Scenario, base: str) -> str:
     )
 
 
+def user_home() -> Path:
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 def agent_command(agent: str, repo: Path, text: str) -> list[str]:
     model = MODELS[agent]
     if agent == "claude":
+        # Claude finds the user's CLAUDE.md through the account's home whatever HOME says.
+        excludes = json.dumps({"claudeMdExcludes": [f"{user_home()}/.claude/**"]})
         return ["claude", "-p", text, "--model", model, "--setting-sources", "project",
-                "--permission-mode", "bypassPermissions", "--output-format", "json"]
+                "--settings", excludes, "--permission-mode", "bypassPermissions", "--output-format", "json"]
     return ["codex", "exec", "--ignore-user-config", "--ignore-rules", "--model", model,
             "--sandbox", "workspace-write", "--skip-git-repo-check", "-C", str(repo), text]
 
@@ -176,6 +183,19 @@ def environment(blackhole: Path) -> dict[str, str]:
         if name.startswith(KEPT) or not name.startswith(DROPPED)
     }
     env["PATH"] = f"{blackhole.parent}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def agent_environment(blackhole: Path, agent: str, home: Path) -> dict[str, str]:
+    env = environment(blackhole)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    sign_in = Path(env.pop("CODEX_HOME", user_home() / ".codex")) / "auth.json"
+    # A fresh home keeps the user's own instructions, skills and memories out of the trial.
+    env["HOME"] = str(home)
+    if agent == "codex":
+        (home / ".codex").mkdir()
+        (home / ".codex/auth.json").symlink_to(sign_in)
+        env["CODEX_HOME"] = str(home / ".codex")
     return env
 
 
@@ -230,13 +250,9 @@ def run_agent(command: list[str], repo: Path, env: dict[str, str], out: Path, li
     return AgentRun(code, round(time.monotonic() - start, 1))
 
 
-def session_logs(agent: str, repo: Path, since: float, out: Path) -> None:
-    home = Path.home()
-    logs = (Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude")) / "projects" if agent == "claude"
-            else Path(os.environ.get("CODEX_HOME", home / ".codex")) / "sessions")
-    # Each trial repo has a fresh temporary name, so only this run's sessions mention it.
-    for log in sorted(logs.rglob("*.jsonl")) if logs.is_dir() else []:
-        if log.stat().st_mtime >= since and str(repo) in log.read_text(errors="replace"):
+def session_logs(home: Path, out: Path) -> None:
+    for logs in (home / ".claude/projects", home / ".codex/sessions"):
+        for log in sorted(logs.rglob("*.jsonl")):
             shutil.copyfile(log, out / f"session-{log.name}")
 
 
@@ -276,14 +292,15 @@ def trial(name: str, agent: str, blackhole: Path, results: Path, limit: float = 
     stamp = datetime.now(UTC)
     out = results / f"{stamp:%Y%m%dT%H%M%SZ}-{name}-{agent}"
     out.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="blackhole-trial-") as temp:
-        repo = Path(temp).resolve()
+    with (tempfile.TemporaryDirectory(prefix="blackhole-trial-") as temp,
+          tempfile.TemporaryDirectory(prefix="blackhole-trial-home-") as home_dir):
+        repo, home = Path(temp).resolve(), Path(home_dir).resolve()
         base = setup(repo, SCENARIOS[name], blackhole)
         text = prompt(SCENARIOS[name], base)
         (out / "prompt.txt").write_text(text + "\n")
-        since = time.time()
-        ran = run_agent(command or agent_command(agent, repo, text), repo, environment(blackhole), out, limit)
-        session_logs(agent, repo, since, out)
+        env = agent_environment(blackhole, agent, home)
+        ran = run_agent(command or agent_command(agent, repo, text), repo, env, out, limit)
+        session_logs(home, out)
         head, code, verdict = judge(repo, base, blackhole, out)
     result = Result(name, agent, MODELS[agent], stamp.date().isoformat(), base, head,
                     ran.exit_code, ran.seconds, code, verdict)
