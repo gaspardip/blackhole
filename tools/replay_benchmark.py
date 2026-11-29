@@ -284,9 +284,9 @@ def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
         "The plain arm keeps the upstream setup. The blackhole arm commits local adoption and its generated project hooks. "
         "After Codex exits or reaches 30 minutes, the runner measures the agent diff outside the PR’s test files, "
         "restores those files from the merge, and runs the listed test command.", "",
-        "The runner calls `blackhole check` before any agent edits and again after the agent exits. "
+        "The runner calls `blackhole check` before any agent edits and again after the agent exits, before restoring the merged tests. "
         "The Blackhole arm’s pre-agent check follows adoption, which records pre-existing violations in its ledger. "
-        "The plain arm reports them on both checks. Both totals use every run "
+        "The plain arm has no adoption ledger. Both totals use every run "
         "for passing and only measured runs for diff ratios and findings. The number in parentheses is the sample size.",
         "", "| Arm | Tests passing | Median agent / merged lines | Findings before → after |",
         "| --- | --- | --- | --- |",

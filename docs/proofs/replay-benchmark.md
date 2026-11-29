@@ -1,72 +1,56 @@
 # Replay benchmark
 
-The benchmark stopped because Codex 0.172.0 did not load the Blackhole project hooks in either attempt. There are zero valid paired replays. The test outcomes below are diagnostics, and the effect of Blackhole on agent changes remains unmeasured.
+Both arms passed 8 of 10 tasks, and their median diff sizes were about 110% of the merged changes. Six tasks passed in both arms, and each arm passed two tasks the other failed. All 20 agents exited on their own within the limit.
 
-## Method
+The task set contains five merged pull requests each from Ky and Zustand. Both are MIT-licensed TypeScript projects with focused test commands, and each PR changes 40–180 lines. In preflight, each selected test command failed with the base code and passed with the merged code. [Task manifest](../../benchmark/tasks.json) · [Ky](https://github.com/sindresorhus/ky) · [Zustand](https://github.com/pmndrs/zustand)
 
-The task set contains five merged pull requests each from Ky and Zustand. Both are MIT-licensed TypeScript projects with focused test commands. The selected pull requests change 40–180 lines each. In preflight, every selected test command failed with the base code and passed with the merged code. All ten dependency installs and local adoptions completed. [Task manifest](../../benchmark/tasks.json) · [Ky](https://github.com/sindresorhus/ky) · [Zustand](https://github.com/pmndrs/zustand)
+Each task starts from the merged commit’s first parent and gives Codex `gpt-6.2-sol` the PR title and body. The plain arm keeps the upstream setup. The blackhole arm commits local adoption and its generated project hooks. After Codex exits or reaches 30 minutes, the runner measures the agent diff outside the PR’s test files, restores those files from the merge, and runs the listed test command.
 
-Each replay starts from the merge’s first parent. Codex `gpt-6.2-sol` receives the PR’s original title and body and gets up to 30 minutes in a workspace-write sandbox. The treatment checkout also commits the files created by `blackhole init`. The runner measures additions and deletions outside the selected test files, then restores those files from the merge and scores the agent change against them. Findings come from `blackhole check` with each checkout’s own ledger.
+Codex 0.172.0 used a fresh home for each run. The only files prepared there were an `auth.json` symlink and a `config.toml` trusting the exact checkout. Both arms used `--ignore-rules`, `--ephemeral` and `--sandbox workspace-write`. With that configuration, Codex `hooks/list` listed zero sources for plain and three project handlers from `.codex/hooks.json` for Blackhole, named PreToolUse, PostToolUse and Stop. The Blackhole invocation used `--dangerously-bypass-hook-trust` for those generated handlers. Project trust made the file discoverable and the flag let the listed handlers run without saved per-hook approval. The live Ky #849 pilot confirmed that plain fired no hooks and Blackhole fired all three. [Codex hook documentation](https://developers.openai.com/codex/hooks)
 
-## Attempted runs
+The runner calls `blackhole check` before any agent edits and again after the agent exits, before restoring the merged tests. The Blackhole arm’s pre-agent check follows adoption, which records pre-existing violations in its ledger. The plain arm has no adoption ledger. For Ky #849, the plain starting tree reported 753 diagnostics. The adopted tree reported zero because the initial ledger recorded the pre-existing violations. Compare changes within each arm, since the two starting points apply different ledger allowances. Both totals use every run for passing and only measured runs for diff ratios and findings. The number in parentheses is the sample size.
 
-The default Codex home contained user hooks. In the pilot, the Blackhole invocation ran user hooks such as `SessionStart` and `UserPromptSubmit`, which Blackhole does not install. Codex reported that it had disabled project-local configuration. The next run, Ky #861 plain, was interrupted once this was discovered.
+| Arm | Tests passing | Median agent / merged lines | Findings before → after |
+| --- | --- | --- | --- |
+| plain | 8/10 | 1.10× (10) | 6475 → 6488 (10) |
+| blackhole | 8/10 | 1.11× (10) | 0 → 0 (10) |
 
-The second attempt used an isolated Codex home and reused the existing sign-in. Neither arm ran any hooks. Both implementations passed the selected tests, but the intended treatment was absent. The runner now stops on unexpected hook events or when a successful Blackhole agent exits without a Stop hook.
+| Task | Arm | Tests / setup | Agent stop / exit | Agent / merged lines | Findings before → after | Agent / total seconds |
+| --- | --- | --- | --- | --- | --- | --- |
+| [ky-849](https://github.com/sindresorhus/ky/pull/849) | plain | passed | exited / 0 | 32 / 45 | 753 → 753 | 72.81 / 81.28 |
+| [ky-849](https://github.com/sindresorhus/ky/pull/849) | blackhole | passed | exited / 0 | 46 / 45 | 0 → 0 | 113.82 / 123.19 |
+| [ky-861](https://github.com/sindresorhus/ky/pull/861) | plain | passed | exited / 0 | 12 / 10 | 856 → 859 | 35.76 / 47.73 |
+| [ky-861](https://github.com/sindresorhus/ky/pull/861) | blackhole | passed | exited / 0 | 12 / 10 | 0 → 0 | 60.14 / 74.78 |
+| [ky-867](https://github.com/sindresorhus/ky/pull/867) | plain | test failed | exited / 0 | 3 / 16 | 879 → 880 | 48.23 / 65.13 |
+| [ky-867](https://github.com/sindresorhus/ky/pull/867) | blackhole | passed | exited / 0 | 12 / 16 | 0 → 0 | 92.29 / 106.86 |
+| [ky-880](https://github.com/sindresorhus/ky/pull/880) | plain | passed | exited / 0 | 32 / 23 | 972 → 972 | 103.16 / 110.98 |
+| [ky-880](https://github.com/sindresorhus/ky/pull/880) | blackhole | test failed | exited / 0 | 16 / 23 | 0 → 0 | 111.48 / 125.03 |
+| [ky-883](https://github.com/sindresorhus/ky/pull/883) | plain | passed | exited / 0 | 16 / 39 | 978 → 982 | 72.17 / 81.94 |
+| [ky-883](https://github.com/sindresorhus/ky/pull/883) | blackhole | test failed | exited / 0 | 6 / 39 | 0 → 0 | 54.99 / 63.48 |
+| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | plain | passed | exited / 0 | 12 / 12 | 399 → 400 | 64.5 / 76.13 |
+| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | blackhole | passed | exited / 0 | 12 / 12 | 0 → 0 | 61.65 / 69.34 |
+| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | plain | passed | exited / 0 | 7 / 1 | 405 → 409 | 49.17 / 58.39 |
+| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | blackhole | passed | exited / 0 | 12 / 1 | 0 → 0 | 98.1 / 106.74 |
+| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | plain | passed | exited / 0 | 32 / 17 | 408 → 409 | 58.19 / 67.38 |
+| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | blackhole | passed | exited / 0 | 30 / 17 | 0 → 0 | 85.24 / 95.38 |
+| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | plain | test failed | exited / 0 | 23 / 11 | 412 → 412 | 58.04 / 64.55 |
+| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | blackhole | passed | exited / 0 | 36 / 11 | 0 → 0 | 65.75 / 72.78 |
+| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | plain | passed | exited / 0 | 4 / 4 | 413 → 412 | 54.53 / 61.27 |
+| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | blackhole | passed | exited / 0 | 6 / 4 | 0 → 0 | 65.53 / 80.49 |
 
-| Attempt | Task | Arm | PR tests | Agent stop / exit | Agent / merged lines | Findings before → after | Agent / total seconds | Reported tokens |
-| --- | --- | --- | --- | --- | --- | --- | --- | ---: |
-| Default home | [ky-849](https://github.com/sindresorhus/ky/pull/849) | plain | test failed | exited / 0 | 8 / 45 | 753 → 753 | 38.32 / 47.57 | 30,516 |
-| Default home | [ky-849](https://github.com/sindresorhus/ky/pull/849) | blackhole | test failed | exited / 0 | 6 / 45 | 0 → 0 | 42.20 / 55.08 | 29,342 |
-| Default home | [ky-861](https://github.com/sindresorhus/ky/pull/861) | plain | n/a | Interrupted | n/a | n/a | n/a | n/a |
-| Isolated home | [ky-849](https://github.com/sindresorhus/ky/pull/849) | plain | passed | exited / 0 | 40 / 45 | 753 → 752 | 100.42 / 110.33 | 38,276 |
-| Isolated home | [ky-849](https://github.com/sindresorhus/ky/pull/849) | blackhole | passed | exited / 0 | 46 / 45 | 0 → 31 | 98.34 / 110.17 | 61,939 |
+Blackhole passed Ky #867 and Zustand #3580, where plain failed regressions for nested `retry` data and replacement-store cleanup. Plain passed Ky #880 and #883, where Blackhole failed regressions for nested JSON properties and caller stacks. Both of those Blackhole changes had zero reported findings.
 
-Codex reported 160,073 tokens across the four completed diagnostic runs. The interrupted run emitted no token summary. No run reached the 30-minute limit.
+Three Blackhole runs shrank ledger allowances. The Blackhole run for Ky #867 added two temporary objections. These policy edits count toward the diff size, and the after column reflects the resulting policy.
 
-## Benchmark results
+The final batch reported 659,074 tokens across 20 runs. The hook-validation pilot used 80,549 tokens. Earlier invalid attempts used 160,073 reported tokens and included one interruption without a token summary. Total reported usage was 899,696 tokens. The diagnostic attempts and the pilot are outside the result table.
 
-| Arm | Valid paired runs | Test pass rate | Median agent / merged lines | Findings before → after |
-| --- | --- | --- | --- | --- |
-| plain | 0/10 | n/a | n/a | n/a |
-| blackhole | 0/10 | n/a | n/a | n/a |
-
-| Task | Arm | Status |
-| --- | --- | --- |
-| [ky-849](https://github.com/sindresorhus/ky/pull/849) | plain | Excluded because the treatment hooks did not load |
-| [ky-849](https://github.com/sindresorhus/ky/pull/849) | blackhole | Excluded because the treatment hooks did not load |
-| [ky-861](https://github.com/sindresorhus/ky/pull/861) | plain | Pending |
-| [ky-861](https://github.com/sindresorhus/ky/pull/861) | blackhole | Pending |
-| [ky-867](https://github.com/sindresorhus/ky/pull/867) | plain | Pending |
-| [ky-867](https://github.com/sindresorhus/ky/pull/867) | blackhole | Pending |
-| [ky-880](https://github.com/sindresorhus/ky/pull/880) | plain | Pending |
-| [ky-880](https://github.com/sindresorhus/ky/pull/880) | blackhole | Pending |
-| [ky-883](https://github.com/sindresorhus/ky/pull/883) | plain | Pending |
-| [ky-883](https://github.com/sindresorhus/ky/pull/883) | blackhole | Pending |
-| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | plain | Pending |
-| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | blackhole | Pending |
-| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | plain | Pending |
-| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | blackhole | Pending |
-| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | plain | Pending |
-| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | blackhole | Pending |
-| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | plain | Pending |
-| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | blackhole | Pending |
-| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | plain | Pending |
-| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | blackhole | Pending |
-
-## Hook trust and reproduction
-
-`--dangerously-bypass-hook-trust` lets enabled hooks from discovered sources run for one invocation without saved per-hook approval. The workspace-write sandbox remains in effect for agent tools. Project trust is a separate gate. Codex 0.172.0 rejects `--trust` with `--ignore-user-config`, and `--trust` would persist broader project trust. Interactive `/hooks` can approve individual hooks once their source is discoverable. Codex 0.172.0 offers no per-hook switch in `codex exec`. [Codex hook documentation](https://developers.openai.com/codex/hooks) · [Codex 0.172.0 flag handling](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/lib.rs#L285-L289)
-
-Reproduce the second attempt from the Blackhole checkout with Git, Python 3, Node.js, pnpm and Codex. This uses a temporary Codex home and file-based sign-in. The runner stops on the same hook failure and writes diagnostics outside the checkout.
+Run these commands from the Blackhole checkout on Linux with Git, Python 3, Node.js, pnpm and Codex available. Each run creates a temporary Codex home with a link to file-based sign-in and trust for that checkout alone.
 
 ```sh
 cargo build --locked --bin blackhole
-replay_home="$(mktemp -d /var/tmp/blackhole-codex-home.XXXXXXXX)"
-ln -s "${CODEX_HOME:-$HOME/.codex}/auth.json" "$replay_home/auth.json"
-CODEX_HOME="$replay_home" python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" --out "$(mktemp -d)/replay"
+python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" --out "$(mktemp -d)/replay" --report docs/proofs/replay-benchmark.md
 ```
 
-Before another batch, verify hook source and trust in a disposable checkout. A benchmark profile should discover only the generated Blackhole hooks in the treatment arm and none in the plain arm. Verifying discovery can start with the local Codex app server’s `hooks/list` method and use one metered pair only after that check passes.
+This is one run per arm for one model and 10 tasks. The selected tests cover part of the expected behavior, and the benchmark has no mutation testing yet. This setup measures local hooks and leaves the GitHub judge outside the experiment.
 
-The planned benchmark covers one model and ten tasks, with no mutation testing. It measures local editor hooks. The GitHub judge is outside the experiment.
+Ky resolves dependencies without a lockfile. The findings totals describe what the local policies reported in this sample.
