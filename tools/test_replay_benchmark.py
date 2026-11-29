@@ -1,0 +1,136 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+RUNNER = Path(__file__).with_name("replay_benchmark.py")
+
+
+class ReplayBenchmarkTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / "upstream"
+        self.repo.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.output = self.root / "results"
+        self.env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        }
+        self.git("init", "-q")
+        (self.repo / "source.ts").write_text("export const value = 1\n")
+        (self.repo / "existing.test.ts").write_text("// base test\n")
+        base = self.commit()
+        (self.repo / "source.ts").write_text("export const value = 2\n")
+        (self.repo / "existing.test.ts").write_text("// merged existing test\n")
+        (self.repo / "new.test.ts").write_text("// merged new test\n")
+        merged = self.commit()
+        self.manifest = self.root / "tasks.json"
+        self.manifest.write_text(json.dumps([{
+            "id": "fixture-1",
+            "repository": str(self.repo),
+            "base": base,
+            "merged": merged,
+            "pr": "https://github.com/example/fixture/pull/1",
+            "title": "Change the value",
+            "body": "Set it to two.",
+            "test_files": ["existing.test.ts", "new.test.ts"],
+            "install": ["setup-fixture"],
+            "test": ["test-fixture"],
+        }]))
+        self.stub("setup-fixture", "pass")
+        self.stub("test-fixture", """
+assert Path('existing.test.ts').read_text() == '// merged existing test\\n'
+assert Path('new.test.ts').read_text() == '// merged new test\\n'
+assert Path('source.ts').read_text() == 'export const value = 2\\n'
+""")
+        self.stub("blackhole", """
+if sys.argv[1] == 'init':
+    Path('blackhole.toml').write_text('# adopted\\n')
+    print('not guarded: origin names no GitHub repository')
+    sys.exit(1)
+assert sys.argv[1] == 'check'
+print('source.ts:1:1 ts/example')
+print('ts/example Fix the problem.')
+sys.exit(1)
+""")
+        self.stub("codex", f"""
+assert sys.argv[-1] == 'Change the value\\n\\nSet it to two.'
+assert '--sandbox' in sys.argv and 'workspace-write' in sys.argv
+assert subprocess.run(
+    ['git', 'cat-file', '-e', '{merged}'], stderr=subprocess.DEVNULL,
+).returncode != 0
+assert Path('existing.test.ts').read_text() == '// base test\\n'
+assert not Path('new.test.ts').exists()
+if Path('blackhole.toml').exists():
+    assert subprocess.check_output(['git', 'show', 'HEAD:blackhole.toml']) == b'# adopted\\n'
+Path('source.ts').write_text('export const value = 2\\n')
+Path('new-source.ts').write_text('export const extra = 3\\n')
+Path('existing.test.ts').write_text('// agent test\\n')
+Path('new.test.ts').write_text('// agent test\\n')
+print('agent transcript')
+""")
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env, text=True).strip()
+
+    def commit(self) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def stub(self, name: str, source: str) -> None:
+        executable = self.bin / name
+        executable.write_text(
+            f"#!{sys.executable}\nimport subprocess, sys\nfrom pathlib import Path\n{source}\n"
+        )
+        executable.chmod(0o700)
+
+    def run_replay(self) -> list[dict]:
+        report = self.root / "report.md"
+        subprocess.run(
+            [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
+             self.bin / "blackhole", "--out", self.output, "--report", report],
+            check=True, cwd=self.root, env=self.env, capture_output=True, text=True,
+        )
+        self.assertIn("| Arm |", report.read_text())
+        return [json.loads(path.read_text()) for path in sorted(self.output.glob("*/*/result.json"))]
+
+    def test_each_arm_scores_the_untouched_oracle_and_only_the_agents_source_diff(self) -> None:
+        results = self.run_replay()
+        self.assertCountEqual([row["arm"] for row in results], ["plain", "blackhole"])
+        for row in results:
+            with self.subTest(arm=row["arm"]):
+                self.assertEqual(row["status"], "passed")
+                self.assertEqual(row["agent_stop"], "exited")
+                self.assertEqual((row["agent_lines"], row["merged_lines"]), (3, 2))
+                self.assertEqual(row["findings"], 1)
+                directory = self.output / "fixture-1" / row["arm"]
+                self.assertIn("agent transcript", (directory / "agent.log").read_text())
+                patch = (directory / "agent.diff").read_text()
+                self.assertIn("new-source.ts", patch)
+                self.assertNotIn("blackhole.toml", patch)
+                self.assertNotIn(".test.ts", patch)
+
+    def test_install_failures_are_retained_for_both_arms(self) -> None:
+        self.stub("setup-fixture", "sys.exit(11)")
+        results = self.run_replay()
+        self.assertEqual(len(results), 2)
+        for row in results:
+            self.assertEqual(row["status"], "install failed")
+            self.assertIsNone(row["agent_stop"])
+            self.assertIsNone(row["findings"])
+        self.assertEqual(list(self.output.glob("*/*/agent.log")), [])
