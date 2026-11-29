@@ -19,10 +19,13 @@ class ReplayBenchmarkTest(unittest.TestCase):
         self.repo.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        self.codex_home = self.root / "codex-home"
+        self.codex_home.mkdir()
         self.output = self.root / "results"
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "CODEX_HOME": str(self.codex_home),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "Fixture",
@@ -77,6 +80,7 @@ assert Path('existing.test.ts').read_text() == '// base test\\n'
 assert not Path('new.test.ts').exists()
 if Path('blackhole.toml').exists():
     assert subprocess.check_output(['git', 'show', 'HEAD:blackhole.toml']) == b'# adopted\\n'
+    print('hook: Stop')
 Path('source.ts').write_text('export const value = 2\\n')
 Path('new-source.ts').write_text('export const extra = 3\\n')
 Path('existing.test.ts').write_text('// agent test\\n')
@@ -99,14 +103,17 @@ print('agent transcript')
         )
         executable.chmod(0o700)
 
-    def run_replay(self) -> list[dict]:
-        report = self.root / "report.md"
-        subprocess.run(
+    def invoke_replay(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
-             self.bin / "blackhole", "--out", self.output, "--report", report],
-            check=True, cwd=self.root, env=self.env, capture_output=True, text=True,
+             self.bin / "blackhole", "--out", self.output, "--report", self.root / "report.md"],
+            cwd=self.root, env=self.env, capture_output=True, text=True,
         )
-        self.assertIn("| Arm |", report.read_text())
+
+    def run_replay(self) -> list[dict]:
+        completed = self.invoke_replay()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("| Arm |", (self.root / "report.md").read_text())
         return [json.loads(path.read_text()) for path in sorted(self.output.glob("*/*/result.json"))]
 
     def test_each_arm_scores_the_untouched_oracle_and_only_the_agents_source_diff(self) -> None:
@@ -134,3 +141,18 @@ print('agent transcript')
             self.assertIsNone(row["agent_stop"])
             self.assertIsNone(row["findings"])
         self.assertEqual(list(self.output.glob("*/*/agent.log")), [])
+
+    def test_user_hooks_are_rejected_before_either_arm_starts(self) -> None:
+        (self.codex_home / "hooks.json").write_text('{"hooks": {}}\n')
+        completed = self.invoke_replay()
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("isolated CODEX_HOME", completed.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_treatment_hook_stops_the_benchmark(self) -> None:
+        self.stub("codex", "pass")
+        completed = self.invoke_replay()
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Blackhole Stop hook did not run", completed.stderr)
+        report = (self.root / "report.md").read_text()
+        self.assertIn("No valid arm comparison", report)

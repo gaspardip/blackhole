@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import asdict, dataclass
+from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,8 @@ MODEL = "gpt-6.2-sol"
 ARMS = ("plain", "blackhole")
 AGENT_LIMIT = 30 * 60
 FINDING = re.compile(r"^.+:\d+:\d+ \S+", re.MULTILINE)
+HOOK_EVENT = re.compile(r"^hook: (\w+)$", re.MULTILINE)
+BLACKHOLE_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 DIFF_FLAGS = ("--no-renames", "--no-ext-diff", "--no-textconv")
 
 
@@ -52,6 +55,7 @@ class Result:
     findings: int | None = None
     agent_seconds: float | None = None
     wall_seconds: float = 0
+    hook_problem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -166,6 +170,16 @@ def score(checkout: Checkout, task: Task, result: Result) -> None:
     )
 
 
+def check_hooks(arm: str, agent: Process, transcript: Path) -> str | None:
+    events = set(HOOK_EVENT.findall(transcript.read_text(errors="replace")))
+    expected = BLACKHOLE_EVENTS if arm == "blackhole" else set()
+    if unexpected := events - expected:
+        return f"Unexpected {arm} hooks: {', '.join(sorted(unexpected))}"
+    if arm == "blackhole" and agent.exit_code == 0 and "Stop" not in events:
+        return "Blackhole Stop hook did not run"
+    return None
+
+
 def replay(task: Task, arm: str, binary: Path, logs: Path) -> Result:
     result = Result(task.id, arm)
     started = time.monotonic()
@@ -210,6 +224,7 @@ def replay(task: Task, arm: str, binary: Path, logs: Path) -> Result:
             result.agent_seconds = round(time.monotonic() - agent_started, 2)
             result.agent_exit = stop.exit_code
             result.agent_stop = "timeout" if stop.timed_out else "exited"
+            result.hook_problem = check_hooks(arm, stop, logs / "agent.log")
             result.agent_lines = capture_diff(checkout, task, baseline)
             result.findings = checkout.find("check.log", binary)
             score(checkout, task, result)
@@ -245,10 +260,12 @@ def totals(results: list[Result], arm: str) -> str:
 
 def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
     pr_links = {task.id: task.pr for task in tasks}
+    problem = next((row.hook_problem for row in results if row.hook_problem), None)
     lines = [
         "# Replay benchmark", "",
+        *([f"No valid arm comparison. The run stopped because hook separation failed ({problem}).", ""] if problem else []),
         f"Each task starts from the merged commit’s first parent and gives Codex `{MODEL}` the PR title and body. "
-        "The plain arm keeps the upstream setup. The blackhole arm commits local adoption and enables its project hooks. "
+        "The plain arm keeps the upstream setup. The blackhole arm commits local adoption and its generated project hooks. "
         "After Codex exits or reaches 30 minutes, the runner measures the agent diff outside the PR’s test files, "
         "restores those files from the merge, and runs the listed test command.", "",
         "Findings are reported by each checkout’s local `blackhole check`. The adoption ledger can account for "
@@ -256,7 +273,7 @@ def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
         "for passing and only measured runs for diff ratios and findings. The number in parentheses is the sample size.",
         "", "| Arm | Tests passing | Median agent / merged lines | Findings before → after |",
         "| --- | --- | --- | --- |",
-        *(totals(results, arm) for arm in ARMS),
+        *(f"| {arm} | n/a | n/a | n/a |" if problem else totals(results, arm) for arm in ARMS),
         "", "| Task | Arm | Tests / setup | Agent stop / exit | Agent / merged lines | Findings before → after | Agent / total seconds |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
@@ -269,9 +286,12 @@ def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
             f"{cell(row.agent_seconds)} / {row.wall_seconds:.2f} |"
         )
     lines.extend([
-        "", "Run these commands from the Blackhole checkout with Git, Python 3, Node.js, npm, pnpm and Codex available.", "",
+        "", "Run these commands from the Blackhole checkout on Linux with Git, Python 3, Node.js, pnpm and Codex available. "
+        "The temporary Codex home reuses file-based sign-in and keeps user hooks out of both arms.", "",
         "```sh", "cargo build --locked --bin blackhole",
-        'python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" '
+        'replay_home="$(mktemp -d /var/tmp/blackhole-codex-home.XXXXXXXX)"',
+        'ln -s "${CODEX_HOME:-$HOME/.codex}/auth.json" "$replay_home/auth.json"',
+        'CODEX_HOME="$replay_home" python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" '
         '--out "$(mktemp -d)/replay" --report docs/proofs/replay-benchmark.md', "```", "",
         f"This is one run per arm for one model and {len(tasks)} tasks. The selected tests cover part of the expected "
         "behavior, and the benchmark has no mutation testing yet. This setup measures local hooks and leaves "
@@ -306,6 +326,9 @@ def main() -> None:
     args = parser.parse_args()
     out = args.out.resolve()
     binary = args.blackhole.resolve()
+    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+    if (codex_home / "hooks.json").exists():
+        parser.error("use an isolated CODEX_HOME without user hooks")
     if out.is_relative_to(ROOT):
         parser.error("--out must be outside the Blackhole checkout")
     if binary.name != "blackhole" or not os.access(binary, os.X_OK) or not binary.is_file():
@@ -316,15 +339,18 @@ def main() -> None:
     except (OSError, ValueError, TypeError) as error:
         parser.error(str(error))
     results = []
-    for task in tasks:
-        for arm in ARMS:
-            print(f"{task.id} {arm}", flush=True)
-            row = replay(task, arm, binary, out / task.id / arm)
-            results.append(row)
-            print(f"{task.id} {arm}: {row.status}", flush=True)
+    for task, arm in product(tasks, ARMS):
+        print(f"{task.id} {arm}", flush=True)
+        row = replay(task, arm, binary, out / task.id / arm)
+        results.append(row)
+        print(f"{task.id} {arm}: {row.status}", flush=True)
+        if row.hook_problem:
+            break
     write_report(out / "report.md", tasks, results)
     if args.report is not None:
         write_report(args.report, tasks, results)
+    if results[-1].hook_problem:
+        raise SystemExit(results[-1].hook_problem)
 
 
 if __name__ == "__main__":
