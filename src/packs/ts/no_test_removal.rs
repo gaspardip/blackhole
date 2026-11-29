@@ -135,11 +135,11 @@ fn subjects(
     specifiers: &[String],
     batch: &mut Batch,
 ) -> io::Result<BTreeSet<String>> {
-    // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test loads the file it names.
-    let alias_table = if kind.is_typescript() {
-        boundary::TS_ALIASES
+    // Only TypeScript reads `./x.js` as `./x.ts` or adds `.ts`; a JavaScript test loads JavaScript.
+    let (extensions, alias_table) = if kind.is_typescript() {
+        (boundary::TS_EXTENSIONS, boundary::TS_ALIASES)
     } else {
-        &[]
+        (boundary::JS_EXTENSIONS, &[][..])
     };
     let mut found = BTreeSet::new();
     for specifier in specifiers.iter().filter(|s| boundary::relative(s)) {
@@ -153,16 +153,8 @@ fn subjects(
             .into_iter()
             .flatten()
             .chain(std::iter::once(target.to_string()))
-            .chain(
-                boundary::TS_EXTENSIONS
-                    .iter()
-                    .map(|e| format!("{target}{e}")),
-            )
-            .chain(
-                boundary::TS_EXTENSIONS
-                    .iter()
-                    .map(|e| format!("{target}/index{e}")),
-            );
+            .chain(extensions.iter().map(|e| format!("{target}{e}")))
+            .chain(extensions.iter().map(|e| format!("{target}/index{e}")));
         for candidate in candidates {
             if tree.historical_blob(&candidate, batch)?.is_some() {
                 if !test_file_path(&candidate) {

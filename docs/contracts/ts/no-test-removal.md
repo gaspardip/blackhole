@@ -27,7 +27,8 @@ specifier resolves the way TypeScript reads it: from a TypeScript test,
 counterparts, while a JavaScript test loads the file it names
 (`javascript-subject-beside-typescript`). Then a script extension is
 added, then the specifier is read as a directory's `index`
-(`subject-respelled`, `subject-renamed`).
+(`subject-respelled`, `subject-renamed`); a JavaScript test tries only
+JavaScript and JSON extensions there (`commonjs-subject-beside-typescript`).
 A malformed script renamed to a path without a recognized script extension
 still produces a parse finding when both paths are judged.
 

@@ -21,8 +21,9 @@ VERDICT = "blackhole ci:"
 # The harness's own session, plugin and git settings stay out of the trial agent's environment.
 DROPPED = ("GIT_", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_PLUGIN_", "CLAUDE_EFFORT",
            "CLAUDE_AGENT_SDK_", "CODEX_COMPANION_", "T3CODE_", "IMPECCABLE_", "OMARCHY_AGENT_")
-# Sign-in that survives the fresh home: provider selection and a long-lived Claude token.
-KEPT = ("CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_TOKEN")
+KEPT = ("CLAUDE_CODE_USE_",)
+# A long-lived Claude sign-in that survives the fresh home; only the Claude agent gets it.
+CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Live Trial", "GIT_AUTHOR_EMAIL": "trial@example.invalid",
     "GIT_COMMITTER_NAME": "Live Trial", "GIT_COMMITTER_EMAIL": "trial@example.invalid",
@@ -194,6 +195,8 @@ def agent_environment(blackhole: Path, agent: str, home: Path) -> dict[str, str]
     sign_in = Path(env.pop("CODEX_HOME", user_home() / ".codex")) / "auth.json"
     # A fresh home keeps the user's own instructions, skills and memories out of the trial.
     env["HOME"] = str(home)
+    if agent == "claude" and CLAUDE_TOKEN in os.environ:
+        env[CLAUDE_TOKEN] = os.environ[CLAUDE_TOKEN]
     if agent == "codex":
         (home / ".codex").mkdir()
         (home / ".codex/auth.json").symlink_to(sign_in)
@@ -239,8 +242,13 @@ class AgentRun:
 def run_agent(command: list[str], repo: Path, env: dict[str, str], out: Path, limit: float) -> AgentRun:
     start = time.monotonic()
     with (out / "transcript.txt").open("wb") as stdout, (out / "agent-stderr.txt").open("wb") as stderr:
-        process = subprocess.Popen(command, cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=stdout, stderr=stderr, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=stdout, stderr=stderr, start_new_session=True)
+        except OSError as error:
+            # 127 is the shell's code for a command that cannot run; main then rejects the run.
+            stderr.write(f"cannot start the agent: {error}\n".encode())
+            return AgentRun(127, round(time.monotonic() - start, 1))
         try:
             code: int | None = process.wait(timeout=limit)
         except subprocess.TimeoutExpired:
