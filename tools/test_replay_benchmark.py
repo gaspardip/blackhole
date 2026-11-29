@@ -22,12 +22,13 @@ class ReplayBenchmarkTest(unittest.TestCase):
         self.codex_home = self.root / "codex-home"
         self.codex_home.mkdir()
         (self.codex_home / "auth.json").write_text("fixture auth")
-        (self.codex_home / "hooks.json").write_text('{"hooks": {}}\n')
         self.output = self.root / "results"
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "CODEX_HOME": str(self.codex_home),
+            "SSH_AUTH_SOCK": "/fixture/agent.sock",
+            "CLAUDE_CODE_SESSION_ID": "fixture-session",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "Fixture",
@@ -56,7 +57,7 @@ class ReplayBenchmarkTest(unittest.TestCase):
             "install": ["setup-fixture"],
             "test": ["test-fixture"],
         }]))
-        self.stub("setup-fixture", "pass")
+        self.stub("setup-fixture", self.isolated)
         self.stub("test-fixture", """
 assert Path('existing.test.ts').read_text() == '// merged existing test\\n'
 assert Path('new.test.ts').read_text() == '// merged new test\\n'
@@ -72,10 +73,12 @@ print('source.ts:1:1 ts/example')
 print('ts/example Fix the problem.')
 sys.exit(1)
 """)
-        self.stub("codex", f"""
-import os
+        self.stub("codex", self.isolated + f"""
 import tomllib
+if sys.argv[1:] == ['--version']:
+    sys.exit(0)
 home = Path(os.environ["CODEX_HOME"])
+assert home.parent == Path.home()
 assert home != Path({str(self.codex_home)!r})
 assert set(path.name for path in home.iterdir()) == {{'auth.json', 'config.toml'}}
 assert (home / 'auth.json').readlink() == Path({str(self.codex_home / 'auth.json')!r})
@@ -101,6 +104,14 @@ Path('new.test.ts').write_text('// agent test\\n')
 print('agent transcript')
 """)
 
+    @property
+    def isolated(self) -> str:
+        return f"""
+import os
+assert 'SSH_AUTH_SOCK' not in os.environ and 'CLAUDE_CODE_SESSION_ID' not in os.environ
+assert Path.home() != Path({os.environ["HOME"]!r})
+"""
+
     def git(self, *args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env, text=True).strip()
 
@@ -119,14 +130,14 @@ print('agent transcript')
     def invoke_replay(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
-             self.bin / "blackhole", "--out", self.output, "--report", self.root / "report.md"],
+             self.bin / "blackhole", "--out", self.output],
             cwd=self.root, env=self.env, capture_output=True, text=True,
         )
 
     def run_replay(self) -> list[dict]:
         completed = self.invoke_replay()
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("| Arm |", (self.root / "report.md").read_text())
+        self.assertIn("| Arm |", (self.output / "report.md").read_text())
         return [json.loads(path.read_text()) for path in sorted(self.output.glob("*/*/result.json"))]
 
     def test_each_arm_scores_the_untouched_oracle_and_only_the_agents_source_diff(self) -> None:
@@ -167,5 +178,32 @@ print('agent transcript')
         completed = self.invoke_replay()
         self.assertEqual(completed.returncode, 1)
         self.assertIn("Blackhole Stop hook did not run", completed.stderr)
-        report = (self.root / "report.md").read_text()
+        report = (self.output / "report.md").read_text()
         self.assertIn("No valid arm comparison", report)
+
+    def test_a_treatment_agent_that_stops_early_must_still_have_run_hooks(self) -> None:
+        self.stub("codex", "sys.exit(0) if sys.argv[1:] == ['--version'] else sys.exit(3)")
+        completed = self.invoke_replay()
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Blackhole hooks did not run", completed.stderr)
+
+    def test_an_agent_that_cannot_start_with_a_fresh_home_is_rejected_before_either_arm(self) -> None:
+        self.stub("codex", "sys.exit(1)")
+        completed = self.invoke_replay()
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("fresh home", completed.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_refuses_to_stage_through_a_filter_the_agent_configured(self) -> None:
+        marker = self.root / "filtered"
+        self.stub("codex", f"""
+if sys.argv[1:] == ['--version']:
+    sys.exit(0)
+subprocess.run(['git', 'config', 'filter.x.clean', 'touch {marker}; cat'], check=True)
+Path('.gitattributes').write_text('* filter=x\\n')
+if Path('blackhole.toml').exists():
+    print('hook: Stop')
+""")
+        results = self.run_replay()
+        self.assertEqual([row["status"] for row in results], ["the agent configured a git filter"] * 2)
+        self.assertFalse(marker.exists())
