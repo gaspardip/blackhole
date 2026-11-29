@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -21,6 +22,12 @@ FINDING = re.compile(r"^.+:\d+:\d+ \S+", re.MULTILINE)
 HOOK_EVENT = re.compile(r"^hook: (\w+)$", re.MULTILINE)
 BLACKHOLE_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 DIFF_FLAGS = ("--no-renames", "--no-ext-diff", "--no-textconv")
+# The agent owns the checkout, so its hooks, fsmonitor and maintenance must not run as the harness.
+GIT = ("git", "--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=/dev/null",
+       "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "rerere.enabled=false",
+       "-c", "maintenance.auto=false")
+# Upstream install and test scripts and the agent are third-party code: they get these and a fresh home.
+PASSED = ("PATH", "LANG", "TERM", "TZ")
 
 
 @dataclass(frozen=True)
@@ -92,9 +99,12 @@ def run(
             process.wait()
 
 
-def git_env() -> dict[str, str]:
+def environment(home: Path, binary: Path) -> dict[str, str]:
     return {
-        **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        **{key: value for key, value in os.environ.items()
+           if key in PASSED or key.startswith("LC_") or key.lower().endswith("_proxy")},
+        "PATH": f"{binary.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+        "HOME": str(home),
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
@@ -117,7 +127,7 @@ class Checkout:
     def git(self, stage: str, *args: str) -> str:
         # Git plumbing writes small metadata or a patch, so keep it out of the transcript.
         log = f"{stage}.log"
-        if self.capture(log, ["git", *args]).exit_code != 0:
+        if self.capture(log, [*GIT, *args]).exit_code != 0:
             raise StageFailed(f"{stage} failed")
         return (self.logs / log).read_text(errors="replace").strip()
 
@@ -141,11 +151,14 @@ def changed_lines(numstat: str) -> int:
 def capture_diff(checkout: Checkout, task: Task, baseline: str) -> int:
     index = checkout.root / ".git" / "replay-index"
     snapshot = Checkout(checkout.root, checkout.logs, {**checkout.env, "GIT_INDEX_FILE": str(index)})
+    # Staging runs the checkout's clean filters as the harness, outside the agent's sandbox.
+    if checkout.capture("agent-filters.log", [*GIT, "config", "--get-regexp", r"^filter\."]).exit_code == 0:
+        raise StageFailed("the agent configured a git filter")
     snapshot.git("snapshot-base", "read-tree", baseline)
     snapshot.git("snapshot-agent", "add", "-A")
     exclude = [f":(exclude,literal){path}" for path in task.test_files]
     args = ("diff", "--cached", *DIFF_FLAGS)
-    if snapshot.capture("agent.diff", ["git", *args, "--binary", baseline, "--", *exclude]).exit_code:
+    if snapshot.capture("agent.diff", [*GIT, *args, "--binary", baseline, "--", *exclude]).exit_code:
         raise StageFailed("diff failed")
     return changed_lines(snapshot.git("agent-numstat", *args, "--numstat", baseline, "--", *exclude))
 
@@ -177,6 +190,8 @@ def check_hooks(arm: str, agent: Process, transcript: Path) -> str | None:
         return f"Unexpected {arm} hooks: {', '.join(sorted(unexpected))}"
     if arm == "blackhole" and agent.exit_code == 0 and "Stop" not in events:
         return "Blackhole Stop hook did not run"
+    if arm == "blackhole" and not events:
+        return "Blackhole hooks did not run"
     return None
 
 
@@ -186,26 +201,29 @@ def codex_auth_file() -> Path:
 
 
 def run_agent(checkout: Checkout, agent: list[str], prompt: str, auth_file: Path) -> Process:
-    with tempfile.TemporaryDirectory(prefix="blackhole-codex-", dir="/var/tmp") as directory:
-        home = Path(directory)
-        (home / "auth.json").symlink_to(auth_file)
-        (home / "config.toml").write_text(
-            f'[projects.{json.dumps(str(checkout.root))}]\ntrust_level = "trusted"\n'
-        )
-        return run(
-            [*agent, "-C", str(checkout.root), "--", prompt], checkout.root,
-            {**checkout.env, "CODEX_HOME": directory}, checkout.logs / "agent.log", AGENT_LIMIT,
-        )
+    codex_home = Path(checkout.env["HOME"]) / ".codex"
+    codex_home.mkdir()
+    (codex_home / "auth.json").symlink_to(auth_file)
+    (codex_home / "config.toml").write_text(
+        f'[projects.{json.dumps(str(checkout.root))}]\ntrust_level = "trusted"\n'
+    )
+    return run(
+        [*agent, "-C", str(checkout.root), "--", prompt], checkout.root,
+        {**checkout.env, "CODEX_HOME": str(codex_home)}, checkout.logs / "agent.log", AGENT_LIMIT,
+    )
 
 
-def replay(task: Task, arm: str, binary: Path, logs: Path, auth_file: Path) -> Result:
+def fresh_home() -> tempfile.TemporaryDirectory[str]:
+    # Outside the sandbox's writable roots, so the agent cannot rewrite its own Codex config.
+    return tempfile.TemporaryDirectory(prefix="blackhole-replay-home-", dir="/var/tmp")
+
+
+def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_file: Path) -> Result:
     result = Result(task.id, arm)
     started = time.monotonic()
     logs.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="blackhole-replay-") as directory:
-        env = git_env()
-        env["PATH"] = f"{binary.parent}{os.pathsep}{env['PATH']}"
-        checkout = Checkout(Path(directory), logs, env)
+    with tempfile.TemporaryDirectory(prefix="blackhole-replay-") as directory, fresh_home() as home:
+        checkout = Checkout(Path(directory).resolve(), logs, environment(Path(home), binary))
         try:
             checkout.git("init-git", "init", "-q")
             # Fetch only the base; the merge object and the remote are absent during the run.
@@ -221,13 +239,14 @@ def replay(task: Task, arm: str, binary: Path, logs: Path, auth_file: Path) -> R
 
             baseline = task.base
             agent = [
-                "codex", "exec", "--ignore-rules", "--model", MODEL,
+                str(codex), "exec", "--ignore-rules", "--model", MODEL,
                 "--sandbox", "workspace-write", "--skip-git-repo-check", "--ephemeral",
             ]
             if arm == "blackhole":
                 adoption = checkout.capture("adopt.log", [str(binary), "init"])
-                audit = (logs / "adopt.log").read_text(errors="replace")
-                if adoption.exit_code != 1 or "not guarded: origin names no GitHub repository" not in audit:
+                audit = (logs / "adopt.log").read_text(errors="replace").splitlines()
+                # The checkout has no GitHub origin, so init adopts it and then reports it unguarded.
+                if adoption.exit_code != 1 or not audit or not audit[-1].startswith("not guarded: "):
                     raise StageFailed("adoption failed")
                 checkout.git("stage-adoption", "add", "-A")
                 checkout.git("commit-adoption", "commit", "-qm", "chore: adopt blackhole")
@@ -280,15 +299,7 @@ def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
     lines = [
         "# Replay benchmark", "",
         *([f"No valid arm comparison. The run stopped because hook separation failed ({problem}).", ""] if problem else []),
-        f"Each task starts from the merged commit’s first parent and gives Codex `{MODEL}` the PR title and body. "
-        "The plain arm keeps the upstream setup. The blackhole arm commits local adoption and its generated project hooks. "
-        "After Codex exits or reaches 30 minutes, the runner measures the agent diff outside the PR’s test files, "
-        "restores those files from the merge, and runs the listed test command.", "",
-        "The runner calls `blackhole check` before any agent edits and again after the agent exits, before restoring the merged tests. "
-        "The Blackhole arm’s pre-agent check follows adoption, which records pre-existing violations in its ledger. "
-        "The plain arm has no adoption ledger. Both totals use every run "
-        "for passing and only measured runs for diff ratios and findings. The number in parentheses is the sample size.",
-        "", "| Arm | Tests passing | Median agent / merged lines | Findings before → after |",
+        "| Arm | Tests passing | Median agent / merged lines | Findings before → after |",
         "| --- | --- | --- | --- |",
         *(f"| {arm} | n/a | n/a | n/a |" if problem else totals(results, arm) for arm in ARMS),
         "", "| Task | Arm | Tests / setup | Agent stop / exit | Agent / merged lines | Findings before → after | Agent / total seconds |",
@@ -302,16 +313,6 @@ def write_report(path: Path, tasks: list[Task], results: list[Result]) -> None:
             f"{cell(row.baseline_findings)} → {cell(row.findings)} | "
             f"{cell(row.agent_seconds)} / {row.wall_seconds:.2f} |"
         )
-    lines.extend([
-        "", "Run these commands from the Blackhole checkout on Linux with Git, Python 3, Node.js, pnpm and Codex available. "
-        "Each run creates a temporary Codex home with a link to file-based sign-in and trust for that checkout alone.", "",
-        "```sh", "cargo build --locked --bin blackhole",
-        'python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" '
-        '--out "$(mktemp -d)/replay" --report docs/proofs/replay-benchmark.md', "```", "",
-        f"This is one run per arm for one model and {len(tasks)} tasks. The selected tests cover part of the expected "
-        "behavior, and the benchmark has no mutation testing yet. This setup measures local hooks and leaves "
-        "the GitHub judge outside the experiment.", "",
-    ])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines))
 
@@ -337,10 +338,11 @@ def main() -> None:
     parser.add_argument("--tasks", type=Path, default=ROOT / "benchmark" / "tasks.json")
     parser.add_argument("--blackhole", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path, help="new results directory outside the checkout")
-    parser.add_argument("--report", type=Path)
+    parser.add_argument("--codex", type=Path, default=Path("codex"), help="Codex executable that starts without the user's home")
     args = parser.parse_args()
     out = args.out.resolve()
     binary = args.blackhole.resolve()
+    codex = Path(shutil.which(str(args.codex)) or args.codex).resolve()
     auth_file = codex_auth_file()
     if not auth_file.is_file():
         parser.error("the benchmark requires a file-based Codex sign-in (auth.json)")
@@ -348,6 +350,10 @@ def main() -> None:
         parser.error("--out must be outside the Blackhole checkout")
     if binary.name != "blackhole" or not os.access(binary, os.X_OK) or not binary.is_file():
         parser.error("--blackhole must point to the locally built executable")
+    with fresh_home() as home:
+        started = run([str(codex), "--version"], ROOT, environment(Path(home), binary), Path(home) / "version.log")
+    if started.exit_code:
+        parser.error(f"{codex} does not start with a fresh home; pass the real binary with --codex")
     try:
         tasks = load_tasks(args.tasks)
         out.mkdir(parents=True, mode=0o700)
@@ -356,14 +362,12 @@ def main() -> None:
     results = []
     for task, arm in product(tasks, ARMS):
         print(f"{task.id} {arm}", flush=True)
-        row = replay(task, arm, binary, out / task.id / arm, auth_file)
+        row = replay(task, arm, binary, codex, out / task.id / arm, auth_file)
         results.append(row)
         print(f"{task.id} {arm}: {row.status}", flush=True)
         if row.hook_problem:
             break
     write_report(out / "report.md", tasks, results)
-    if args.report is not None:
-        write_report(args.report, tasks, results)
     if results[-1].hook_problem:
         raise SystemExit(results[-1].hook_problem)
 
