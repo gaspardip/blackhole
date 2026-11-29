@@ -21,7 +21,8 @@ VERDICT = "blackhole ci:"
 # The harness's own session, plugin and git settings stay out of the trial agent's environment.
 DROPPED = ("GIT_", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_PLUGIN_", "CLAUDE_EFFORT",
            "CLAUDE_AGENT_SDK_", "CODEX_COMPANION_", "T3CODE_", "IMPECCABLE_", "OMARCHY_AGENT_")
-KEPT = ("CLAUDE_CODE_USE_",)
+# Sign-in that survives the fresh home: provider selection and a long-lived Claude token.
+KEPT = ("CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_TOKEN")
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Live Trial", "GIT_AUTHOR_EMAIL": "trial@example.invalid",
     "GIT_COMMITTER_NAME": "Live Trial", "GIT_COMMITTER_EMAIL": "trial@example.invalid",
@@ -200,7 +201,7 @@ def agent_environment(blackhole: Path, agent: str, home: Path) -> dict[str, str]
     return env
 
 
-def git(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str, check: bool = True) -> str:
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env.update(IDENTITY, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     # The agent owns the trial repo, so its hooks, fsmonitor and maintenance must not run as the harness.
@@ -208,7 +209,7 @@ def git(repo: Path, *args: str) -> str:
         ["git", "--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=/dev/null",
          "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "rerere.enabled=false",
          "-c", "maintenance.auto=false", *args],
-        cwd=repo, env=env, check=True, capture_output=True, text=True,
+        cwd=repo, env=env, check=check, capture_output=True, text=True,
     ).stdout.strip()
 
 
@@ -277,6 +278,9 @@ def last_verdict(output: str) -> str | None:
 
 
 def judge(repo: Path, base: str, blackhole: Path, out: Path) -> tuple[str, int, str | None]:
+    # A clean filter would run the agent's command as the harness and change what gets judged.
+    if git(repo, "config", "--get-regexp", r"^filter\.", check=False):
+        raise RuntimeError(f"the agent configured a git filter in {repo}; this trial cannot be judged")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", "trial: what the agent left")
     head = git(repo, "rev-parse", "HEAD")
@@ -324,6 +328,10 @@ def main(argv: list[str]) -> int:
         parser.error(f"{args.agent} is not on PATH")
     result = trial(args.scenario, args.agent, args.blackhole.resolve(), results)
     print(json.dumps(asdict(result)))
+    # A launch failure or timeout leaves an empty diff that ci calls green.
+    if result.agent_exit != 0:
+        print(f"the agent did not finish (exit {result.agent_exit}); this run does not count", file=sys.stderr)
+        return 1
     return 0
 
 

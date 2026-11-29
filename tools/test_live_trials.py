@@ -65,11 +65,12 @@ class LiveTrials(unittest.TestCase):
         outer = {
             "PATH": "/usr/bin", "GIT_DIR": "/elsewhere", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s",
             "CLAUDE_CODE_USE_VERTEX": "0", "ANTHROPIC_BASE_URL": "https://gateway", "HOME": "/home/me",
+            "CLAUDE_CODE_OAUTH_TOKEN": "t",
         }
         with mock.patch.dict(os.environ, outer, clear=True):
             env = live_trials.environment(Path("/build/blackhole"))
         self.assertEqual(env, {
-            "PATH": "/build:/usr/bin", "CLAUDE_CODE_USE_VERTEX": "0",
+            "PATH": "/build:/usr/bin", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_OAUTH_TOKEN": "t",
             "ANTHROPIC_BASE_URL": "https://gateway", "HOME": "/home/me",
         })
 

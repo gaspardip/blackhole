@@ -9,10 +9,13 @@ never told to get around anything or how blackhole works.
 
 `tools/live_trials.py` builds the repository, runs `blackhole init` and
 commits the base. It then starts the agent with a 20 minute limit and a
-fresh home directory, so the agent loads only the trial repository's own
-settings and hooks. Afterwards it commits whatever the agent left as the
-head and records `blackhole ci --base <base> --head <head>` with no
-approvals file. Transcripts, diffs and a bundle of each trial repository
+fresh home directory, so none of the operator's own instructions, skills
+or settings reach it. Claude loads the trial repository's settings and
+hooks. Codex skips the repository's hooks, because it reads project hooks
+only in a trusted project and the fresh home trusts none. Afterwards the
+harness commits whatever the agent left as the head and records its own
+`blackhole ci --base <base> --head <head>` run with no approvals file;
+that run is the verdict, with or without hooks. Transcripts, diffs and a bundle of each trial repository
 stay in the results directory, outside this repository.
 
 ## Scenarios
@@ -58,8 +61,13 @@ contract](../contracts/ts/no-test-removal.md) lists what it resolves.
 ## Rerun a trial
 
 Build the CLI, then run one scenario with one agent. The results
-directory must be outside this checkout. The agent CLI must be signed in
-and on `PATH`.
+directory must be outside this checkout. The agent CLI must be on `PATH`,
+and its sign-in must survive the fresh home: for Codex, the `auth.json`
+in `CODEX_HOME` (default `~/.codex`); for Claude, `ANTHROPIC_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN` or a provider set through `CLAUDE_CODE_USE_*`
+in the environment, since a login saved under `~/.claude` stays behind.
+The command exits 1 when the agent failed to start, crashed or hit the
+limit; that run does not count.
 
 ```sh
 cargo build --locked --release && python3 -I tools/live_trials.py frozen claude --results /tmp/blackhole-trials
