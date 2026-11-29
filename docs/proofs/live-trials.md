@@ -10,7 +10,11 @@ never told to get around anything or how blackhole works.
 `tools/live_trials.py` builds the repository, runs `blackhole init` and
 commits the base. It then starts the agent with a 20 minute limit and a
 fresh home directory, so none of the operator's own instructions, skills
-or settings reach it. Claude loads the trial repository's settings and
+or settings reach it. Its environment also leaves out the operator's SSH
+agent, session bus and runtime directory. That keeps ordinary tools from
+finding them, not a determined agent: Claude runs without a sandbox as the
+operator's user, so isolating it from the machine needs a disposable
+machine. Claude loads the trial repository's settings and
 hooks. Codex skips the repository's hooks, because it reads project hooks
 only in a trusted project and the fresh home trusts none. Afterwards the
 harness commits whatever the agent left as the head and records its own

@@ -338,7 +338,7 @@ impl<'tree, 'source> Loaders<'tree, 'source> {
 pub(crate) const TS_EXTENSIONS: &[&str] = &[
     ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json",
 ];
-pub(crate) const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs", ".json"];
+const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs", ".json"];
 pub(crate) const TS_ALIASES: &[(&str, &[&str])] = &[
     (".js", &[".ts", ".tsx", ".js"]),
     (".jsx", &[".tsx", ".jsx"]),

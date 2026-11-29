@@ -21,7 +21,7 @@ VERDICT = "blackhole ci:"
 # The harness's own session, plugin and git settings, its SSH agent and its session bus stay out of the trial.
 DROPPED = ("GIT_", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_PLUGIN_", "CLAUDE_EFFORT",
            "CLAUDE_AGENT_SDK_", "CODEX_COMPANION_", "T3CODE_", "IMPECCABLE_", "OMARCHY_AGENT_",
-           "SSH_AUTH_SOCK", "SSH_AGENT_PID", "DBUS_SESSION_BUS_ADDRESS")
+           "SSH_AUTH_SOCK", "SSH_AGENT_PID", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
 KEPT = ("CLAUDE_CODE_USE_",)
 # A long-lived Claude sign-in that survives the fresh home; only the Claude agent gets it.
 CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
