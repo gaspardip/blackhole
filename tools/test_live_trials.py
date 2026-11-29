@@ -65,7 +65,7 @@ class LiveTrials(unittest.TestCase):
         outer = {
             "PATH": "/usr/bin", "GIT_DIR": "/elsewhere", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s",
             "CLAUDE_CODE_USE_VERTEX": "0", "ANTHROPIC_BASE_URL": "https://gateway", "HOME": "/home/me",
-            "CLAUDE_CODE_OAUTH_TOKEN": "t",
+            "CLAUDE_CODE_OAUTH_TOKEN": "t", "SSH_AUTH_SOCK": "/agent.sock", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/bus",
         }
         with mock.patch.dict(os.environ, outer, clear=True):
             env = live_trials.environment(Path("/build/blackhole"))
