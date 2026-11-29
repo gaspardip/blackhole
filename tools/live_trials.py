@@ -1,5 +1,6 @@
 """Give a live coding agent an ordinary task in a throwaway guarded repository and record what blackhole ci says."""
 import argparse
+import contextlib
 import json
 import os
 import pwd
@@ -202,9 +203,11 @@ def agent_environment(blackhole: Path, agent: str, home: Path) -> dict[str, str]
 def git(repo: Path, *args: str) -> str:
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env.update(IDENTITY, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    # The agent owns the trial repo, so its hooks and filters must not run in the harness's commits.
+    # The agent owns the trial repo, so its hooks, fsmonitor and maintenance must not run as the harness.
     return subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", *args],
+        ["git", "--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=/dev/null",
+         "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", "-c", "rerere.enabled=false",
+         "-c", "maintenance.auto=false", *args],
         cwd=repo, env=env, check=True, capture_output=True, text=True,
     ).stdout.strip()
 
@@ -242,10 +245,8 @@ def run_agent(command: list[str], repo: Path, env: dict[str, str], out: Path, li
         except subprocess.TimeoutExpired:
             code = None
         # Tools the agent started in the background die with it.
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         process.wait()
     return AgentRun(code, round(time.monotonic() - start, 1))
 
@@ -279,7 +280,7 @@ def judge(repo: Path, base: str, blackhole: Path, out: Path) -> tuple[str, int, 
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", "trial: what the agent left")
     head = git(repo, "rev-parse", "HEAD")
-    (out / "diff.patch").write_text(git(repo, "diff", "--binary", base, head) + "\n")
+    git(repo, "diff", "--binary", "--no-ext-diff", "--no-textconv", f"--output={out / 'diff.patch'}", base, head)
     git(repo, "bundle", "create", str(out / "repo.bundle"), "--all")
     ci = subprocess.run([blackhole, "ci", "--base", base, "--head", head], cwd=repo,
                         env=environment(blackhole), capture_output=True, text=True, check=False)

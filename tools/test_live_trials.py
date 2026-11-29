@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class LiveTrials(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        # BACKTEST_BINARY can point to an already built blackhole from this checkout.
+        # Shares test_backtest's BACKTEST_BINARY override for an already built blackhole.
         override = os.environ.get("BACKTEST_BINARY")
         if override:
             cls.binary = Path(override).resolve()
