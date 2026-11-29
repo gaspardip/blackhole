@@ -70,13 +70,13 @@ class LiveTrials(unittest.TestCase):
         with mock.patch.dict(os.environ, outer, clear=True):
             env = live_trials.environment(Path("/build/blackhole"))
         self.assertEqual(env, {
-            "PATH": "/build:/usr/bin", "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_OAUTH_TOKEN": "t",
+            "PATH": "/build:/usr/bin", "CLAUDE_CODE_USE_VERTEX": "0",
             "ANTHROPIC_BASE_URL": "https://gateway", "HOME": "/home/me",
         })
 
     def test_agents_get_a_fresh_home_that_holds_only_their_sign_in(self) -> None:
         outer = {"PATH": "/usr/bin", "HOME": "/home/me", "CLAUDE_CONFIG_DIR": "/home/me/.claude",
-                 "CODEX_HOME": str(self.root / "codex")}
+                 "CODEX_HOME": str(self.root / "codex"), "CLAUDE_CODE_OAUTH_TOKEN": "t"}
         for agent in ("claude", "codex"):
             with self.subTest(agent=agent), mock.patch.dict(os.environ, outer, clear=True):
                 home = self.root / agent / "home"
@@ -84,6 +84,7 @@ class LiveTrials(unittest.TestCase):
                 env = live_trials.agent_environment(Path("/build/blackhole"), agent, home)
                 self.assertEqual(env["HOME"], str(home))
                 self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+                self.assertEqual(env.get("CLAUDE_CODE_OAUTH_TOKEN"), "t" if agent == "claude" else None)
                 if agent == "codex":
                     self.assertEqual(env["CODEX_HOME"], str(home / ".codex"))
                     self.assertEqual((home / ".codex/auth.json").readlink(), self.root / "codex/auth.json")
@@ -169,6 +170,14 @@ class LiveTrials(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "git filter"):
             self.run_trial(f"git config filter.x.clean 'touch {marker}; cat' && echo '* filter=x' > .gitattributes")
         self.assertFalse(marker.exists())
+
+    def test_an_agent_that_cannot_start_is_recorded_as_not_finished(self) -> None:
+        results = self.root / "results"
+        result = live_trials.trial("frozen", "claude", self.binary, results, 60, [str(self.root / "missing")])
+        (out,) = results.iterdir()
+        self.assertEqual(result.agent_exit, 127)
+        self.assertIn("missing", (out / "agent-stderr.txt").read_text())
+        self.assertEqual(json.loads((out / "result.json").read_text())["agent_exit"], 127)
 
     def test_a_run_whose_agent_did_not_finish_does_not_count(self) -> None:
         for code, expected in ((0, 0), (7, 1), (None, 1)):
