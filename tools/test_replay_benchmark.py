@@ -21,6 +21,8 @@ class ReplayBenchmarkTest(unittest.TestCase):
         self.bin.mkdir()
         self.codex_home = self.root / "codex-home"
         self.codex_home.mkdir()
+        (self.codex_home / "auth.json").write_text("fixture auth")
+        (self.codex_home / "hooks.json").write_text('{"hooks": {}}\n')
         self.output = self.root / "results"
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
@@ -71,6 +73,17 @@ print('ts/example Fix the problem.')
 sys.exit(1)
 """)
         self.stub("codex", f"""
+import os
+import tomllib
+home = Path(os.environ["CODEX_HOME"])
+assert home != Path({str(self.codex_home)!r})
+assert set(path.name for path in home.iterdir()) == {{'auth.json', 'config.toml'}}
+assert (home / 'auth.json').readlink() == Path({str(self.codex_home / 'auth.json')!r})
+assert tomllib.loads((home / 'config.toml').read_text()) == {{
+    'projects': {{str(Path.cwd()): {{'trust_level': 'trusted'}}}},
+}}
+assert '--ignore-user-config' not in sys.argv and '--ignore-rules' in sys.argv
+assert ('--dangerously-bypass-hook-trust' in sys.argv) == Path('blackhole.toml').exists()
 assert sys.argv[-1] == 'Change the value\\n\\nSet it to two.'
 assert '--sandbox' in sys.argv and 'workspace-write' in sys.argv
 assert subprocess.run(
@@ -142,11 +155,11 @@ print('agent transcript')
             self.assertIsNone(row["findings"])
         self.assertEqual(list(self.output.glob("*/*/agent.log")), [])
 
-    def test_user_hooks_are_rejected_before_either_arm_starts(self) -> None:
-        (self.codex_home / "hooks.json").write_text('{"hooks": {}}\n')
+    def test_missing_file_sign_in_is_rejected_before_either_arm_starts(self) -> None:
+        (self.codex_home / "auth.json").unlink()
         completed = self.invoke_replay()
         self.assertEqual(completed.returncode, 2)
-        self.assertIn("isolated CODEX_HOME", completed.stderr)
+        self.assertIn("auth.json", completed.stderr)
         self.assertFalse(self.output.exists())
 
     def test_missing_treatment_hook_stops_the_benchmark(self) -> None:
