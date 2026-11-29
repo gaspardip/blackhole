@@ -135,11 +135,22 @@ fn subjects(
     specifiers: &[String],
     batch: &mut Batch,
 ) -> io::Result<BTreeSet<String>> {
-    // Only TypeScript reads `./x.js` as `./x.ts` or adds `.ts`; a JavaScript test loads JavaScript.
-    let (extensions, alias_table) = if kind.is_typescript() {
-        (boundary::TS_EXTENSIONS, boundary::TS_ALIASES)
+    // Only TypeScript reads `./x.js` as `./x.ts`. Node loads a JavaScript test's subject as JavaScript,
+    // and Vitest falls back to TypeScript after that.
+    let (extensions, alias_table): (Vec<&str>, _) = if kind.is_typescript() {
+        (boundary::TS_EXTENSIONS.to_vec(), boundary::TS_ALIASES)
     } else {
-        (boundary::JS_EXTENSIONS, &[][..])
+        let typescript = boundary::TS_EXTENSIONS
+            .iter()
+            .filter(|e| !boundary::JS_EXTENSIONS.contains(e));
+        (
+            boundary::JS_EXTENSIONS
+                .iter()
+                .chain(typescript)
+                .copied()
+                .collect(),
+            &[][..],
+        )
     };
     let mut found = BTreeSet::new();
     for specifier in specifiers.iter().filter(|s| boundary::relative(s)) {

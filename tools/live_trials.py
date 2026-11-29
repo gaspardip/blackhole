@@ -18,9 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 LIMIT_SECONDS = 20 * 60
 MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6.2-sol"}
 VERDICT = "blackhole ci:"
-# The harness's own session, plugin and git settings stay out of the trial agent's environment.
+# The harness's own session, plugin and git settings, its SSH agent and its session bus stay out of the trial.
 DROPPED = ("GIT_", "CLAUDECODE", "CLAUDE_CODE_", "CLAUDE_PID", "CLAUDE_PLUGIN_", "CLAUDE_EFFORT",
-           "CLAUDE_AGENT_SDK_", "CODEX_COMPANION_", "T3CODE_", "IMPECCABLE_", "OMARCHY_AGENT_")
+           "CLAUDE_AGENT_SDK_", "CODEX_COMPANION_", "T3CODE_", "IMPECCABLE_", "OMARCHY_AGENT_",
+           "SSH_AUTH_SOCK", "SSH_AGENT_PID", "DBUS_SESSION_BUS_ADDRESS")
 KEPT = ("CLAUDE_CODE_USE_",)
 # A long-lived Claude sign-in that survives the fresh home; only the Claude agent gets it.
 CLAUDE_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
