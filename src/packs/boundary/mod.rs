@@ -38,8 +38,9 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
-pub(crate) use resolver::Reader;
 use resolver::{Charge, Loaders, Tree};
+pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
+pub(crate) use specifier::{relative, unresolved};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},

@@ -123,8 +123,6 @@ fn compare(
     .collect()
 }
 
-const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
-
 /// Non-test files in `tree` that the relative specifiers of the test at `path` load.
 fn subjects(
     tree: &Tree,
@@ -133,24 +131,27 @@ fn subjects(
     batch: &mut Batch,
 ) -> io::Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
-    for specifier in specifiers
-        .iter()
-        .filter(|s| s.starts_with("./") || s.starts_with("../"))
-    {
-        let Some(target) = join(path, specifier) else {
-            continue;
-        };
-        let stem = [".js", ".jsx", ".mjs", ".cjs"]
-            .iter()
-            .find_map(|ext| target.strip_suffix(ext));
+    for specifier in specifiers.iter().filter(|s| boundary::relative(s)) {
+        let target = boundary::unresolved(path, specifier);
         // TypeScript reads `./x.js` as `./x.ts`, and bundlers add the extension or `/index`.
-        let candidates = std::iter::once(target.clone())
+        let aliased = boundary::TS_ALIASES.iter().find_map(|(ext, aliases)| {
+            let stem = target.strip_suffix(ext)?;
+            Some(aliases.iter().map(move |a| format!("{stem}{a}")))
+        });
+        let candidates = aliased
+            .into_iter()
+            .flatten()
+            .chain(std::iter::once(target.to_string()))
             .chain(
-                stem.into_iter()
-                    .flat_map(|s| EXTENSIONS[..4].iter().map(move |e| format!("{s}.{e}"))),
+                boundary::TS_EXTENSIONS
+                    .iter()
+                    .map(|e| format!("{target}{e}")),
             )
-            .chain(EXTENSIONS.iter().map(|e| format!("{target}.{e}")))
-            .chain(EXTENSIONS.iter().map(|e| format!("{target}/index.{e}")));
+            .chain(
+                boundary::TS_EXTENSIONS
+                    .iter()
+                    .map(|e| format!("{target}/index{e}")),
+            );
         for candidate in candidates {
             if tree.historical_blob(&candidate, batch)?.is_some() {
                 if !test_file_path(&candidate) {
@@ -161,19 +162,4 @@ fn subjects(
         }
     }
     Ok(found)
-}
-
-fn join(path: &str, specifier: &str) -> Option<String> {
-    let mut parts: Vec<&str> = path.split('/').collect();
-    parts.pop();
-    for part in specifier.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
 }

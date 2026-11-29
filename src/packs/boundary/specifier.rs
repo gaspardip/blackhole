@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 const EMPTY: &str = "specifier is empty";
 
-pub(super) fn relative(name: &str) -> bool {
+pub(crate) fn relative(name: &str) -> bool {
     name == "." || name == ".." || name.starts_with("./") || name.starts_with("../")
 }
 
@@ -108,7 +108,7 @@ fn url_reading(name: &str) -> Result<String, &'static str> {
     String::from_utf8(decoded).map_err(|_| invalid)
 }
 
-pub(super) fn unresolved<'a>(path: &str, name: &'a str) -> Cow<'a, str> {
+pub(crate) fn unresolved<'a>(path: &str, name: &'a str) -> Cow<'a, str> {
     if !relative(name) {
         return name.into();
     }
