@@ -2,6 +2,7 @@ use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
 use crate::packs::boundary;
+use oxc::span::SourceType;
 use std::{collections::BTreeSet, io};
 
 pub(crate) const RULE: Rule = Rule {
@@ -58,7 +59,10 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         };
         let Some(kind) = old_kind else { continue };
         let resolved = new_kind.unwrap_or(kind);
-        let changed = before.is_some_and(|id| id != after || kind != resolved);
+        // Relative imports resolve against the test's folder, so a move can change what they load.
+        let moved =
+            old.rsplit_once('/').map(|(dir, _)| dir) != new.rsplit_once('/').map(|(dir, _)| dir);
+        let changed = before.is_some_and(|id| id != after || kind != resolved || moved);
         if !changed && !diagnose {
             continue;
         }
@@ -87,8 +91,8 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         })?;
         if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
             let mut notes = compare(base_counts, head_counts);
-            let kept = subjects(ctx.head, new, &head_imports, ctx.batch)?;
-            for subject in subjects(ctx.base, old, &base_imports, ctx.batch)? {
+            let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;
+            for subject in subjects(ctx.base, old, kind, &base_imports, ctx.batch)? {
                 let moved = ctx
                     .renames
                     .get(subject.as_str())
@@ -127,16 +131,23 @@ fn compare(
 fn subjects(
     tree: &Tree,
     path: &str,
+    kind: SourceType,
     specifiers: &[String],
     batch: &mut Batch,
 ) -> io::Result<BTreeSet<String>> {
+    // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test loads the file it names.
+    let alias_table = if kind.is_typescript() {
+        boundary::TS_ALIASES
+    } else {
+        &[]
+    };
     let mut found = BTreeSet::new();
     for specifier in specifiers.iter().filter(|s| boundary::relative(s)) {
         let target = boundary::unresolved(path, specifier);
-        // TypeScript reads `./x.js` as `./x.ts`, and bundlers add the extension or `/index`.
-        let aliased = boundary::TS_ALIASES.iter().find_map(|(ext, aliases)| {
+        // Bundlers add the extension or `/index`.
+        let aliased = alias_table.iter().find_map(|(ext, readings)| {
             let stem = target.strip_suffix(ext)?;
-            Some(aliases.iter().map(move |a| format!("{stem}{a}")))
+            Some(readings.iter().map(move |r| format!("{stem}{r}")))
         });
         let candidates = aliased
             .into_iter()
