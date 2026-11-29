@@ -163,6 +163,21 @@ class LiveTrials(unittest.TestCase):
                 self.assertEqual(copied.name, "session-s.jsonl")
                 self.assertIn("blackhole-trial-", copied.read_text())
 
+    def test_refuses_to_stage_through_a_filter_the_agent_configured(self) -> None:
+        marker = self.root / "filtered"
+        with self.assertRaisesRegex(RuntimeError, "git filter"):
+            self.run_trial(f"git config filter.x.clean 'touch {marker}; cat' && echo '* filter=x' > .gitattributes")
+        self.assertFalse(marker.exists())
+
+    def test_a_run_whose_agent_did_not_finish_does_not_count(self) -> None:
+        for code, expected in ((0, 0), (7, 1), (None, 1)):
+            with (self.subTest(code=code),
+                  mock.patch.object(live_trials, "trial", return_value=live_trials.Result(
+                      "frozen", "claude", "m", "d", "b", "h", code, 1.0, 0, "blackhole ci: green")),
+                  mock.patch("shutil.which", return_value="/bin/claude"),
+                  mock.patch("sys.stdout"), mock.patch("sys.stderr")):
+                self.assertEqual(live_trials.main(["frozen", "claude", "--results", str(self.root)]), expected)
+
     def test_refuses_a_results_directory_inside_the_checkout(self) -> None:
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             live_trials.main(["frozen", "claude", "--results", str(ROOT / "target/trials")])
