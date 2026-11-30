@@ -408,10 +408,11 @@ def main() -> None:
         parser.error("--blackhole must point to the locally built executable")
     if args.rescore:
         try:
+            tasks = load_tasks(args.tasks)
             for summary in ("rescore.json", "rescore.md"):
                 (args.rescore.resolve() / summary).unlink(missing_ok=True)
             rows = [rescore(task, arm, binary, args.rescore.resolve() / task.id / arm)
-                    for task, arm in product(load_tasks(args.tasks), ARMS)]
+                    for task, arm in product(tasks, ARMS)]
         except (OSError, ValueError, TypeError, StageFailed) as error:
             parser.error(str(error))
         write_rescore(args.rescore.resolve(), rows)
