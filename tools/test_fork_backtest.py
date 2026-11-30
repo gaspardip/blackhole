@@ -58,6 +58,10 @@ if args[0] == 'api':
     else:
         job = int(path.split('/jobs/')[1].split('/')[0])
         case = next(case for case in judge.values() if case['job'] == job)
+        # Real job logs color their echoed scripts, and gh refuses escape sequences without the flag.
+        if '--allow-escape-sequences' not in args:
+            sys.exit('the response contains terminal escape sequences; pass --allow-escape-sequences')
+        print("2026-11-30T19:18:51.0Z \\x1b[36;1m  printf 'blackhole ci: no verdict: rerun'\\x1b[0m")
         print('2026-11-30T19:18:51.1Z ::stop-commands::marker')
         print(f"2026-11-30T19:18:51.2Z {case['github']}")
     sys.exit(0)
