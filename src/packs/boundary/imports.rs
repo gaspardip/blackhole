@@ -331,6 +331,21 @@ fn unread_binding<'a>(kinds: &Kinds<'_, 'a>, node: AstKind<'a>) -> Option<u32> {
     }
 }
 
+/// Specifiers the file loads when it runs, each with whether `require` loads it; a type-only import executes none of the module.
+pub(crate) fn runtime_specifiers(ctx: &TsCtx<'_>) -> Vec<(String, bool)> {
+    collect(ctx)
+        .into_iter()
+        .filter_map(|i| {
+            let required = match i.kind {
+                Kind::Static | Kind::Dynamic => false,
+                Kind::StaticRequire | Kind::Require => true,
+                Kind::TypeRequire | Kind::TypeImport | Kind::TypeDeclaration => return None,
+            };
+            Some((i.name?, required))
+        })
+        .collect()
+}
+
 pub(super) fn collect(ctx: &TsCtx<'_>) -> Vec<Import> {
     let in_declaration = ctx.program.source_type.is_typescript_definition();
     let mut imports = Vec::new();

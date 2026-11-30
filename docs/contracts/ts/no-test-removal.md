@@ -14,6 +14,25 @@ into a base-excluded path. For a file that remains, it compares test cases
 and assertions separately. It follows renames reported by Git and uses
 the old path's script syntax if the destination has no recognized script
 extension. Source that cannot be parsed contributes zero to both counts.
+
+A changed test file, or one moved to another folder, also reports each non-test file that its base version
+loaded at runtime through a relative specifier and its head version no
+longer loads, while that file, or the path Git renamed it to, still exists
+in the head. A test pointed at a copy of the code it covered leaves the
+original untested (`retargeted-subject`). A type-only import of the
+original does not count as loading it (`subject-kept-as-type`), and an
+unchanged test moved beside a copy is held too (`moved-beside-a-copy`). A
+specifier resolves the way TypeScript reads it: from a TypeScript test,
+`.js`, `.jsx`, `.mjs` and `.cjs` are first read as their TypeScript
+counterparts, while a JavaScript test loads the file it names
+(`javascript-subject-beside-typescript`). Then a script extension is
+added, then the specifier is read as a directory's `index`
+(`subject-respelled`, `subject-renamed`); a JavaScript test's `import`
+tries them in Vite's order, `.mjs`, `.js`, `.mts`, `.ts`, `.jsx`, `.tsx`,
+`.json` (`javascript-test-of-a-typescript-subject`,
+`json-beside-a-typescript-subject`), and its `require` in Node's order,
+`.js`, `.json`, `.node` (`commonjs-subject-beside-typescript`,
+`commonjs-subject-beside-esm`).
 A malformed script renamed to a path without a recognized script extension
 still produces a parse finding when both paths are judged.
 
@@ -63,3 +82,7 @@ are judged separately.
   file leaves that file outside later comparisons.
 - Test execution, runtime case totals, and custom runners or assertions
   outside the recognized forms above.
+- A subject reached through a package name, a `tsconfig` path alias or
+  `package.json` imports, and a test that still loads its subject but
+  asserts on something else, including one that keeps a side-effect
+  import of the subject and takes what it asserts on from a copy.

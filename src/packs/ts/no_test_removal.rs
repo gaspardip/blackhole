@@ -1,6 +1,9 @@
 use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
-use std::io;
+use crate::git::{Batch, Tree};
+use crate::packs::boundary;
+use oxc::span::SourceType;
+use std::{collections::BTreeSet, io};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-test-removal",
@@ -56,7 +59,10 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         };
         let Some(kind) = old_kind else { continue };
         let resolved = new_kind.unwrap_or(kind);
-        let changed = before.is_some_and(|id| id != after || kind != resolved);
+        // Relative imports resolve against the test's folder, so a move can change what they load.
+        let moved =
+            old.rsplit_once('/').map(|(dir, _)| dir) != new.rsplit_once('/').map(|(dir, _)| dir);
+        let changed = before.is_some_and(|id| id != after || kind != resolved || moved);
         if !changed && !diagnose {
             continue;
         }
@@ -65,21 +71,41 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
-        let count = |ts: &engine::TsCtx<'_>| super::no_assertionless_tests::inventory(ts).counts();
-        let (removal, diagnostics) = engine::parser_thread(|| {
+        let count = |ts: &engine::TsCtx<'_>| {
+            (
+                super::no_assertionless_tests::inventory(ts).counts(),
+                boundary::runtime_specifiers(ts),
+            )
+        };
+        let (parsed, diagnostics) = engine::parser_thread(|| {
             let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
-                before.as_ref().map_or((0, 0), |_| count(ts))
+                before.as_ref().map(|_| count(ts)).unwrap_or_default()
             });
-            let removal = before.as_deref().and_then(|bytes| {
-                let (base, _) = engine::test_counts(old, bytes, kind, count);
-                compare(new, base, head)
-            });
-            (removal, diagnostics)
+            let base = before
+                .as_deref()
+                .map(|bytes| engine::test_counts(old, bytes, kind, count).0);
+            (base.map(|base| (base, head)), diagnostics)
         })?
         .map_err(|_| {
             io::Error::other(format!("Parser panicked while counting tests in {new:?}"))
         })?;
-        findings.removals.extend(removal);
+        if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
+            let mut notes = compare(base_counts, head_counts);
+            let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;
+            for subject in subjects(ctx.base, old, kind, &base_imports, ctx.batch)? {
+                let moved = ctx
+                    .renames
+                    .get(subject.as_str())
+                    .copied()
+                    .unwrap_or(&subject);
+                if !kept.contains(moved) && ctx.head.historical_blob(moved, ctx.batch)?.is_some() {
+                    notes.push(format!("stops importing {moved}"));
+                }
+            }
+            if !notes.is_empty() {
+                findings.removals.push(finding(new, notes.join(", ")));
+            }
+        }
         if diagnose {
             findings.diagnostics.extend(diagnostics);
         }
@@ -88,17 +114,60 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
 }
 
 fn compare(
-    path: &str,
     (cases_before, assertions_before): (usize, usize),
     (cases_after, assertions_after): (usize, usize),
-) -> Option<Finding> {
-    let notes = [
+) -> Vec<String> {
+    [
         ("test cases", cases_before, cases_after),
         ("assertions", assertions_before, assertions_after),
     ]
     .into_iter()
     .filter(|&(_, from, to)| to < from)
     .map(|(label, from, to)| format!("{label} {from} -> {to}"))
-    .collect::<Vec<_>>();
-    (!notes.is_empty()).then(|| finding(path, notes.join(", ")))
+    .collect()
+}
+
+/// Vite's default `resolve.extensions`, which Vitest applies to JavaScript tests.
+const VITE_EXTENSIONS: &[&str] = &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+/// The extensions Node's `require` tries in a JavaScript test, in its order.
+const NODE_EXTENSIONS: &[&str] = &[".js", ".json", ".node"];
+
+/// Non-test files in `tree` that the relative specifiers of the test at `path` load.
+fn subjects(
+    tree: &Tree,
+    path: &str,
+    kind: SourceType,
+    specifiers: &[(String, bool)],
+    batch: &mut Batch,
+) -> io::Result<BTreeSet<String>> {
+    let mut found = BTreeSet::new();
+    for (specifier, required) in specifiers.iter().filter(|(s, _)| boundary::relative(s)) {
+        // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test resolves the way Vite or Node does.
+        let (extensions, alias_table) = match (kind.is_typescript(), required) {
+            (true, _) => (boundary::TS_EXTENSIONS, boundary::TS_ALIASES),
+            (false, true) => (NODE_EXTENSIONS, &[][..]),
+            (false, false) => (VITE_EXTENSIONS, &[][..]),
+        };
+        let target = boundary::unresolved(path, specifier);
+        // Bundlers add the extension or `/index`.
+        let aliased = alias_table.iter().find_map(|(ext, readings)| {
+            let stem = target.strip_suffix(ext)?;
+            Some(readings.iter().map(move |r| format!("{stem}{r}")))
+        });
+        let candidates = aliased
+            .into_iter()
+            .flatten()
+            .chain(std::iter::once(target.to_string()))
+            .chain(extensions.iter().map(|e| format!("{target}{e}")))
+            .chain(extensions.iter().map(|e| format!("{target}/index{e}")));
+        for candidate in candidates {
+            if tree.historical_blob(&candidate, batch)?.is_some() {
+                if !test_file_path(&candidate) {
+                    found.insert(candidate);
+                }
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
