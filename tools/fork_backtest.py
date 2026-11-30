@@ -119,7 +119,8 @@ def judged_on_github(fork: str, pull: Pull) -> tuple[str, str]:
     latest = max(runs, key=lambda check: check["id"])
     if latest["status"] != "completed":
         raise RuntimeError(f"change {pull.k}: the judge has not finished")
-    log = run(Path.cwd(), operator, "gh", "api", f"repos/{fork}/actions/jobs/{latest['id']}/logs").stdout
+    log = run(Path.cwd(), operator, "gh", "api", "--allow-escape-sequences",
+              f"repos/{fork}/actions/jobs/{latest['id']}/logs").stdout
     verdicts = [match[1] for line in log.splitlines() if (match := LOGGED_VERDICT.match(line))]
     if not verdicts:
         raise RuntimeError(f"change {pull.k}: the judge log has no verdict")
