@@ -67,7 +67,6 @@ if args[0] == 'api':
         case = judge[path.split('/commits/')[1].split('/')[0]]
         print(json.dumps({'check_runs': [{
             'id': case['job'], 'status': case.get('status', 'completed'), 'conclusion': case['conclusion'],
-            'html_url': f"https://example.invalid/{case['job']}",
         }]}))
     else:
         job = int(path.split('/jobs/')[1].split('/')[0])
@@ -148,6 +147,9 @@ class ForkBacktestTests(unittest.TestCase):
         return [json.loads(line) for line in
                 (self.out / "example" / filename).read_text().splitlines()]
 
+    def requests(self) -> list[list[str]]:
+        return [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
+
     def judge(self, *cases: dict) -> None:
         heads = [row["head"] for row in self.rows("prs.jsonl")]
         (self.root / "judge.json").write_text(json.dumps(
@@ -163,7 +165,7 @@ class ForkBacktestTests(unittest.TestCase):
              for row in rows],
             [("01", self.old, self.original, 1, 201), ("02", self.new, self.parent, 3, 202)],
         )
-        requests = [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
+        requests = self.requests()
         # pull_request_target runs the default branch's workflow, so the judge lands there before any pull request.
         self.assertEqual(requests[0], self.workflow_request())
         for row, request in zip(rows, requests[1:], strict=True):
@@ -197,14 +199,13 @@ class ForkBacktestTests(unittest.TestCase):
         return [
             "api", "-X", "PUT", "repos/owner/example/contents/.github/workflows/blackhole.yml",
             "-f", "message=chore: run the blackhole 0.0.0 judge", "-f", "content=anVkZ2UK", "-f", "branch=trunk",
-            "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid",
-            "-f", "author[name]=Blackhole Backtest", "-f", "author[email]=backtest@example.invalid", *sha,
+            "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid", *sha,
         ]
 
     def test_open_replaces_a_judge_workflow_already_on_the_default_branch(self) -> None:
         (self.root / "workflow-sha").write_text("f00d")
         self.assertEqual(self.open_prs().returncode, 0)
-        requests = [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
+        requests = self.requests()
         self.assertEqual(requests[0], self.workflow_request("-f", "sha=f00d"))
 
     def test_collect_groups_findings_by_path_and_rule_with_the_change(self) -> None:

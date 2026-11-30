@@ -12,7 +12,9 @@ from pathlib import Path
 
 # python3 -I leaves the script's directory off the path; only this repository's tools directory is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from backtest import STATES, VERDICT_GATES, CommandError, environment, git, run
+from backtest import (
+    JUDGED, CommandError, adopt_without_origin, environment, git, read_verdict, run, without_git_overrides,
+)
 
 PULL = re.compile(r"\(#(\d+)\)$")
 SOURCE = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".jsx")
@@ -41,13 +43,8 @@ class Pull:
     fork_pr: int
 
 
-def operator_environment() -> dict[str, str]:
-    # Pushes and gh calls need the operator's credentials; only git's per-command overrides are dropped.
-    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-
-
-def select(clone: Path, env: dict[str, str], project: Project) -> list[tuple[str, str, int]]:
-    """The newest numbered changes touching source, oldest first, as (commit, first parent, PR)."""
+def select(clone: Path, env: dict[str, str], project: Project) -> list[tuple[str, str, int, bool]]:
+    """The newest numbered changes touching source, oldest first, as (commit, first parent, PR, is a merge)."""
     changes = []
     log = git(clone, env, "log", "--first-parent", "--format=%H%x09%P%x09%s", project.tip, "--").stdout
     for row in log.splitlines():
@@ -55,21 +52,17 @@ def select(clone: Path, env: dict[str, str], project: Project) -> list[tuple[str
         number = PULL.search(subject)
         if not number or not parents:
             continue
-        base = parents.split()[0]
+        base, *others = parents.split()
         paths = git(clone, env, "diff", "--name-only", "-z", base, commit, "--").stdout.split("\0")
         if any(path.endswith(SOURCE) for path in paths):
-            changes.append((commit, base, int(number[1])))
+            changes.append((commit, base, int(number[1]), bool(others)))
             if len(changes) == project.limit:
                 break
     return changes[::-1]
 
 
 def adopt(clone: Path, env: dict[str, str], binary: Path, version: str) -> str:
-    init = run(clone, env, binary, "init", check=False)
-    output = init.stdout.splitlines()
-    # The clone has no GitHub origin, so init adopts it and then reports it unguarded.
-    if init.returncode != 1 or not output or not output[-1].startswith("not guarded: "):
-        raise CommandError(clone, init)
+    adopt_without_origin(clone, env, binary)
     git(clone, env, "add", "-A")
     git(clone, env, "commit", "-q", "-m", f"chore: adopt blackhole {version}")
     return git(clone, env, "rev-parse", "HEAD").stdout.strip()
@@ -86,12 +79,12 @@ def install_judge(clone: Path, env: dict[str, str], fork: str, version: str) -> 
     run(clone, env, "gh", "api", "-X", "PUT", f"repos/{fork}/contents/{path}",
         "-f", f"message=chore: run the blackhole {version} judge",
         "-f", f"content={base64.b64encode((clone / path).read_bytes()).decode()}", "-f", f"branch={branch}",
-        "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid",
-        "-f", "author[name]=Blackhole Backtest", "-f", "author[email]=backtest@example.invalid", *replace)
+        "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid", *replace)
 
 
 def open_project(project: Project, binary: Path, version: str, url: str, rows: Path) -> None:
-    operator = operator_environment()
+    # Pushes and gh calls need the operator's credentials; only git's per-command overrides are dropped.
+    operator = without_git_overrides()
     with tempfile.TemporaryDirectory() as scratch:
         home = Path(scratch) / "home"
         home.mkdir()
@@ -102,7 +95,7 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
         changes = select(clone, env, project)
         if len(changes) < project.limit:
             raise RuntimeError(f"{project.name} has only {len(changes)} qualifying changes before {project.tip}")
-        for n, (commit, base, number) in enumerate(changes, 1):
+        for n, (commit, base, number, merge) in enumerate(changes, 1):
             k = f"{n:02}"
             git(clone, env, "checkout", "-q", "--force", "--detach", base)
             git(clone, env, "clean", "-q", "-ffdx")
@@ -110,7 +103,7 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
             if n == 1:
                 # pull_request_target runs the default branch's workflow file, never the pull request base's.
                 install_judge(clone, operator, project.fork, version)
-            mainline = ("-m", "1") if len(git(clone, env, "rev-parse", f"{commit}^@").stdout.split()) > 1 else ()
+            mainline = ("-m", "1") if merge else ()
             git(clone, env, "cherry-pick", "--no-commit", *mainline, commit)
             git(clone, env, "commit", "-q", "--allow-empty", "-m", f"Replay change {k}")
             head = git(clone, env, "rev-parse", "HEAD").stdout.strip()
@@ -128,10 +121,10 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
                 file.write(json.dumps(asdict(pull)) + "\n")
 
 
-def judged_on_github(fork: str, pull: Pull) -> tuple[str, str]:
+def judged_on_github(pull: Pull) -> tuple[str, str]:
     """The conclusion and verdict line of the newest judge run on the pull request's head."""
-    operator = operator_environment()
-    response = run(Path.cwd(), operator, "gh", "api", f"repos/{fork}/commits/{pull.head}/check-runs?check_name=blackhole")
+    operator = without_git_overrides()
+    response = run(Path.cwd(), operator, "gh", "api", f"repos/{pull.fork}/commits/{pull.head}/check-runs?check_name=blackhole")
     runs = json.loads(response.stdout)["check_runs"]
     if not runs:
         raise RuntimeError(f"change {pull.k}: no judge run on {pull.head}")
@@ -139,7 +132,7 @@ def judged_on_github(fork: str, pull: Pull) -> tuple[str, str]:
     if latest["status"] != "completed":
         raise RuntimeError(f"change {pull.k}: the judge has not finished")
     log = run(Path.cwd(), operator, "gh", "api", "--allow-escape-sequences",
-              f"repos/{fork}/actions/jobs/{latest['id']}/logs").stdout
+              f"repos/{pull.fork}/actions/jobs/{latest['id']}/logs").stdout
     verdicts = [match[1] for line in log.splitlines() if (match := LOGGED_VERDICT.match(line))]
     if not verdicts:
         raise RuntimeError(f"change {pull.k}: the judge log has no verdict")
@@ -147,7 +140,7 @@ def judged_on_github(fork: str, pull: Pull) -> tuple[str, str]:
 
 
 def collect_project(directory: Path, binary: Path, url: str) -> None:
-    pulls = [Pull(**json.loads(line)) for line in (directory / "prs.jsonl").read_text().splitlines()]
+    pulls = [Pull(**row) for row in read_rows(directory / "prs.jsonl")]
     verdicts, groups = [], []
     with tempfile.TemporaryDirectory() as scratch:
         home = Path(scratch) / "home"
@@ -155,27 +148,23 @@ def collect_project(directory: Path, binary: Path, url: str) -> None:
         env = environment(home)
         repo = Path(scratch) / "fork.git"
         git(Path(scratch), env, "init", "-q", "--bare", repo)
-        git(repo, operator_environment(), "fetch", "-q", "--no-tags", url, "+refs/heads/backtest/*:refs/heads/backtest/*")
+        git(repo, without_git_overrides(), "fetch", "-q", "--no-tags", url, "+refs/heads/backtest/*:refs/heads/backtest/*")
         for pull in pulls:
             for side, sha in (("base", pull.adopted_base), ("head", pull.head)):
                 if git(repo, env, "rev-parse", f"refs/heads/backtest/{pull.k}-{side}").stdout.strip() != sha:
                     raise RuntimeError(f"change {pull.k}: backtest/{pull.k}-{side} moved since it was opened")
-            conclusion, remote = judged_on_github(pull.fork, pull)
+            conclusion, remote = judged_on_github(pull)
             records = Path(scratch) / f"{pull.k}.tsv"
             local = run(repo, env, binary, "ci", "--base", pull.adopted_base, "--head", pull.head,
                         "--findings", records, check=False)
-            state = STATES.get(local.returncode, "error")
-            line = local.stdout.removesuffix("\n").rpartition("\n")[2]
+            state, line, findings, gates = read_verdict(local, records.read_text().splitlines())
             if line != remote or (conclusion == "success") != (state == "green"):
                 raise RuntimeError(f"change {pull.k}: GitHub judged {conclusion} with {remote!r}, the local run {line!r}")
-            match = VERDICT_GATES.fullmatch(line)
-            gates = [gate for group in match.groups() if group for gate in group.split(", ")] if match else []
             verdicts.append({"k": pull.k, "head": pull.head, "fork_pr": pull.fork_pr, "state": state,
                              "verdict": line, "gates": gates})
             lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
-            for record in records.read_text().splitlines():
-                rule, path, number = record.split("\t")
-                lines[path, rule].append(int(number))
+            for finding in findings:
+                lines[finding.path, finding.rule].append(finding.line)
             for n, ((path, rule), numbers) in enumerate(sorted(lines.items()), 1):
                 diff = git(repo, env, "diff", pull.adopted_base, pull.head, "--", path).stdout
                 groups.append({"id": f"{directory.name}-{pull.k}-{n}", "k": pull.k, "path": path, "rule": rule,
@@ -189,7 +178,7 @@ def write_rows(path: Path, rows: list[dict]) -> None:
 
 
 def read_rows(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def report(out: Path, labels_file: Path) -> None:
@@ -200,7 +189,7 @@ def report(out: Path, labels_file: Path) -> None:
         verdicts = read_rows(directory / "verdicts.jsonl")
         states = Counter(row["state"] for row in verdicts)
         projects[directory.name] = {
-            "judged": states["green"] + states["red"] + states["waiting"],
+            "judged": sum(states[state] for state in JUDGED),
             "green": states["green"], "red": states["red"], "waiting": states["waiting"],
             "no verdict": states["no_verdict"],
         }
@@ -268,7 +257,7 @@ def main() -> None:
         binary = args.binary.resolve()
         if args.command == "collect":
             for rows in sorted(out.glob("*/prs.jsonl")):
-                fork = json.loads(rows.read_text().splitlines()[0])["fork"]
+                fork = read_rows(rows)[0]["fork"]
                 collect_project(rows.parent, binary, urls.get(rows.parent.name, f"https://github.com/{fork}.git"))
             return
         projects = [Project(**row) for row in json.loads(args.manifest.read_text())]

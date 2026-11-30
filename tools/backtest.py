@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,8 +58,12 @@ class CommandError(RuntimeError):
         )
 
 
+def without_git_overrides() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+
 def environment(home: Path) -> dict[str, str]:
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env = without_git_overrides()
     env.update(
         HOME=str(home),
         XDG_CONFIG_HOME=str(home),
@@ -118,6 +123,33 @@ def dated_ci(
     )
 
 
+def adopt_without_origin(tree: Path, env: dict[str, str], binary: Path) -> list[str]:
+    """Runs init in a tree with no GitHub origin and returns its output lines."""
+    init = run(tree, env, binary, "init", check=False)
+    output = init.stdout.splitlines()
+    # With no GitHub origin, init adopts the tree and then reports it unguarded.
+    if init.returncode and not (init.returncode == 1 and output and output[-1].startswith("not guarded: ")):
+        raise CommandError(tree, init)
+    return output
+
+
+def read_verdict(
+    result: subprocess.CompletedProcess[str], records: Iterable[str],
+) -> tuple[str, str | None, list[Finding], list[str]]:
+    """The state, last line, findings and failing gates of one `ci --findings` run."""
+    state = STATES.get(result.returncode, "error")
+    findings = []
+    if state in JUDGED:
+        for record in records:
+            rule, path, number = record.removesuffix("\n").split("\t")
+            findings.append(Finding(path, int(number), rule))
+    last_line = result.stdout.removesuffix("\n").rpartition("\n")[2] or None
+    gates = []
+    if state in {"red", "waiting"} and last_line and (match := VERDICT_GATES.fullmatch(last_line)):
+        gates = [gate for group in match.groups() if group for gate in group.split(", ")]
+    return state, last_line, findings, gates
+
+
 def baseline(tree: Path, env: dict[str, str], binary: Path, base: str, today: str) -> str:
     paths = git(tree, env, "ls-files", "-z", "--", OBJECTIONS).stdout.split("\0")
     has_objections = OBJECTIONS in paths
@@ -127,11 +159,7 @@ def baseline(tree: Path, env: dict[str, str], binary: Path, base: str, today: st
         if validation.returncode not in (0, 1):
             raise CommandError(tree, validation)
         (tree / OBJECTIONS).unlink()
-    init = run(tree, env, binary, "init", check=False)
-    output = init.stdout.splitlines()
-    # A replay tree has no GitHub origin, so init adopts it and then reports it unguarded.
-    if init.returncode and not (init.returncode == 1 and output and output[-1].startswith("not guarded: ")):
-        raise CommandError(tree, init)
+    output = adopt_without_origin(tree, env, binary)
     removed, restored = set(), False
     for line in output:
         action, _, path = line.partition(" ")
@@ -190,18 +218,9 @@ def judge(
 
     git(tree, env, "commit", "--allow-empty", "-m", f"Replay {change.commit}")
     head = git(tree, env, "rev-parse", "HEAD").stdout.strip()
-    findings = []
     with tempfile.NamedTemporaryFile(dir=tree.parent, mode="r", encoding="utf-8") as records:
         result = dated_ci(tree, env, binary, base, head, today, "--findings", records.name)
-        state = STATES.get(result.returncode, "error")
-        if state in JUDGED:
-            for record in records:
-                rule, path, number = record.removesuffix("\n").split("\t")
-                findings.append(Finding(path, int(number), rule))
-    last_line = result.stdout.removesuffix("\n").rpartition("\n")[2] or None
-    gates = []
-    if state in {"red", "waiting"} and last_line and (match := VERDICT_GATES.fullmatch(last_line)):
-        gates = [gate for group in match.groups() if group for gate in group.split(", ")]
+        state, last_line, findings, gates = read_verdict(result, records)
     return Verdict(state, today, result.returncode, last_line, findings, gates=gates)
 
 
