@@ -84,6 +84,7 @@ class LiveTrials(unittest.TestCase):
                 env = live_trials.agent_environment(Path("/build/blackhole"), agent, home)
                 self.assertEqual(env["HOME"], str(home))
                 self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+                self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], f"unix:path={home}/no-bus")
                 self.assertEqual(env.get("CLAUDE_CODE_OAUTH_TOKEN"), "t" if agent == "claude" else None)
                 if agent == "codex":
                     self.assertEqual(env["CODEX_HOME"], str(home / ".codex"))
