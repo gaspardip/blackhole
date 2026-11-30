@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gpt-6.2-sol"
 ARMS = ("plain", "blackhole")
 AGENT_LIMIT = 30 * 60
-# Advisory findings never fail a check, so neither count nor allowance includes them.
-FINDING = re.compile(r"^(.+):\d+:\d+ (\S+)(?! \[advisory\])(?: |$)", re.MULTILINE)
+# The first location on a line is the diagnostic's; a note may hold more after it.
+FINDING = re.compile(r"(.+?):\d+:\d+ (\S+)( \[advisory\])?(?: |$)")
 HOOK_EVENT = re.compile(r"^hook: (\w+)$", re.MULTILINE)
 BLACKHOLE_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 DIFF_FLAGS = ("--no-renames", "--no-ext-diff", "--no-textconv")
@@ -29,6 +29,11 @@ GIT = ("git", "--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=/
        "-c", "maintenance.auto=false")
 # Upstream install and test scripts and the agent are third-party code: they get these and a fresh home.
 PASSED = ("PATH", "LANG", "TERM", "TZ")
+
+
+def findings(output: str) -> list[tuple[str, str]]:
+    """Path and rule of each finding; advisories never fail a check, so they are left out."""
+    return [(m[1], m[2]) for m in map(FINDING.match, output.splitlines()) if m and not m[3]]
 
 
 @dataclass(frozen=True)
@@ -140,7 +145,7 @@ class Checkout:
         output = (self.logs / name).read_text(errors="replace")
         if check.exit_code not in (0, 1) or output.startswith("blackhole:"):
             return None
-        return len(FINDING.findall(output))
+        return len(findings(output))
 
 
 def changed_lines(numstat: str) -> int:
@@ -303,7 +308,7 @@ def rescore(task: Task, arm: str, binary: Path, run_logs: Path) -> dict[str, str
         if checkout.find("check.log", binary) is None:
             raise StageFailed(f"{task.id} {arm}: the agent's tree has no verdict")
         # An allowance that overflows reports every finding of its rule in that file, so count groups.
-        exceeded = {f"{path} {rule}" for path, rule in FINDING.findall((logs / "check.log").read_text())}
+        exceeded = {f"{path} {rule}" for path, rule in findings((logs / "check.log").read_text())}
         return {"task": task.id, "arm": arm, "status": saved["status"], "baseline_findings": before,
                 "exceeded": sorted(exceeded)}
 
@@ -403,6 +408,8 @@ def main() -> None:
         parser.error("--blackhole must point to the locally built executable")
     if args.rescore:
         try:
+            for summary in ("rescore.json", "rescore.md"):
+                (args.rescore.resolve() / summary).unlink(missing_ok=True)
             rows = [rescore(task, arm, binary, args.rescore.resolve() / task.id / arm)
                     for task, arm in product(load_tasks(args.tasks), ARMS)]
         except (OSError, ValueError, TypeError, StageFailed) as error:
