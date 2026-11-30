@@ -46,6 +46,20 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
+if args[:3] == ['api', '-X', 'PUT'] or args[:2] == ['pr', 'create']:
+    with Path(REQUESTS).open('a') as log:
+        log.write(json.dumps(args) + '\\n')
+if args[:3] == ['api', '-X', 'PUT']:
+    sys.exit(0)
+if args[0] == 'api' and args[1] == 'repos/owner/example':
+    print('trunk')
+    sys.exit(0)
+if args[0] == 'api' and '/contents/' in args[1]:
+    existing = Path(REQUESTS).with_name('workflow-sha')
+    if not existing.exists():
+        sys.exit('gh: Not Found (HTTP 404)')
+    print(existing.read_text())
+    sys.exit(0)
 if args[0] == 'api':
     judge = json.loads(Path(JUDGE).read_text())
     path = args[-1]
@@ -66,8 +80,6 @@ if args[0] == 'api':
         print(f"2026-11-30T19:18:51.2Z {case['github']}")
     sys.exit(0)
 assert args[:2] == ['pr', 'create'], args
-with Path(REQUESTS).open('a') as log:
-    log.write(json.dumps(args) + '\\n')
 k = int(args[args.index('--head') + 1].split('/')[1].split('-')[0])
 print(f'https://github.com/owner/example/pull/{k + 200}')
 """
@@ -152,7 +164,9 @@ class ForkBacktestTests(unittest.TestCase):
             [("01", self.old, self.original, 1, 201), ("02", self.new, self.parent, 3, 202)],
         )
         requests = [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
-        for row, request in zip(rows, requests, strict=True):
+        # pull_request_target runs the default branch's workflow, so the judge lands there before any pull request.
+        self.assertEqual(requests[0], self.workflow_request())
+        for row, request in zip(rows, requests[1:], strict=True):
             k = row["k"]
             self.assertEqual(request, [
                 "pr", "create", "--repo", "owner/example", "--base", f"backtest/{k}-base",
@@ -178,6 +192,20 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertNotEqual(duplicate.returncode, 0)
         self.assertIn("prs.jsonl", duplicate.stderr)
         self.assertEqual(self.rows("prs.jsonl"), rows)
+
+    def workflow_request(self, *sha: str) -> list[str]:
+        return [
+            "api", "-X", "PUT", "repos/owner/example/contents/.github/workflows/blackhole.yml",
+            "-f", "message=chore: run the blackhole 0.0.0 judge", "-f", "content=anVkZ2UK", "-f", "branch=trunk",
+            "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid",
+            "-f", "author[name]=Blackhole Backtest", "-f", "author[email]=backtest@example.invalid", *sha,
+        ]
+
+    def test_open_replaces_a_judge_workflow_already_on_the_default_branch(self) -> None:
+        (self.root / "workflow-sha").write_text("f00d")
+        self.assertEqual(self.open_prs().returncode, 0)
+        requests = [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
+        self.assertEqual(requests[0], self.workflow_request("-f", "sha=f00d"))
 
     def test_collect_groups_findings_by_path_and_rule_with_the_change(self) -> None:
         self.assertEqual(self.open_prs().returncode, 0)
