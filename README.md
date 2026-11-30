@@ -93,10 +93,12 @@ them.
 
 Before an edit, `blackhole hook pre-edit` protects the ledger. After an edit,
 `blackhole hook post-edit` reports findings in the edited files. At the end of
-a turn, `blackhole hook stop` checks the whole repository. The launchers use the
-checkout's executable `node_modules/.bin/blackhole` when available and the root
-git reports holds the nearest `.git`, and use `blackhole` from PATH otherwise.
-With neither, the hook blocks. Rerun `blackhole init` to upgrade an installed launcher.
+a turn, `blackhole hook stop` checks the whole repository. The launchers run
+`blackhole` from PATH and block without it. They never run a binary from the
+checkout, such as `node_modules/.bin/blackhole`, because the agent can replace
+it. Install blackhole globally (`pnpm add -g @gaspardip/blackhole` or
+`cargo install blackhole-check`) for the hooks. Rerun `blackhole init` to
+upgrade an installed launcher.
 
 Shell edits bypass edit hooks. The judge workflow judges every pull request.
 Pre-edit compares the ledger path case-insensitively, but it does not catch
@@ -106,8 +108,9 @@ Unicode characters when comparing names, such as HFS Plus. Post-edit, stop and
 
 The hooks also do not catch these cases:
 
-- A checkout directory whose name ends in a newline can make the launcher
-  resolve the wrong root.
+- A `blackhole` on PATH that the agent can replace: one in a PATH directory
+  inside the checkout, or anywhere the agent can write when it runs without a
+  sandbox.
 - A Codex hook that rewrites a patch after blackhole has checked it can change
   which files the edit touches.
 
@@ -152,7 +155,6 @@ with `blackhole: no verdict: <cause>`, post-edit included. The stop hook lets
 the agent stop when Claude Code or Codex sets `stop_hook_active`, so an outage
 cannot loop forever, and shows the cause as a `systemMessage`. Only no verdict
 releases it: a red stop still blocks.
-Without git, both launchers need `blackhole` on PATH and block without it.
 Invoked directly, the post-edit hook exits 1 on an unreadable payload, and a
 failing hook also exits 1 where no `.git` exists in any parent directory. The
 launcher turns both into a block.
