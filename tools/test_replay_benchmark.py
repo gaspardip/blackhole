@@ -256,9 +256,19 @@ if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists()
         self.assertFalse((self.output / "rescore.md").exists())
         self.assertFalse((self.output / "rescore.json").exists())
 
-    def invoke_rescore(self) -> subprocess.CompletedProcess[str]:
+    def test_rescoring_keeps_earlier_summaries_when_the_task_list_is_unreadable(self) -> None:
+        self.run_replay()
+        for kept in ("rescore.json", "rescore.md"):
+            (self.output / kept).write_text("from an earlier rescore\n")
+        completed = self.invoke_rescore(self.root / "missing-tasks.json")
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("missing-tasks.json", completed.stderr)
+        for kept in ("rescore.json", "rescore.md"):
+            self.assertEqual((self.output / kept).read_text(), "from an earlier rescore\n")
+
+    def invoke_rescore(self, manifest: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
+            [sys.executable, "-I", RUNNER, "--tasks", manifest or self.manifest, "--blackhole",
              self.bin / "blackhole", "--rescore", self.output],
             cwd=self.root, env=self.env, capture_output=True, text=True,
         )
