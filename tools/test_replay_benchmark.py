@@ -57,7 +57,10 @@ class ReplayBenchmarkTest(unittest.TestCase):
             "install": ["setup-fixture"],
             "test": ["test-fixture"],
         }]))
-        self.stub("setup-fixture", self.isolated)
+        self.stub("setup-fixture", self.isolated + """
+store = str(Path.home() / '.pnpm-store')
+assert os.environ['pnpm_config_store_dir'] == os.environ['npm_config_store_dir'] == store
+""")
         self.stub("test-fixture", """
 assert Path('existing.test.ts').read_text() == '// merged existing test\\n'
 assert Path('new.test.ts').read_text() == '// merged new test\\n'
