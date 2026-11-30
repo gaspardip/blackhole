@@ -207,3 +207,36 @@ if Path('blackhole.toml').exists():
         results = self.run_replay()
         self.assertEqual([row["status"] for row in results], ["the agent configured a git filter"] * 2)
         self.assertFalse(marker.exists())
+
+    def test_rescoring_judges_both_arms_against_one_adoption_of_the_base(self) -> None:
+        self.stub("blackhole", """
+if sys.argv[1] == 'init':
+    Path('blackhole.toml').write_text('# adopted\\n')
+    Path('.blackhole').mkdir()
+    Path('.blackhole/ledger').write_text('')
+    print('not guarded: origin names no GitHub repository')
+    sys.exit(1)
+assert sys.argv[1] == 'check'
+if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists():
+    print('new-source.ts:1:1 ts/example')
+    sys.exit(1)
+""")
+        agent = self.bin / "codex"
+        agent.write_text(agent.read_text().replace(
+            "print('hook: Stop')", "print('hook: Stop'); Path('.blackhole/objections').write_text('x\\n')",
+        ))
+        results = self.run_replay()
+        self.assertEqual({row["arm"]: row["findings"] for row in results}, {"plain": 1, "blackhole": 0})
+        completed = subprocess.run(
+            [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
+             self.bin / "blackhole", "--rescore", self.output],
+            cwd=self.root, env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        rescored = json.loads((self.output / "rescore.json").read_text())
+        self.assertEqual(rescored, [
+            {"task": "fixture-1", "arm": arm, "status": "passed", "baseline_findings": 0,
+             "exceeded": ["new-source.ts ts/example"]}
+            for arm in ("plain", "blackhole")
+        ])
+        self.assertIn("| blackhole | 1/1 | 0/1 | 1 |", (self.output / "rescore.md").read_text())
