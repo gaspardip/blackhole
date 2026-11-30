@@ -220,6 +220,7 @@ if sys.argv[1] == 'init':
     print('not guarded: origin names no GitHub repository')
     sys.exit(1)
 assert sys.argv[1] == 'check'
+print('source.ts:1:1 ts/advice [advisory] consider this')
 if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists():
     print('new-source.ts:1:1 ts/example')
     sys.exit(1)
@@ -230,11 +231,10 @@ if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists()
         ))
         results = self.run_replay()
         self.assertEqual({row["arm"]: row["findings"] for row in results}, {"plain": 1, "blackhole": 0})
-        completed = subprocess.run(
-            [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
-             self.bin / "blackhole", "--rescore", self.output],
-            cwd=self.root, env=self.env, capture_output=True, text=True,
-        )
+        (self.output / "fixture-1/plain/agent.diff").rename(self.root / "agent.diff")
+        self.assertEqual(self.invoke_rescore().returncode, 2)
+        (self.root / "agent.diff").rename(self.output / "fixture-1/plain/agent.diff")
+        completed = self.invoke_rescore()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         rescored = json.loads((self.output / "rescore.json").read_text())
         self.assertEqual(rescored, [
@@ -243,3 +243,19 @@ if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists()
             for arm in ("plain", "blackhole")
         ])
         self.assertIn("| blackhole | 1/1 | 0/1 | 1 |", (self.output / "rescore.md").read_text())
+
+    def test_rescoring_refuses_a_batch_whose_hook_separation_failed(self) -> None:
+        self.run_replay()
+        saved = self.output / "fixture-1/blackhole/result.json"
+        saved.write_text(json.dumps({**json.loads(saved.read_text()), "hook_problem": "Blackhole hooks did not run"}))
+        completed = self.invoke_rescore()
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("Blackhole hooks did not run", completed.stderr)
+        self.assertFalse((self.output / "rescore.md").exists())
+
+    def invoke_rescore(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", RUNNER, "--tasks", self.manifest, "--blackhole",
+             self.bin / "blackhole", "--rescore", self.output],
+            cwd=self.root, env=self.env, capture_output=True, text=True,
+        )
