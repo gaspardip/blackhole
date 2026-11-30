@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gpt-6.2-sol"
 ARMS = ("plain", "blackhole")
 AGENT_LIMIT = 30 * 60
-FINDING = re.compile(r"^.+:\d+:\d+ \S+", re.MULTILINE)
+FINDING = re.compile(r"^(.+):\d+:\d+ (\S+)", re.MULTILINE)
 HOOK_EVENT = re.compile(r"^hook: (\w+)$", re.MULTILINE)
 BLACKHOLE_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 DIFF_FLAGS = ("--no-renames", "--no-ext-diff", "--no-textconv")
@@ -218,6 +218,24 @@ def fresh_home() -> tempfile.TemporaryDirectory[str]:
     return tempfile.TemporaryDirectory(prefix="blackhole-replay-home-", dir="/var/tmp")
 
 
+def check_out_base(checkout: Checkout, task: Task) -> None:
+    checkout.git("init-git", "init", "-q")
+    # Fetch only the base; the merge object and the remote are absent during the run.
+    checkout.git("fetch-base", "fetch", "-q", "--depth=1", "--no-tags", "--", task.repository, task.base)
+    checkout.git("checkout-base", "checkout", "-q", "--detach", task.base)
+
+
+def adopt(checkout: Checkout, binary: Path) -> str:
+    adoption = checkout.capture("adopt.log", [str(binary), "init"])
+    audit = (checkout.logs / "adopt.log").read_text(errors="replace").splitlines()
+    # The checkout has no GitHub origin, so init adopts it and then reports it unguarded.
+    if adoption.exit_code != 1 or not audit or not audit[-1].startswith("not guarded: "):
+        raise StageFailed("adoption failed")
+    checkout.git("stage-adoption", "add", "-A")
+    checkout.git("commit-adoption", "commit", "-qm", "chore: adopt blackhole")
+    return checkout.git("adoption-head", "rev-parse", "HEAD")
+
+
 def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_file: Path) -> Result:
     result = Result(task.id, arm)
     started = time.monotonic()
@@ -225,10 +243,7 @@ def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_fil
     with tempfile.TemporaryDirectory(prefix="blackhole-replay-") as directory, fresh_home() as home:
         checkout = Checkout(Path(directory).resolve(), logs, environment(Path(home), binary))
         try:
-            checkout.git("init-git", "init", "-q")
-            # Fetch only the base; the merge object and the remote are absent during the run.
-            checkout.git("fetch-base", "fetch", "-q", "--depth=1", "--no-tags", "--", task.repository, task.base)
-            checkout.git("checkout-base", "checkout", "-q", "--detach", task.base)
+            check_out_base(checkout, task)
             if (checkout.root / ".codex").exists():
                 raise StageFailed("upstream Codex configuration requires review")
             install = checkout.capture("install.log", task.install, limit=600)
@@ -243,14 +258,7 @@ def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_fil
                 "--sandbox", "workspace-write", "--skip-git-repo-check", "--ephemeral",
             ]
             if arm == "blackhole":
-                adoption = checkout.capture("adopt.log", [str(binary), "init"])
-                audit = (logs / "adopt.log").read_text(errors="replace").splitlines()
-                # The checkout has no GitHub origin, so init adopts it and then reports it unguarded.
-                if adoption.exit_code != 1 or not audit or not audit[-1].startswith("not guarded: "):
-                    raise StageFailed("adoption failed")
-                checkout.git("stage-adoption", "add", "-A")
-                checkout.git("commit-adoption", "commit", "-qm", "chore: adopt blackhole")
-                baseline = checkout.git("adoption-head", "rev-parse", "HEAD")
+                baseline = adopt(checkout, binary)
                 # The temporary home trusts this project but has no saved hook approvals.
                 agent.append("--dangerously-bypass-hook-trust")
             result.baseline_findings = checkout.find("baseline-check.log", binary)
@@ -268,6 +276,48 @@ def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_fil
     result.wall_seconds = round(time.monotonic() - started, 2)
     (logs / "result.json").write_text(json.dumps(asdict(result), indent=2) + "\n")
     return result
+
+
+def rescore(task: Task, arm: str, binary: Path, run_logs: Path) -> dict[str, str | int | list[str]]:
+    logs = run_logs / "rescore"
+    logs.mkdir()
+    with tempfile.TemporaryDirectory(prefix="blackhole-rescore-") as directory, fresh_home() as home:
+        checkout = Checkout(Path(directory).resolve(), logs, environment(Path(home), binary))
+        check_out_base(checkout, task)
+        adopt(checkout, binary)
+        before = checkout.find("baseline-check.log", binary)
+        if before is None:
+            raise StageFailed(f"{task.id} {arm}: the adopted base has no verdict")
+        # Dropping each arm's own policy edits judges both by the allowances adoption gave the base.
+        checkout.git(
+            "apply-agent", "apply", "--binary", "--allow-empty", "--exclude=blackhole.toml",
+            "--exclude=.blackhole/*", str(run_logs / "agent.diff"),
+        )
+        if checkout.find("check.log", binary) is None:
+            raise StageFailed(f"{task.id} {arm}: the agent's tree has no verdict")
+        # An allowance that overflows reports every finding of its rule in that file, so count groups.
+        exceeded = {f"{path} {rule}" for path, rule in FINDING.findall((logs / "check.log").read_text())}
+        status = json.loads((run_logs / "result.json").read_text())["status"]
+        return {"task": task.id, "arm": arm, "status": status, "baseline_findings": before,
+                "exceeded": sorted(exceeded)}
+
+
+def write_rescore(out: Path, rows: list[dict[str, str | int | list[str]]]) -> None:
+    lines = [
+        "# Replay rescore", "",
+        "| Arm | Tests passing | Passing and clean | Allowances exceeded |", "| --- | --- | --- | --- |",
+    ]
+    for arm in ARMS:
+        runs = [row for row in rows if row["arm"] == arm]
+        passing = [row for row in runs if row["status"] == "passed"]
+        clean = sum(not row["exceeded"] for row in passing)
+        exceeded = sum(len(row["exceeded"]) for row in runs)
+        lines.append(f"| {arm} | {len(passing)}/{len(runs)} | {clean}/{len(runs)} | {exceeded} |")
+    lines += ["", "| Task | Arm | Tests | Allowances exceeded |", "| --- | --- | --- | --- |"]
+    lines += [f"| {row['task']} | {row['arm']} | {row['status']} | "
+              f"{', '.join(f'`{group}`' for group in row['exceeded']) or 'none'} |" for row in rows]
+    (out / "rescore.json").write_text(json.dumps(rows, indent=2) + "\n")
+    (out / "rescore.md").write_text("\n".join(lines) + "\n")
 
 
 def cell(value: int | float | str | None) -> str:
@@ -337,19 +387,29 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tasks", type=Path, default=ROOT / "benchmark" / "tasks.json")
     parser.add_argument("--blackhole", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path, help="new results directory outside the checkout")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path, help="new results directory outside the checkout")
+    target.add_argument("--rescore", type=Path, help="results directory whose agent diffs to judge again")
     parser.add_argument("--codex", type=Path, default=Path("codex"), help="Codex executable that starts without the user's home")
     args = parser.parse_args()
-    out = args.out.resolve()
     binary = args.blackhole.resolve()
+    if binary.name != "blackhole" or not os.access(binary, os.X_OK) or not binary.is_file():
+        parser.error("--blackhole must point to the locally built executable")
+    if args.rescore:
+        try:
+            rows = [rescore(task, arm, binary, args.rescore.resolve() / task.id / arm)
+                    for task, arm in product(load_tasks(args.tasks), ARMS)]
+        except (OSError, ValueError, TypeError, StageFailed) as error:
+            parser.error(str(error))
+        write_rescore(args.rescore.resolve(), rows)
+        return
+    out = args.out.resolve()
     codex = Path(shutil.which(str(args.codex)) or args.codex).resolve()
     auth_file = codex_auth_file()
     if not auth_file.is_file():
         parser.error("the benchmark requires a file-based Codex sign-in (auth.json)")
     if out.is_relative_to(ROOT):
         parser.error("--out must be outside the Blackhole checkout")
-    if binary.name != "blackhole" or not os.access(binary, os.X_OK) or not binary.is_file():
-        parser.error("--blackhole must point to the locally built executable")
     with fresh_home() as home:
         started = run([str(codex), "--version"], ROOT, environment(Path(home), binary), Path(home) / "version.log")
     if started.exit_code:
