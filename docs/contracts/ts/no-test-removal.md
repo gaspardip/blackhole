@@ -27,11 +27,12 @@ specifier resolves the way TypeScript reads it: from a TypeScript test,
 counterparts, while a JavaScript test loads the file it names
 (`javascript-subject-beside-typescript`). Then a script extension is
 added, then the specifier is read as a directory's `index`
-(`subject-respelled`, `subject-renamed`); a JavaScript test tries them in
-Vite's order, `.mjs`, `.js`, `.mts`, `.ts`, `.jsx`, `.tsx`, `.json`
-(`commonjs-subject-beside-typescript`, `javascript-test-of-a-typescript-subject`,
-`json-beside-a-typescript-subject`). Node's `require` reads `.json` before
-TypeScript, so a CommonJS test whose subject has both is read the Vite way.
+(`subject-respelled`, `subject-renamed`); a JavaScript test's `import`
+tries them in Vite's order, `.mjs`, `.js`, `.mts`, `.ts`, `.jsx`, `.tsx`,
+`.json` (`javascript-test-of-a-typescript-subject`,
+`json-beside-a-typescript-subject`), and its `require` in Node's order,
+`.js`, `.json`, `.node` (`commonjs-subject-beside-typescript`,
+`commonjs-subject-beside-esm`).
 A malformed script renamed to a path without a recognized script extension
 still produces a parse finding when both paths are judged.
 

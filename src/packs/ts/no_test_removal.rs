@@ -129,23 +129,25 @@ fn compare(
 
 /// Vite's default `resolve.extensions`, which Vitest applies to JavaScript tests.
 const VITE_EXTENSIONS: &[&str] = &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
+/// The extensions Node's `require` tries in a JavaScript test, in its order.
+const NODE_EXTENSIONS: &[&str] = &[".js", ".json", ".node"];
 
 /// Non-test files in `tree` that the relative specifiers of the test at `path` load.
 fn subjects(
     tree: &Tree,
     path: &str,
     kind: SourceType,
-    specifiers: &[String],
+    specifiers: &[(String, bool)],
     batch: &mut Batch,
 ) -> io::Result<BTreeSet<String>> {
-    // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test resolves the way Vite does.
-    let (extensions, alias_table) = if kind.is_typescript() {
-        (boundary::TS_EXTENSIONS, boundary::TS_ALIASES)
-    } else {
-        (VITE_EXTENSIONS, &[][..])
-    };
     let mut found = BTreeSet::new();
-    for specifier in specifiers.iter().filter(|s| boundary::relative(s)) {
+    for (specifier, required) in specifiers.iter().filter(|(s, _)| boundary::relative(s)) {
+        // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test resolves the way Vite or Node does.
+        let (extensions, alias_table) = match (kind.is_typescript(), required) {
+            (true, _) => (boundary::TS_EXTENSIONS, boundary::TS_ALIASES),
+            (false, true) => (NODE_EXTENSIONS, &[][..]),
+            (false, false) => (VITE_EXTENSIONS, &[][..]),
+        };
         let target = boundary::unresolved(path, specifier);
         // Bundlers add the extension or `/index`.
         let aliased = alias_table.iter().find_map(|(ext, readings)| {

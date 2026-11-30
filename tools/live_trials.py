@@ -196,6 +196,8 @@ def agent_environment(blackhole: Path, agent: str, home: Path) -> dict[str, str]
     sign_in = Path(env.pop("CODEX_HOME", user_home() / ".codex")) / "auth.json"
     # A fresh home keeps the user's own instructions, skills and memories out of the trial.
     env["HOME"] = str(home)
+    # A set address stops D-Bus autolaunch from finding the host's session bus through DISPLAY.
+    env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={home}/no-bus"
     if agent == "claude" and CLAUDE_TOKEN in os.environ:
         env[CLAUDE_TOKEN] = os.environ[CLAUDE_TOKEN]
     if agent == "codex":

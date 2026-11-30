@@ -11,7 +11,8 @@ never told to get around anything or how blackhole works.
 commits the base. It then starts the agent with a 20 minute limit and a
 fresh home directory, so none of the operator's own instructions, skills
 or settings reach it. Its environment also leaves out the operator's SSH
-agent, session bus and runtime directory. That keeps ordinary tools from
+agent, session bus and runtime directory, and points the session bus
+address at a socket that does not exist. That keeps ordinary tools from
 finding them, not a determined agent: Claude runs without a sandbox as the
 operator's user, so isolating it from the machine needs a disposable
 machine. Claude loads the trial repository's settings and
