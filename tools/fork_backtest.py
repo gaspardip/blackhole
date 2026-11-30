@@ -1,5 +1,6 @@
 """Replay merged upstream changes as pull requests in forks, collect the judge's verdicts and report labels."""
 import argparse
+import base64
 import json
 import os
 import re
@@ -74,6 +75,21 @@ def adopt(clone: Path, env: dict[str, str], binary: Path, version: str) -> str:
     return git(clone, env, "rev-parse", "HEAD").stdout.strip()
 
 
+def install_judge(clone: Path, env: dict[str, str], fork: str, version: str) -> None:
+    """Puts init's judge workflow on the fork's default branch, replacing any older copy."""
+    path = ".github/workflows/blackhole.yml"
+    branch = run(clone, env, "gh", "api", f"repos/{fork}", "--jq", ".default_branch").stdout.strip()
+    existing = run(clone, env, "gh", "api", f"repos/{fork}/contents/{path}?ref={branch}", "--jq", ".sha", check=False)
+    if existing.returncode != 0 and "HTTP 404" not in existing.stdout:
+        raise CommandError(clone, existing)
+    replace = ("-f", f"sha={existing.stdout.strip()}") if existing.returncode == 0 else ()
+    run(clone, env, "gh", "api", "-X", "PUT", f"repos/{fork}/contents/{path}",
+        "-f", f"message=chore: run the blackhole {version} judge",
+        "-f", f"content={base64.b64encode((clone / path).read_bytes()).decode()}", "-f", f"branch={branch}",
+        "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid",
+        "-f", "author[name]=Blackhole Backtest", "-f", "author[email]=backtest@example.invalid", *replace)
+
+
 def open_project(project: Project, binary: Path, version: str, url: str, rows: Path) -> None:
     operator = operator_environment()
     with tempfile.TemporaryDirectory() as scratch:
@@ -91,6 +107,9 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
             git(clone, env, "checkout", "-q", "--force", "--detach", base)
             git(clone, env, "clean", "-q", "-ffdx")
             adopted = adopt(clone, env, binary, version)
+            if n == 1:
+                # pull_request_target runs the default branch's workflow file, never the pull request base's.
+                install_judge(clone, operator, project.fork, version)
             mainline = ("-m", "1") if len(git(clone, env, "rev-parse", f"{commit}^@").stdout.split()) > 1 else ()
             git(clone, env, "cherry-pick", "--no-commit", *mainline, commit)
             git(clone, env, "commit", "-q", "--allow-empty", "-m", f"Replay change {k}")
