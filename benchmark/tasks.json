@@ -1,0 +1,246 @@
+[
+  {
+    "id": "ky-849",
+    "repository": "https://github.com/sindresorhus/ky.git",
+    "base": "1d15eb6d33360f751421b5cc64a36151fd4d3c07",
+    "merged": "3713ce8d4bc50db655837bb1dd79550df24219fc",
+    "pr": "https://github.com/sindresorhus/ky/pull/849",
+    "title": "Add request/response context to `parseJson` option",
+    "body": "Fixes #605",
+    "test_files": [
+      "test/http-error.ts",
+      "test/main.ts"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--lockfile=false",
+      "--ignore-scripts"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "ava",
+      "test/http-error.ts",
+      "test/main.ts"
+    ]
+  },
+  {
+    "id": "ky-861",
+    "repository": "https://github.com/sindresorhus/ky.git",
+    "base": "e9eeb35770bdf6d894998c6c9f9a3fb090c8b5d2",
+    "merged": "346f8986f98b3b6769034e28d5095922670a7ed6",
+    "pr": "https://github.com/sindresorhus/ky/pull/861",
+    "title": "fix: isolate tuple searchParams in init hooks",
+    "body": "## Summary\n- isolate `searchParams` tuple arrays before init hooks mutate them\n- prevent tuple edits from leaking into later requests on the same instance\n- add a regression test covering the supported `[[key, value]]` search params form\n\n## Root cause\n`cloneInitHookOptions()` is supposed to give init hooks a request-local mutable copy of the options, but `searchParams` in tuple-array form only got a shallow outer array copy. Mutating an existing tuple like `options.searchParams[0][1] = ...` changed the shared default tuple, so the next request inherited the previous hook mutation.\n\n## Fix\n- add a `cloneSearchParametersForInitHook()` helper that deep-copies tuple arrays while preserving the other supported `searchParams` input forms\n- keep the existing cloning behavior for strings, objects, and `URLSearchParams`\n- add an end-to-end init-hook regression that proves tuple-array defaults no longer leak between requests\n\n## Testing\n- `npm run build`\n- `npx ava test/hooks.ts --match \"init hook*do not leak across requests\"`\n- `npx ava test/hooks.ts --match \"init hook tuple searchParams mutations do not leak across requests\"`\n\n## Notes\n`npm test` in this Windows checkout still hits upstream `xo` project-service parsing errors for the repo's test files before it reaches AVA. The targeted hook tests and build above passed locally.\r\n",
+    "test_files": [
+      "test/hooks.ts"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--lockfile=false",
+      "--ignore-scripts"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "ava",
+      "test/hooks.ts"
+    ]
+  },
+  {
+    "id": "ky-867",
+    "repository": "https://github.com/sindresorhus/ky.git",
+    "base": "6edddd986f2f6a9c7d91e851d9b9a48df439d328",
+    "merged": "06375efbacfc1bdc96f7a4de7560684b765e1274",
+    "pr": "https://github.com/sindresorhus/ky/pull/867",
+    "title": "Fix `extend()` dropping numeric `retry` limit when merging with an object",
+    "body": "### Problem\n\n`retry` accepts a number as shorthand for `{limit: number}` (per the docs: *\"If `retry` is a number, it will be used as `limit` and other defaults will remain in place.\"*).\n\nHowever, when a numeric `retry` is set on a parent instance and then extended with an **object**, the numeric limit is silently dropped and falls back to the default (`2`):\n\n```js\nimport ky from 'ky';\n\nconst api = ky.create({retry: 3});\n\n// Intent: keep limit 3, only narrow the retriable methods.\nconst extended = api.extend({retry: {methods: ['get']}});\n\n// Bug: `extended` retries with the default limit of 2, not 3.\n```\n\nThe reverse direction (object on the parent, number on the child) and the all-object case both work correctly — only the *number → object* merge loses data.\n\n### Cause\n\nIn `deepMerge`, `retry` is merged like any other nested object. When the parent value is the numeric shorthand (`3`) and the incoming value is an object, the recursion ends up as `deepMerge(3, {methods: ['get']})`. A non-object source is skipped entirely by `deepMerge`, so the `3` is discarded and only `{methods: ['get']}` survives — the limit is lost.\n\n### Fix\n\nExpand the numeric `retry` shorthand to `{limit: number}` before the deep merge, so extending it with an object preserves the limit. This mirrors the documented shorthand semantics and leaves every other case (object → object, object → number replacement, `replaceOption`) unchanged.\n\n```js\ndeepMerge({retry: 3}, {retry: {methods: ['get']}})\n// before: {retry: {methods: ['get']}}\n// after:  {retry: {limit: 3, methods: ['get']}}\n```\n\n### Test\n\nAdded a test in `test/retry.ts` that sets `retry: 3` on a parent, extends it with `retry: {methods: ['get']}`, and asserts the request is attempted `limit + 1` times. It fails on `main` (3 attempts) and passes with the fix (4 attempts).\n",
+    "test_files": [
+      "test/retry.ts"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--lockfile=false",
+      "--ignore-scripts"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "ava",
+      "test/retry.ts"
+    ]
+  },
+  {
+    "id": "ky-880",
+    "repository": "https://github.com/sindresorhus/ky.git",
+    "base": "294fe63be57d73bda18194b7e23ab7225c054643",
+    "merged": "0bda554d448c1b57c17a5c18114432c02465d467",
+    "pr": "https://github.com/sindresorhus/ky/pull/880",
+    "title": "Fix `signal` replacement when extending instances",
+    "body": "Fixes https://github.com/sindresorhus/ky/issues/879",
+    "test_files": [
+      "test/main.ts"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--lockfile=false",
+      "--ignore-scripts"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "ava",
+      "test/main.ts"
+    ]
+  },
+  {
+    "id": "ky-883",
+    "repository": "https://github.com/sindresorhus/ky.git",
+    "base": "33682a7749c197fdb3e851d2efe99b67c7b8f89f",
+    "merged": "e68ea7ad3080fa25ce2eba6a367c00dfff74f0f3",
+    "pr": "https://github.com/sindresorhus/ky/pull/883",
+    "title": "Preserve caller stack for schema validation errors",
+    "body": "Fixes https://github.com/sindresorhus/ky/issues/882",
+    "test_files": [
+      "test/hooks.ts",
+      "test/main.ts"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--lockfile=false",
+      "--ignore-scripts"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "ava",
+      "test/hooks.ts",
+      "test/main.ts"
+    ]
+  },
+  {
+    "id": "zustand-3469",
+    "repository": "https://github.com/pmndrs/zustand.git",
+    "base": "4b96f4e3a53abdbb1419cacadddc9b1bd786dab3",
+    "merged": "4e9bcf0c82938cfe2463495a845806cd5ec3e59b",
+    "pr": "https://github.com/pmndrs/zustand/pull/3469",
+    "title": "fix(devtools): support Firefox/Safari stack format in findCallerName",
+    "body": "## Related Bug Reports or Discussions\r\n\r\nno existing issue — built on top of #2987\r\n\r\n## Summary\r\n\r\nPR #2987 added `findCallerName` to infer action types from the call stack, but the regex `/.+ (.+) .+/` only matches V8-style frames (`at funcName (source:line:col)`). \r\nSpiderMonkey (Firefox) and JavaScriptCore (Safari) use a different format — `funcName@source:line:col` — with no spaces, so the regex silently falls back to \"anonymous\".\r\nSee [MDN: Error.stack](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/stack#description) for the format differences across engines.\r\n\r\nChanges:\r\n- Add a second regex for the Gecko/JSC stack format (`/^([^@]+)@/`)\r\n- Extract both regexes to module-level constants so they are compiled once, not on every `setState` call\r\n- Export `findCallerName` and add a unit test covering the Firefox stack format\r\n\r\n## Check List\r\n\r\n- [x] `pnpm run fix` for formatting and linting code and docs\r\n",
+    "test_files": [
+      "tests/devtools.test.tsx"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--frozen-lockfile"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tests/devtools.test.tsx"
+    ]
+  },
+  {
+    "id": "zustand-3555",
+    "repository": "https://github.com/pmndrs/zustand.git",
+    "base": "f44cecc72a8ec39fbd270fc29e2058806932bf2a",
+    "merged": "3febf8c6d4f6670f886cc6b628b01a128d2888bd",
+    "pr": "https://github.com/pmndrs/zustand/pull/3555",
+    "title": "fix(persist): clearStorage() should invalidate concurrent async rehydration",
+    "body": "With async storage, `clearStorage()` can race with a pending `rehydrate()`: the item is removed, but the older async read completes afterward and writes the cleared value back into state.\r\n\r\n`rehydrate()` already uses `hydrationVersion` to discard stale concurrent hydrations — `clearStorage()` simply wasn't advancing that counter.\r\n\r\n## Summary\r\n\r\n- **`src/middleware/persist.ts`**: Increment `hydrationVersion` at the start of `clearStorage()`. Any in-flight `rehydrate()` then fails the existing `currentVersion !== hydrationVersion` staleness checks and exits without applying state.\r\n\r\n- **`tests/persistAsync.test.tsx`**: Five new tests covering:\r\n  - Stale async `getItem` result discarded after `clearStorage()`\r\n  - Stale async `migrate` result discarded after `clearStorage()`\r\n  - Hydration still invalidated when `removeItem` throws\r\n  - `clearStorage()` after a completed hydration does not reset live state\r\n  - `onRehydrateStorage`/`onFinishHydration` callbacks suppressed for stale hydration; subsequent `rehydrate()` works correctly\r\n\r\nClose #3554",
+    "test_files": [
+      "tests/persistAsync.test.tsx"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--frozen-lockfile"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tests/persistAsync.test.tsx"
+    ]
+  },
+  {
+    "id": "zustand-3568",
+    "repository": "https://github.com/pmndrs/zustand.git",
+    "base": "dac22e1ca73ee37c19228fdadfcf3f3398aaad3d",
+    "merged": "d867e6f22a8fa000216346cf011dc45c2c78aba1",
+    "pr": "https://github.com/pmndrs/zustand/pull/3568",
+    "title": "fix(devtools): apply serialize.reviver when parsing devtools messages",
+    "body": "connect() forwards `serialize` to the extension for outgoing state, but incoming ACTION/ROLLBACK/JUMP_TO_STATE/JUMP_TO_ACTION messages were parsed with a bare JSON.parse, so a configured reviver never ran. Types like Immutable.js collections came back as plain objects after using devtools' Jump/Revert/Rollback controls.\r\n\r\nFixes https://github.com/pmndrs/zustand/discussions/2561\r\n\r\n## Related Bug Reports or Discussions\r\n\r\nhttps://github.com/pmndrs/zustand/discussions/2561#discussioncomment-18075656\r\n\r\n## Summary\r\n\r\n## Check List\r\n\r\n- [ ] `pnpm run fix` for formatting and linting code and docs\r\n",
+    "test_files": [
+      "tests/devtools.test.tsx"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--frozen-lockfile"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tests/devtools.test.tsx"
+    ]
+  },
+  {
+    "id": "zustand-3580",
+    "repository": "https://github.com/pmndrs/zustand.git",
+    "base": "d867e6f22a8fa000216346cf011dc45c2c78aba1",
+    "merged": "a1fea2e2a28297afa16d1fe773fd81f7c7bac0c5",
+    "pr": "https://github.com/pmndrs/zustand/pull/3580",
+    "title": "fix(devtools): preserve shared connections during store cleanup",
+    "body": "## Related Bug Reports or Discussions\r\n\r\nhttps://github.com/pmndrs/zustand/discussions/3579\r\n\r\n",
+    "test_files": [
+      "tests/devtools.test.tsx"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--frozen-lockfile"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tests/devtools.test.tsx"
+    ]
+  },
+  {
+    "id": "zustand-3592",
+    "repository": "https://github.com/pmndrs/zustand.git",
+    "base": "a1fea2e2a28297afa16d1fe773fd81f7c7bac0c5",
+    "merged": "da2706c3ed067679cde1e8fa362e678a8cdea93e",
+    "pr": "https://github.com/pmndrs/zustand/pull/3592",
+    "title": "fix(persist): preserve external devtools action arguments",
+    "body": "## Related Bug Reports or Discussions\n\nFixes #2941\n\n## Summary\n\nFix \"No store actions\" approach doesn't work with redux devtool\n\n## Check List\n\n- [ ] `pnpm run fix` for formatting and linting code and docs\n",
+    "test_files": [
+      "tests/devtools.test.tsx"
+    ],
+    "install": [
+      "pnpm",
+      "install",
+      "--frozen-lockfile"
+    ],
+    "test": [
+      "pnpm",
+      "exec",
+      "vitest",
+      "run",
+      "tests/devtools.test.tsx"
+    ]
+  }
+]
