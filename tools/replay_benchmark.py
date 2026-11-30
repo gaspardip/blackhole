@@ -105,6 +105,9 @@ def environment(home: Path, binary: Path) -> dict[str, str]:
            if key in PASSED or key.startswith("LC_") or key.lower().endswith("_proxy")},
         "PATH": f"{binary.parent}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(home),
+        # pnpm otherwise shares a store at the checkout filesystem's root across runs; pnpm 10 reads the npm_ name.
+        "pnpm_config_store_dir": str(home / ".pnpm-store"),
+        "npm_config_store_dir": str(home / ".pnpm-store"),
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
