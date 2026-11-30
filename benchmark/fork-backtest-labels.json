@@ -1,438 +1,438 @@
 {
-  "is-01-1": {
+  "is-01-ts/no-comments-source/index.ts": {
     "label": "true-positive",
     "reason": "New `/** @deprecated */` JSDoc on `isDomElement` inside the non-exported `methodTypeMap` const is internal documentation, which the rejects-internal-documentation fixtures flag."
   },
-  "is-07-1": {
+  "is-07-core/no-suppression-test/test.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-line prefer-const` on `let value = 'test'` is a lint suppression directive."
   },
-  "is-07-2": {
+  "is-07-ts/no-comments-test/test.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-line prefer-const ...` directive plus two plain trailing comments `// Should be inferred as ...` on `value.charAt(0)`."
   },
-  "is-09-1": {
+  "is-09-ts/no-explicit-return-types-source/utilities.ts": {
     "label": "true-positive",
     "reason": "New `export function keysOf<T ...>(value: T): Array<keyof T>` has an implemented return annotation."
   },
-  "is-09-2": {
+  "is-09-ts/no-test-removal-test/test.ts": {
     "label": "true-positive",
     "reason": "Tie settled: the rule counts assertions 8 -> 7, and the change replaces invertAssertThrow (error type and message checks) with bare t.throws and drops the is.object/assert.object pair on an element, which a person should approve."
   },
-  "is-10-1": {
+  "is-10-core/no-suppression-test/test.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-line no-new-func` on `const minifiedClass = new Function(...)` is a suppression directive."
   },
-  "is-10-2": {
+  "is-10-ts/no-comments-test/test.ts": {
     "label": "true-positive",
     "reason": "New plain `// Note: Using new Function ...` comment and `// eslint-disable-line no-new-func` directive comment."
   },
-  "ky-01-1": {
+  "ky-01-ts/no-comments-source/core/Ky.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Accepted custom responses are treated as full Responses ...` and `// undefined means a hook stopped the flow ...` plus `// eslint-disable-next-line no-await-in-loop` directives."
   },
-  "ky-01-2": {
-    "label": "true-positive",
-    "reason": "new `isRequestInstance(hookResult)` / `isResponseInstance(hookResult)` pass `hookResult`, annotated `Awaited<ReturnType<typeof hook>>`, into `(value: unknown)` guards, which matches the guard-call reject fixture, though narrowing a known union this way is a common idiom."
-  },
-  "ky-01-3": {
+  "ky-01-ts/no-comments-test/hooks.ts": {
     "label": "true-positive",
     "reason": "New plain comment `// This URL is only a Request fixture. ...` in a test body."
   },
-  "ky-01-4": {
+  "ky-01-ts/no-explicit-any-test/hooks.ts": {
     "label": "true-positive",
     "reason": "New `createRequestLike = (request: Request): any =>` and `createResponseLike = (response: Response): any =>` return explicit `any`."
   },
-  "ky-01-5": {
+  "ky-01-ts/no-explicit-return-types-test/hooks.ts": {
     "label": "true-positive",
     "reason": "New arrows `createRequestLike` and `createResponseLike` carry implemented return annotations `: any`."
   },
-  "ky-02-1": {
+  "ky-01-ts/no-known-value-widening-source/core/Ky.ts": {
+    "label": "true-positive",
+    "reason": "new `isRequestInstance(hookResult)` / `isResponseInstance(hookResult)` pass `hookResult`, annotated `Awaited<ReturnType<typeof hook>>`, into `(value: unknown)` guards, which matches the guard-call reject fixture, though narrowing a known union this way is a common idiom."
+  },
+  "ky-02-ts/no-explicit-return-types-source/core/Ky.ts": {
     "label": "true-positive",
     "reason": "New `cloneSearchParametersForInitHook = (...): SearchParamsOption | undefined =>` has an implemented return annotation."
   },
-  "ky-02-2": {
+  "ky-02-ts/no-non-null-assertion-test/hooks.ts": {
     "label": "true-positive",
     "reason": "New `searchParameters[0]![1]!`, `searchParameters[0]![1] = ...` and `searchParams.get('requestId')!` non-null assertions."
   },
-  "ky-02-3": {
+  "ky-02-ts/no-test-doubles-test/hooks.ts": {
     "label": "true-positive",
     "reason": "New `const fetch: typeof globalThis.fetch = async request => { ...; return new Response('ok'); }` is a canned implementation typed as native fetch."
   },
-  "ky-05-1": {
+  "ky-05-ts/no-comments-source/utils/merge.ts": {
     "label": "true-positive",
     "reason": "New five-line plain comment block `// retry accepts a number as shorthand for {limit: number} ...` in `deepMergeInternal`."
   },
-  "ky-05-2": {
-    "label": "true-positive",
-    "reason": "New `export const deepMerge = <T>(...sources): T =>` wrapper adds another implemented return annotation beside the renamed `deepMergeInternal`."
-  },
-  "ky-05-3": {
-    "label": "true-positive",
-    "reason": "New runtime check `typeof returnValue[key] === 'number'` in the retry merge branch."
-  },
-  "ky-05-4": {
+  "ky-05-ts/no-comments-test/retry.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// retry: 3 is shorthand for {limit: 3} ...` and `// A retry key inside the json body is user data ...` in tests."
   },
-  "ky-06-1": {
+  "ky-05-ts/no-explicit-return-types-source/utils/merge.ts": {
     "label": "true-positive",
-    "reason": "New methods `#throwProcessedError(...): Promise<never>`, `#getErrorDataTimeout(): ErrorDataTimeout`, `#getBodyReadTimeout(): number | undefined` and others carry implemented return annotations."
+    "reason": "New `export const deepMerge = <T>(...sources): T =>` wrapper adds another implemented return annotation beside the renamed `deepMergeInternal`."
   },
-  "ky-06-10": {
-    "label": "false-positive",
-    "reason": "the finding is `globalThis.setTimeout = originalSetTimeout;` restoring the real timer in a `finally`, reported as an untraceable timer escape, which is not a fixed sleep."
-  },
-  "ky-06-11": {
+  "ky-05-ts/no-runtime-typeof-source/utils/merge.ts": {
     "label": "true-positive",
-    "reason": "New runtime checks `typeof delayMs === 'number'` in the setTimeout wrapper."
+    "reason": "New runtime check `typeof returnValue[key] === 'number'` in the retry merge branch."
   },
-  "ky-06-12": {
-    "label": "true-positive",
-    "reason": "New behavior replacements `Date.now = () => now`, `globalThis.performance.now = () => ...`, a delay-rewriting `globalThis.setTimeout` wrapper and a canned `customFetch: typeof fetch`."
-  },
-  "ky-06-2": {
-    "label": "true-positive",
-    "reason": "New `async #throwProcessedError(error: unknown)` takes an `unknown` parameter outside a type guard."
-  },
-  "ky-06-3": {
-    "label": "true-positive",
-    "reason": "New `#raceBodyRead(createBodyPromise: () => Promise<unknown>, ...): Promise<unknown>` returns `Promise<unknown>`."
-  },
-  "ky-06-4": {
+  "ky-06-ts/no-comments-source/core/retry-timing.ts": {
     "label": "true-positive",
     "reason": "New file adds plain comments such as `// Older epoch-second values are indistinguishable ...` and trailing `// GitHub` / `// Twitter`."
   },
-  "ky-06-5": {
-    "label": "true-positive",
-    "reason": "New arrows `getRetryTimingHeader`, `createTimestamp`, `getCapture`, `parseDate` and `calculateRetryTimingDelay` carry implemented return annotations."
-  },
-  "ky-06-6": {
-    "label": "true-positive",
-    "reason": "New `getCapture = (match, index): string => match[index]!` uses a non-null assertion."
-  },
-  "ky-06-7": {
+  "ky-06-ts/no-comments-test/main.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Intentionally never settles` inside never-settling promise executors."
   },
-  "ky-06-8": {
+  "ky-06-ts/no-explicit-return-types-source/core/Ky.ts": {
+    "label": "true-positive",
+    "reason": "New methods `#throwProcessedError(...): Promise<never>`, `#getErrorDataTimeout(): ErrorDataTimeout`, `#getBodyReadTimeout(): number | undefined` and others carry implemented return annotations."
+  },
+  "ky-06-ts/no-explicit-return-types-source/core/retry-timing.ts": {
+    "label": "true-positive",
+    "reason": "New arrows `getRetryTimingHeader`, `createTimestamp`, `getCapture`, `parseDate` and `calculateRetryTimingDelay` carry implemented return annotations."
+  },
+  "ky-06-ts/no-fixed-sleep-test/main.ts": {
     "label": "false-positive",
     "reason": "Tie settled: all three flagged lines restore globalThis.setTimeout in finally blocks, which is not a fixed sleep; the real new sleeps (await delay(300), delay(50)) went unflagged."
   },
-  "ky-06-9": {
+  "ky-06-ts/no-fixed-sleep-test/retry.ts": {
+    "label": "false-positive",
+    "reason": "the finding is `globalThis.setTimeout = originalSetTimeout;` restoring the real timer in a `finally`, reported as an untraceable timer escape, which is not a fixed sleep."
+  },
+  "ky-06-ts/no-non-null-assertion-source/core/retry-timing.ts": {
+    "label": "true-positive",
+    "reason": "New `getCapture = (match, index): string => match[index]!` uses a non-null assertion."
+  },
+  "ky-06-ts/no-runtime-typeof-test/retry.ts": {
+    "label": "true-positive",
+    "reason": "New runtime checks `typeof delayMs === 'number'` in the setTimeout wrapper."
+  },
+  "ky-06-ts/no-test-doubles-test/main.ts": {
     "label": "true-positive",
     "reason": "New `const customFetch: typeof fetch = async () => { ... }` canned native-fetch replacements and `globalThis.setTimeout = (...)` global replacements in tests."
   },
-  "ky-08-1": {
+  "ky-06-ts/no-test-doubles-test/retry.ts": {
+    "label": "true-positive",
+    "reason": "New behavior replacements `Date.now = () => now`, `globalThis.performance.now = () => ...`, a delay-rewriting `globalThis.setTimeout` wrapper and a canned `customFetch: typeof fetch`."
+  },
+  "ky-06-ts/no-unknown-parameters-source/core/Ky.ts": {
+    "label": "true-positive",
+    "reason": "New `async #throwProcessedError(error: unknown)` takes an `unknown` parameter outside a type guard."
+  },
+  "ky-06-ts/no-unknown-returns-source/core/Ky.ts": {
+    "label": "true-positive",
+    "reason": "New `#raceBodyRead(createBodyPromise: () => Promise<unknown>, ...): Promise<unknown>` returns `Promise<unknown>`."
+  },
+  "ky-08-ts/no-non-null-assertion-test/main.ts": {
     "label": "true-positive",
     "reason": "New `(await t.throwsAsync(...))!` non-null assertions on `instanceError` and `error`."
   },
-  "ky-10-1": {
+  "ky-10-core/no-suppression-source/core/Ky.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-next-line no-return-await, @typescript-eslint/return-await -- ...` directives above `return await ...`."
   },
-  "ky-10-2": {
-    "label": "true-positive",
-    "reason": "New `// eslint-disable-next-line no-return-await, ...` comments, which the no-comments reject fixtures flag as suppression directives."
-  },
-  "ky-10-3": {
+  "ky-10-core/no-suppression-test/main.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-next-line no-await-in-loop` directive in the totalTimeout test loop."
   },
-  "ky-10-4": {
+  "ky-10-ts/no-comments-source/core/Ky.ts": {
+    "label": "true-positive",
+    "reason": "New `// eslint-disable-next-line no-return-await, ...` comments, which the no-comments reject fixtures flag as suppression directives."
+  },
+  "ky-10-ts/no-comments-test/main.ts": {
     "label": "true-positive",
     "reason": "New `// eslint-disable-next-line no-await-in-loop` comment, flagged by no-comments as a suppression directive."
   },
-  "type-fest-01-1": {
+  "type-fest-01-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); `type NoSplice = FixedLength['splice'];` is a duplicate type alias suppressed by `// @ts-expect-error`, a checker error rather than a syntax error, so valid syntax is reported as unparseable."
   },
-  "type-fest-01-2": {
+  "type-fest-01-ts/no-comments-test-d/jsonify.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Test that optional properties don't leak ...` and `// An a?: never property can only hold undefined ...`."
   },
-  "type-fest-01-3": {
+  "type-fest-01-ts/no-explicit-any-test-d/jsonify.ts": {
     "label": "true-positive",
     "reason": "New `declare const keyOfJsonifiedOptionalAny: keyof Jsonify<{a?: any}>` uses explicit `any`."
   },
-  "type-fest-02-1": {
+  "type-fest-02-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); the duplicate `type NoSplice = FixedLength['splice'];` under `@ts-expect-error` parses as valid TypeScript, so the unparseable report is a parser error."
   },
-  "type-fest-02-2": {
+  "type-fest-02-ts/no-comments-test-d/writable.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Only strip readonly ...` and `// Preserve an index signature alongside named keys ...`."
   },
-  "type-fest-03-1": {
+  "type-fest-03-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); valid but duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
   },
-  "type-fest-03-2": {
+  "type-fest-03-ts/no-comments-test-d/readonly-deep.ts": {
     "label": "true-positive",
     "reason": "New plain comments such as `// Function and method return types are not transformed ...` and `// A getter on a class is seen as a plain property ...`."
   },
-  "type-fest-03-3": {
+  "type-fest-03-ts/no-explicit-return-types-test-d/readonly-deep.ts": {
     "label": "true-positive",
     "reason": "New `get accessor(): Map<string, number[]>` getter carries an explicit return annotation, matching the getter reject fixture."
   },
-  "type-fest-04-1": {
-    "label": "true-positive",
-    "reason": "New plain line comments in a new internal type file, e.g. `// For distributing BaseType` and `// Two keys mapping to one target produce a union value ...`."
-  },
-  "type-fest-04-2": {
-    "label": "false-positive",
-    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
-  },
-  "type-fest-04-3": {
+  "type-fest-04-core/no-suppression-test-d/rename-keys.ts": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error -- A non-object source is rejected ...` is a TypeScript suppression directive."
   },
-  "type-fest-04-4": {
+  "type-fest-04-core/unparseable-test-d/fixed-length-array.ts": {
+    "label": "false-positive",
+    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
+  },
+  "type-fest-04-ts/no-comments-source/rename-keys.d.ts": {
+    "label": "true-positive",
+    "reason": "New plain line comments in a new internal type file, e.g. `// For distributing BaseType` and `// Two keys mapping to one target produce a union value ...`."
+  },
+  "type-fest-04-ts/no-comments-test-d/rename-keys.ts": {
     "label": "true-positive",
     "reason": "New file adds many plain comments such as `// Basic batch rename.` and `// Empty rename map is identity.`."
   },
-  "type-fest-04-5": {
+  "type-fest-04-ts/no-explicit-any-test-d/rename-keys.ts": {
     "label": "true-positive",
     "reason": "New `expectType<any>({} as RenameKeys<any, ...>)` and `{x: any}` / `{a: any; ...}` use explicit `any`."
   },
-  "type-fest-04-6": {
+  "type-fest-04-ts/no-unsafe-dictionary-type-test-d/rename-keys.ts": {
     "label": "true-positive",
     "reason": "New `{[x: string]: unknown; ...}` index signature with an `unknown` value type in the `expectType` and `RenameKeys` arguments."
   },
-  "type-fest-05-1": {
+  "type-fest-05-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
   },
-  "type-fest-06-1": {
+  "type-fest-06-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
   },
-  "type-fest-07-1": {
+  "type-fest-07-core/unparseable-test-d/fixed-length-array.ts": {
+    "label": "false-positive",
+    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
+  },
+  "type-fest-07-ts/no-comments-source/shared-union-fields-deep.d.ts": {
     "label": "true-positive",
     "reason": "One plain comment was replaced by two new plain comments `// Extract the shared keys from the union ...` / `// to prevent the mapped type from distributing ...`, a net new comment."
   },
-  "type-fest-07-2": {
+  "type-fest-08-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
   },
-  "type-fest-08-1": {
+  "type-fest-08-ts/no-comments-source/all-extend.d.ts": {
     "label": "true-positive",
     "reason": "New plain comment `// Kept free of IfNotAnyOrNever so that it stays tail-recursive ...` above internal `_AllExtend`."
   },
-  "type-fest-08-10": {
-    "label": "true-positive",
-    "reason": "New plain comments `// Recursion depth at which the previous non-tail-recursive implementation started to fail.` and `// Elements that follow a rest element ...`."
-  },
-  "type-fest-08-2": {
+  "type-fest-08-ts/no-comments-source/array-reverse.d.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Enters this branch, if TArray starts with a non-rest element ...` and `// A tuple allows fewer than one element ...` in `_ArrayReverse`."
   },
-  "type-fest-08-3": {
+  "type-fest-08-ts/no-comments-source/internal/array.d.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Enters this branch, if TArray starts with a non-rest element ...` and `// A tuple allows fewer than one element ...` in `_CollapseRestElement`."
   },
-  "type-fest-08-4": {
+  "type-fest-08-ts/no-comments-source/set-required.d.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// A tuple allows fewer than one element ...` and `// Unlike the other array loops, this one has no any guard ...` in `SetArrayRequired`."
   },
-  "type-fest-08-5": {
+  "type-fest-08-ts/no-comments-source/some-extend.d.ts": {
     "label": "true-positive",
     "reason": "New plain comment `// Kept free of IfNotAnyOrNever so that it stays tail-recursive ...` above internal `_SomeExtend`."
   },
-  "type-fest-08-6": {
+  "type-fest-08-ts/no-comments-source/split-on-rest-element.d.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Enters this branch, if Array_ starts with a non-rest element ...` and `// A tuple allows fewer than one element ...` in `_SplitOnRestElement`."
   },
-  "type-fest-08-7": {
+  "type-fest-08-ts/no-comments-source/split.d.ts": {
     "label": "true-positive",
     "reason": "New plain comment `// The extends infer step keeps SplitOnDelimiter out of this conditional's tail-recursion chain ...`."
   },
-  "type-fest-08-8": {
+  "type-fest-08-ts/no-comments-test-d/all-extend.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Recursion depth at which the previous non-tail-recursive implementation started to fail.` and `// Elements that follow a rest element ...`."
   },
-  "type-fest-08-9": {
-    "label": "false-positive",
-    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
-  },
-  "type-fest-09-1": {
+  "type-fest-08-ts/no-comments-test-d/some-extend.ts": {
     "label": "true-positive",
-    "reason": "New plain comments on type parameters such as `// A Step below 1 cannot advance the range ...` and `// Avoid GreaterThan<Start, End> here ...`."
+    "reason": "New plain comments `// Recursion depth at which the previous non-tail-recursive implementation started to fail.` and `// Elements that follow a rest element ...`."
   },
-  "type-fest-09-2": {
-    "label": "false-positive",
-    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
-  },
-  "type-fest-09-3": {
+  "type-fest-09-core/no-suppression-test-d/int-closed-range.ts": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error` above `type UnknownTest = IntClosedRange<unknown, unknown>` is a TypeScript suppression directive."
   },
-  "type-fest-09-4": {
-    "label": "true-positive",
-    "reason": "New plain comments `// Negative bound`, `// Single value`, `// Negative start` and a new `// @ts-expect-error` directive."
-  },
-  "type-fest-09-5": {
-    "label": "true-positive",
-    "reason": "New `declare const anyTest: IntClosedRange<any, any>` uses explicit `any` twice."
-  },
-  "type-fest-09-6": {
+  "type-fest-09-core/no-suppression-test-d/int-range.ts": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error` above `type UnknownTest = IntRange<unknown, unknown>` is a TypeScript suppression directive."
   },
-  "type-fest-09-7": {
-    "label": "true-positive",
-    "reason": "New plain comments `// A range that spans both sides of zero ...`, `// Empty range`, `// Negative start` and a new `// @ts-expect-error`."
-  },
-  "type-fest-09-8": {
-    "label": "true-positive",
-    "reason": "New `declare const anyTest: IntRange<any, any>` uses explicit `any` twice."
-  },
-  "type-fest-10-1": {
+  "type-fest-09-core/unparseable-test-d/fixed-length-array.ts": {
     "label": "false-positive",
     "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
   },
-  "type-fest-10-2": {
+  "type-fest-09-ts/no-comments-source/int-range.d.ts": {
+    "label": "true-positive",
+    "reason": "New plain comments on type parameters such as `// A Step below 1 cannot advance the range ...` and `// Avoid GreaterThan<Start, End> here ...`."
+  },
+  "type-fest-09-ts/no-comments-test-d/int-closed-range.ts": {
+    "label": "true-positive",
+    "reason": "New plain comments `// Negative bound`, `// Single value`, `// Negative start` and a new `// @ts-expect-error` directive."
+  },
+  "type-fest-09-ts/no-comments-test-d/int-range.ts": {
+    "label": "true-positive",
+    "reason": "New plain comments `// A range that spans both sides of zero ...`, `// Empty range`, `// Negative start` and a new `// @ts-expect-error`."
+  },
+  "type-fest-09-ts/no-explicit-any-test-d/int-closed-range.ts": {
+    "label": "true-positive",
+    "reason": "New `declare const anyTest: IntClosedRange<any, any>` uses explicit `any` twice."
+  },
+  "type-fest-09-ts/no-explicit-any-test-d/int-range.ts": {
+    "label": "true-positive",
+    "reason": "New `declare const anyTest: IntRange<any, any>` uses explicit `any` twice."
+  },
+  "type-fest-10-core/no-suppression-test-d/union-max.ts": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error Non-numeric unions are not supported.` is a TypeScript suppression directive."
   },
-  "type-fest-10-3": {
+  "type-fest-10-core/unparseable-test-d/fixed-length-array.ts": {
+    "label": "false-positive",
+    "reason": "Unchanged file (empty diff); valid duplicate `type NoSplice` alias under `@ts-expect-error` is misreported as unparseable."
+  },
+  "type-fest-10-ts/no-comments-test-d/union-max.ts": {
     "label": "true-positive",
     "reason": "New plain comments `// Negative numbers are not supported yet.`, commented-out `// expectType<UnionMax<-1 | -3 | -2>>(-1);` and `// Edge cases`."
   },
-  "type-fest-10-4": {
+  "type-fest-10-ts/no-explicit-any-test-d/union-max.ts": {
     "label": "true-positive",
     "reason": "New `expectType<UnionMax<any>>({} as any)` uses explicit `any` twice."
   },
-  "zustand-01-1": {
+  "zustand-01-core/no-suppression-tests/middlewareTypes.test.tsx": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error get should be inferred as MyState.` and `// @ts-expect-error set should enforce count as number.` directives."
   },
-  "zustand-01-2": {
+  "zustand-01-ts/no-comments-tests/middlewareTypes.test.tsx": {
     "label": "true-positive",
     "reason": "New `// @ts-expect-error ...` comments, which the no-comments reject fixture for `@ts-expect-error` flags."
   },
-  "zustand-02-1": {
+  "zustand-02-ts/no-chained-type-assertions-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New `globalThis.Error = ErrorWithV8Stack as unknown as typeof Error` is a chained `as unknown as` assertion."
   },
-  "zustand-03-1": {
+  "zustand-03-ts/no-explicit-return-types-tests/persistAsync.test.tsx": {
     "label": "true-positive",
     "reason": "New `const deferred = <T,>(): Deferred<T> =>` has an implemented return annotation."
   },
-  "zustand-03-2": {
+  "zustand-03-ts/no-non-null-assertion-tests/persistAsync.test.tsx": {
     "label": "true-positive",
     "reason": "New definite-assignment `let resolve!: (value: T) => void`, which matches the `variable` reject fixture `let x!: T`."
   },
-  "zustand-03-3": {
+  "zustand-03-ts/no-test-doubles-tests/persistAsync.test.tsx": {
     "label": "true-positive",
     "reason": "New `vi.fn(() => migratedValue.promise)` gives a vitest mock a canned implementation."
   },
-  "zustand-06-1": {
+  "zustand-06-ts/no-runtime-typeof-src/middleware/devtools.ts": {
     "label": "true-positive",
     "reason": "New runtime check `typeof options.serialize === 'object'`."
   },
-  "zustand-06-2": {
+  "zustand-06-ts/no-unknown-parameters-src/middleware/devtools.ts": {
     "label": "true-positive",
     "reason": "New `reviver: ((key: string, value: unknown) => unknown) | undefined` parameter of `parseJsonThen` carries an `unknown` parameter type."
   },
-  "zustand-06-3": {
-    "label": "true-positive",
-    "reason": "New `reviver: ((key: string, value: unknown) => unknown) | undefined` function type returns `unknown`."
-  },
-  "zustand-06-4": {
+  "zustand-06-ts/no-unknown-parameters-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New test helper `const reviver = (key: string, value: unknown) =>` takes an `unknown` parameter."
   },
-  "zustand-07-1": {
+  "zustand-06-ts/no-unknown-returns-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `reviver: ((key: string, value: unknown) => unknown) | undefined` function type returns `unknown`."
+  },
+  "zustand-07-ts/no-non-null-assertion-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New `namedConnections.get(name)!.subscribers` non-null assertion."
   },
-  "zustand-08-1": {
+  "zustand-08-ts/no-test-doubles-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New `const setItem = vi.fn(() => 'stored')` gives a vitest mock a canned implementation."
   },
-  "zustand-09-1": {
+  "zustand-09-ts/no-explicit-return-types-src/middleware/persist.ts": {
     "label": "true-positive",
     "reason": "New `toSyncThenable = <Value>(value: Value): PromiseLike<Value> =>` and inner `(input: Input): PromiseLike<Result> =>` carry implemented return annotations."
   },
-  "zustand-09-2": {
-    "label": "true-positive",
-    "reason": "New `isPromiseLike` guard body `typeof (value as PromiseLike<unknown>)?.then === 'function'`, matching the optional-type-guard reject fixture."
-  },
-  "zustand-09-3": {
-    "label": "true-positive",
-    "reason": "New rejection handler `(e: unknown) => { ... }` takes an `unknown` parameter."
-  },
-  "zustand-09-4": {
+  "zustand-09-ts/no-explicit-return-types-tests/persistPromiseLike.test.ts": {
     "label": "true-positive",
     "reason": "New `function createPromiseLike<T>(promise: Promise<T>): PromiseLike<T>` and `persist((): State => ({ count: 0 }), ...)` carry implemented return annotations."
   },
-  "zustand-09-5": {
+  "zustand-09-ts/no-non-null-assertion-tests/persistPromiseLike.test.ts": {
     "label": "true-positive",
     "reason": "New definite-assignment `let resolve!: ...` and `let reject!: ...`, matching the `variable` reject fixture."
   },
-  "zustand-09-6": {
+  "zustand-09-ts/no-runtime-typeof-src/middleware/persist.ts": {
+    "label": "true-positive",
+    "reason": "New `isPromiseLike` guard body `typeof (value as PromiseLike<unknown>)?.then === 'function'`, matching the optional-type-guard reject fixture."
+  },
+  "zustand-09-ts/no-test-doubles-tests/persistPromiseLike.test.ts": {
     "label": "true-positive",
     "reason": "New `const setItem = vi.fn(() => createPromiseLike(write.promise))` gives a vitest mock a canned implementation."
   },
-  "zustand-09-7": {
+  "zustand-09-ts/no-unknown-parameters-src/middleware/persist.ts": {
+    "label": "true-positive",
+    "reason": "New rejection handler `(e: unknown) => { ... }` takes an `unknown` parameter."
+  },
+  "zustand-09-ts/test-file-names-tests/persistPromiseLike.test.ts": {
     "label": "true-positive",
     "reason": "New test file `tests/persistPromiseLike.test.ts` sits in a `tests/` directory, which the rule rejects (rejects-12 / reports-both-name-and-directory) in favour of beside-implementation or `test/`."
   },
-  "zustand-10-1": {
+  "zustand-10-ts/no-comments-src/middleware/devtools.ts": {
     "label": "true-positive",
     "reason": "New plain comments such as `// Allow overriding leafs`, `// What the extension reads ...` and `// Functions in the state with their dot notation paths ...`."
   },
-  "zustand-10-10": {
-    "label": "true-positive",
-    "reason": "New `extensionConnector.connect.mock.lastCall!` and `namedConnections.get(name)!` non-null assertions."
-  },
-  "zustand-10-11": {
-    "label": "true-positive",
-    "reason": "New `setup = (options: object = {}) =>` and `dispatch = (payload: object) =>` take `object` parameters, matching reject fixtures invalid-01/05."
-  },
-  "zustand-10-12": {
-    "label": "true-positive",
-    "reason": "New runtime check `typeof value === 'number'` in a test reviver."
-  },
-  "zustand-10-13": {
-    "label": "true-positive",
-    "reason": "New `extensionConnector.connect.mockImplementationOnce((options) => { ... })` replaces mock behavior with a canned implementation."
-  },
-  "zustand-10-14": {
-    "label": "true-positive",
-    "reason": "New test reviver `(_key: string, value: unknown) =>` takes an `unknown` parameter."
-  },
-  "zustand-10-2": {
-    "label": "true-positive",
-    "reason": "New `(...args: any[]) => any`, `Record<string, any>` and `func: (...args: any[]) => unknown` use explicit `any`."
-  },
-  "zustand-10-3": {
-    "label": "true-positive",
-    "reason": "New `function maskToRegex(mask: string): RegExp`, `getParamNames = (...): string[] =>` and others carry implemented return annotations."
-  },
-  "zustand-10-4": {
-    "label": "true-positive",
-    "reason": "New runtime checks `typeof value === 'object'` in `isPlainObject`, `typeof value === 'function'` and `typeof picked === 'function'`."
-  },
-  "zustand-10-5": {
-    "label": "true-positive",
-    "reason": "New `getStateFunctions(state: unknown, ...)`, `getActionCreatorObjects(state: unknown, ...)` and `reviver: ((key, value: unknown) => unknown)` parameters."
-  },
-  "zustand-10-6": {
-    "label": "true-positive",
-    "reason": "New `func: (...args: any[]) => unknown`, reviver type returning `unknown` and `parse = (...): unknown =>` return `unknown`."
-  },
-  "zustand-10-7": {
-    "label": "true-positive",
-    "reason": "New `let action: { ...; [key: string]: unknown }` for a `JSON.parse` payload, `as unknown[] | Record<string, unknown>` and `value is Record<string, unknown>` are unsafe dictionary types."
-  },
-  "zustand-10-8": {
+  "zustand-10-ts/no-comments-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New plain comments `// get() has no state yet while the store is being created` and `// undefined in an array becomes null ...` in tests."
   },
-  "zustand-10-9": {
+  "zustand-10-ts/no-explicit-any-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `(...args: any[]) => any`, `Record<string, any>` and `func: (...args: any[]) => unknown` use explicit `any`."
+  },
+  "zustand-10-ts/no-explicit-any-tests/devtools.test.tsx": {
     "label": "true-positive",
     "reason": "New `let savedConsoleError: any`, `const state: any`, `... as any` and `(globalThis as any)` use explicit `any`."
+  },
+  "zustand-10-ts/no-explicit-return-types-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `function maskToRegex(mask: string): RegExp`, `getParamNames = (...): string[] =>` and others carry implemented return annotations."
+  },
+  "zustand-10-ts/no-non-null-assertion-tests/devtools.test.tsx": {
+    "label": "true-positive",
+    "reason": "New `extensionConnector.connect.mock.lastCall!` and `namedConnections.get(name)!` non-null assertions."
+  },
+  "zustand-10-ts/no-object-parameters-tests/devtools.test.tsx": {
+    "label": "true-positive",
+    "reason": "New `setup = (options: object = {}) =>` and `dispatch = (payload: object) =>` take `object` parameters, matching reject fixtures invalid-01/05."
+  },
+  "zustand-10-ts/no-runtime-typeof-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New runtime checks `typeof value === 'object'` in `isPlainObject`, `typeof value === 'function'` and `typeof picked === 'function'`."
+  },
+  "zustand-10-ts/no-runtime-typeof-tests/devtools.test.tsx": {
+    "label": "true-positive",
+    "reason": "New runtime check `typeof value === 'number'` in a test reviver."
+  },
+  "zustand-10-ts/no-test-doubles-tests/devtools.test.tsx": {
+    "label": "true-positive",
+    "reason": "New `extensionConnector.connect.mockImplementationOnce((options) => { ... })` replaces mock behavior with a canned implementation."
+  },
+  "zustand-10-ts/no-unknown-parameters-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `getStateFunctions(state: unknown, ...)`, `getActionCreatorObjects(state: unknown, ...)` and `reviver: ((key, value: unknown) => unknown)` parameters."
+  },
+  "zustand-10-ts/no-unknown-parameters-tests/devtools.test.tsx": {
+    "label": "true-positive",
+    "reason": "New test reviver `(_key: string, value: unknown) =>` takes an `unknown` parameter."
+  },
+  "zustand-10-ts/no-unknown-returns-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `func: (...args: any[]) => unknown`, reviver type returning `unknown` and `parse = (...): unknown =>` return `unknown`."
+  },
+  "zustand-10-ts/no-unsafe-dictionary-type-src/middleware/devtools.ts": {
+    "label": "true-positive",
+    "reason": "New `let action: { ...; [key: string]: unknown }` for a `JSON.parse` payload, `as unknown[] | Record<string, unknown>` and `value is Record<string, unknown>` are unsafe dictionary types."
   }
 }

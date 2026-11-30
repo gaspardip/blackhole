@@ -227,8 +227,8 @@ class ForkBacktestTests(unittest.TestCase):
         groups = self.rows("groups.jsonl")
         self.assertEqual(
             [(group["id"], group["k"], group["path"], group["rule"], group["lines"]) for group in groups],
-            [("example-02-1", "02", "code.ts", "ts/no-comments", [1, 3]),
-             ("example-02-2", "02", "code.ts", "ts/other", [2])],
+            [("example-02-ts/no-comments-code.ts", "02", "code.ts", "ts/no-comments", [1, 3]),
+             ("example-02-ts/other-code.ts", "02", "code.ts", "ts/other", [2])],
         )
         self.assertIn("+export const code = 2;", groups[0]["diff"])
         self.assertNotIn("blackhole.yml", groups[0]["diff"])
@@ -267,16 +267,16 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertEqual(self.collect().returncode, 0)
         labels = self.root / "labels.json"
         partial = {
-            "example-01-1": {"label": "true-positive", "reason": "adds a comment"},
-            "example-02-1": {"label": "false-positive", "reason": "license header"},
+            "example-01-ts/no-comments-code.ts": {"label": "true-positive", "reason": "adds a comment"},
+            "example-02-ts/no-comments-code.ts": {"label": "false-positive", "reason": "license header"},
         }
         labels.write_text(json.dumps(partial))
         missing = self.cli("report", "--labels", labels)
         self.assertNotEqual(missing.returncode, 0)
-        self.assertIn("example-02-2", missing.stderr)
-        labels.write_text(json.dumps({**partial, "example-02-2": {"label": "maybe", "reason": "unsure"}}))
+        self.assertIn("example-02-ts/other-code.ts", missing.stderr)
+        labels.write_text(json.dumps({**partial, "example-02-ts/other-code.ts": {"label": "maybe", "reason": "unsure"}}))
         self.assertNotEqual(self.cli("report", "--labels", labels).returncode, 0)
-        labels.write_text(json.dumps({**partial, "example-02-2": {"label": "true-positive", "reason": "real"}}))
+        labels.write_text(json.dumps({**partial, "example-02-ts/other-code.ts": {"label": "true-positive", "reason": "real"}}))
         result = self.cli("report", "--labels", labels)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads((self.out / "summary.json").read_text())

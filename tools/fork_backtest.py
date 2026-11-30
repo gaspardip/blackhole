@@ -165,9 +165,10 @@ def collect_project(directory: Path, binary: Path, url: str) -> None:
             lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
             for finding in findings:
                 lines[finding.path, finding.rule].append(finding.line)
-            for n, ((path, rule), numbers) in enumerate(sorted(lines.items()), 1):
+            for (path, rule), numbers in sorted(lines.items()):
                 diff = git(repo, env, "diff", pull.adopted_base, pull.head, "--", path).stdout
-                groups.append({"id": f"{directory.name}-{pull.k}-{n}", "k": pull.k, "path": path, "rule": rule,
+                # Named by content, so labels saved for one run never attach to another run's groups.
+                groups.append({"id": f"{directory.name}-{pull.k}-{rule}-{path}", "k": pull.k, "path": path, "rule": rule,
                                "lines": sorted(numbers), "diff": diff})
     write_rows(directory / "verdicts.jsonl", verdicts)
     write_rows(directory / "groups.jsonl", groups)
