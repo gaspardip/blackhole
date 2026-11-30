@@ -266,7 +266,8 @@ fn generated_hooks_run_only_the_binary_on_path() {
                         .envs(git_env),
                     input.to_string().as_bytes(),
                     2,
-                    false,
+                    // Without blackhole on PATH the launcher blocks before reading its input.
+                    !on_path,
                 );
                 let error = String::from_utf8_lossy(&output.stderr);
                 assert!(
@@ -797,7 +798,7 @@ fn generated_hooks_skip_the_local_binary_of_another_root() {
                         .env("PATH", ambient.path()),
                     input.to_string().as_bytes(),
                     2,
-                    false,
+                    !global,
                 );
                 let error = String::from_utf8(output.stderr).unwrap();
                 assert_eq!(error.lines().count(), 1, "{name} {event}: {error}");
@@ -946,7 +947,7 @@ fn the_launcher_uses_only_path_without_git() {
                         .env("CLAUDE_PROJECT_DIR", root),
                     json!({"stop_hook_active": active}).to_string().as_bytes(),
                     status,
-                    false,
+                    path == empty.path(),
                 );
                 // A released stop shows its warning as a systemMessage, since hosts drop stderr on exit 0.
                 let shown = if status == 0 {
