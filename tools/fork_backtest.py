@@ -155,9 +155,11 @@ def collect_project(directory: Path, binary: Path, url: str) -> None:
                     raise RuntimeError(f"change {pull.k}: backtest/{pull.k}-{side} moved since it was opened")
             conclusion, remote = judged_on_github(pull)
             records = Path(scratch) / f"{pull.k}.tsv"
+            # A run without a verdict exits before writing findings; read_verdict reads them only for judged runs.
+            records.touch()
             local = run(repo, env, binary, "ci", "--base", pull.adopted_base, "--head", pull.head,
                         "--findings", records, check=False)
-            state, line, findings, gates = read_verdict(local, records.read_text().splitlines())
+            state, line, findings, gates = read_verdict(local, records.read_text(encoding="utf-8").splitlines())
             if line != remote or (conclusion == "success") != (state == "green"):
                 raise RuntimeError(f"change {pull.k}: GitHub judged {conclusion} with {remote!r}, the local run {line!r}")
             verdicts.append({"k": pull.k, "head": pull.head, "fork_pr": pull.fork_pr, "state": state,
