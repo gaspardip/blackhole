@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gpt-6.2-sol"
 ARMS = ("plain", "blackhole")
 AGENT_LIMIT = 30 * 60
-FINDING = re.compile(r"^(.+):\d+:\d+ (\S+)", re.MULTILINE)
+# Advisory findings never fail a check, so neither count nor allowance includes them.
+FINDING = re.compile(r"^(.+):\d+:\d+ (\S+)(?! \[advisory\])(?: |$)", re.MULTILINE)
 HOOK_EVENT = re.compile(r"^hook: (\w+)$", re.MULTILINE)
 BLACKHOLE_EVENTS = {"PreToolUse", "PostToolUse", "Stop"}
 DIFF_FLAGS = ("--no-renames", "--no-ext-diff", "--no-textconv")
@@ -282,8 +283,11 @@ def replay(task: Task, arm: str, binary: Path, codex: Path, logs: Path, auth_fil
 
 
 def rescore(task: Task, arm: str, binary: Path, run_logs: Path) -> dict[str, str | int | list[str]]:
+    saved = json.loads((run_logs / "result.json").read_text())
+    if saved["hook_problem"]:
+        raise StageFailed(f"{task.id} {arm}: {saved['hook_problem']}")
     logs = run_logs / "rescore"
-    logs.mkdir()
+    logs.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="blackhole-rescore-") as directory, fresh_home() as home:
         checkout = Checkout(Path(directory).resolve(), logs, environment(Path(home), binary))
         check_out_base(checkout, task)
@@ -300,8 +304,7 @@ def rescore(task: Task, arm: str, binary: Path, run_logs: Path) -> dict[str, str
             raise StageFailed(f"{task.id} {arm}: the agent's tree has no verdict")
         # An allowance that overflows reports every finding of its rule in that file, so count groups.
         exceeded = {f"{path} {rule}" for path, rule in FINDING.findall((logs / "check.log").read_text())}
-        status = json.loads((run_logs / "result.json").read_text())["status"]
-        return {"task": task.id, "arm": arm, "status": status, "baseline_findings": before,
+        return {"task": task.id, "arm": arm, "status": saved["status"], "baseline_findings": before,
                 "exceeded": sorted(exceeded)}
 
 
