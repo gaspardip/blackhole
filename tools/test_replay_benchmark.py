@@ -220,7 +220,7 @@ if sys.argv[1] == 'init':
     print('not guarded: origin names no GitHub repository')
     sys.exit(1)
 assert sys.argv[1] == 'check'
-print('source.ts:1:1 ts/advice [advisory] consider this')
+print('source.ts:1:1 ts/advice [advisory] db/report:12:3 data.mjs')
 if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists():
     print('new-source.ts:1:1 ts/example')
     sys.exit(1)
@@ -248,10 +248,13 @@ if Path('new-source.ts').exists() and not Path('.blackhole/objections').exists()
         self.run_replay()
         saved = self.output / "fixture-1/blackhole/result.json"
         saved.write_text(json.dumps({**json.loads(saved.read_text()), "hook_problem": "Blackhole hooks did not run"}))
+        for stale in ("rescore.json", "rescore.md"):
+            (self.output / stale).write_text("from an earlier rescore\n")
         completed = self.invoke_rescore()
         self.assertEqual(completed.returncode, 2)
         self.assertIn("Blackhole hooks did not run", completed.stderr)
         self.assertFalse((self.output / "rescore.md").exists())
+        self.assertFalse((self.output / "rescore.json").exists())
 
     def invoke_rescore(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
