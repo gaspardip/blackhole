@@ -31,8 +31,10 @@ elif sys.argv[1:] == ['init']:
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
     case = json.loads(Path(JUDGE).read_text())[args[args.index('--head') + 1]]
-    Path(args[args.index('--findings') + 1]).write_text(
-        ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
+    # Without a verdict, ci exits before it writes the findings file.
+    if case['records'] is not None:
+        Path(args[args.index('--findings') + 1]).write_text(
+            ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
     print('ts/no-comments fix the comment')
     print(case['local'])
     sys.exit(case['code'])
@@ -225,13 +227,28 @@ class ForkBacktestTests(unittest.TestCase):
             [("01", "green", "blackhole ci: green", []), ("02", "red", red, ["findings"])],
         )
         groups = self.rows("groups.jsonl")
+        head = self.rows("prs.jsonl")[1]["head"][:12]
         self.assertEqual(
             [(group["id"], group["k"], group["path"], group["rule"], group["lines"]) for group in groups],
-            [("example-02-ts/no-comments-code.ts", "02", "code.ts", "ts/no-comments", [1, 3]),
-             ("example-02-ts/other-code.ts", "02", "code.ts", "ts/other", [2])],
+            [(f"example-02-{head}-ts/no-comments-code.ts", "02", "code.ts", "ts/no-comments", [1, 3]),
+             (f"example-02-{head}-ts/other-code.ts", "02", "code.ts", "ts/other", [2])],
         )
         self.assertIn("+export const code = 2;", groups[0]["diff"])
         self.assertNotIn("blackhole.yml", groups[0]["diff"])
+
+    def test_collect_records_a_run_without_a_verdict(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        rerun = "blackhole ci: no verdict: rerun"
+        self.judge(
+            {"conclusion": "success", "github": "blackhole ci: green", "local": "blackhole ci: green",
+             "code": 0, "records": []},
+            {"conclusion": "failure", "github": rerun, "local": rerun, "code": 75, "records": None},
+        )
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([(row["k"], row["state"], row["verdict"]) for row in self.rows("verdicts.jsonl")],
+                         [("01", "green", "blackhole ci: green"), ("02", "no_verdict", rerun)])
+        self.assertEqual(self.rows("groups.jsonl"), [])
 
     def test_collect_refuses_a_local_verdict_that_differs_from_github(self) -> None:
         self.assertEqual(self.open_prs().returncode, 0)
@@ -266,17 +283,18 @@ class ForkBacktestTests(unittest.TestCase):
         )
         self.assertEqual(self.collect().returncode, 0)
         labels = self.root / "labels.json"
+        first, second = (row["head"][:12] for row in self.rows("prs.jsonl"))
         partial = {
-            "example-01-ts/no-comments-code.ts": {"label": "true-positive", "reason": "adds a comment"},
-            "example-02-ts/no-comments-code.ts": {"label": "false-positive", "reason": "license header"},
+            f"example-01-{first}-ts/no-comments-code.ts": {"label": "true-positive", "reason": "adds a comment"},
+            f"example-02-{second}-ts/no-comments-code.ts": {"label": "false-positive", "reason": "license header"},
         }
         labels.write_text(json.dumps(partial))
         missing = self.cli("report", "--labels", labels)
         self.assertNotEqual(missing.returncode, 0)
-        self.assertIn("example-02-ts/other-code.ts", missing.stderr)
-        labels.write_text(json.dumps({**partial, "example-02-ts/other-code.ts": {"label": "maybe", "reason": "unsure"}}))
+        self.assertIn(f"example-02-{second}-ts/other-code.ts", missing.stderr)
+        labels.write_text(json.dumps({**partial, f"example-02-{second}-ts/other-code.ts": {"label": "maybe", "reason": "unsure"}}))
         self.assertNotEqual(self.cli("report", "--labels", labels).returncode, 0)
-        labels.write_text(json.dumps({**partial, "example-02-ts/other-code.ts": {"label": "true-positive", "reason": "real"}}))
+        labels.write_text(json.dumps({**partial, f"example-02-{second}-ts/other-code.ts": {"label": "true-positive", "reason": "real"}}))
         result = self.cli("report", "--labels", labels)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads((self.out / "summary.json").read_text())
