@@ -6,7 +6,7 @@ The published `@gaspardip/blackhole@0.0.0` judge ran on GitHub for 40 real merge
 
 [benchmark/fork-backtest.json](../../benchmark/fork-backtest.json) pins each project's upstream tip. From that tip, `tools/fork_backtest.py open` walks first-parent history and takes the newest 10 commits whose subject ends in a pull request number and whose diff touches a `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs` or `.jsx` file. For each change it:
 
-1. checks out the first parent, runs `blackhole init` there and commits what init wrote (`chore: adopt blackhole 0.0.0`), which records every existing finding in the ledger;
+1. checks out the first parent, runs `blackhole init` there and commits what init wrote (`chore: adopt blackhole 0.0.0`), which records in the ledger every existing finding it can allow (`core/unparseable` is never allowed);
 2. applies the upstream change on top as `Replay change <k>`;
 3. pushes `backtest/<k>-base` and `backtest/<k>-head` to the fork and opens a pull request between them.
 
@@ -47,7 +47,7 @@ Pull requests: [is](https://github.com/gaspardip/is/pulls?q=is%3Apr), [type-fest
 | ts/no-unsafe-dictionary-type | 2 | 0 | 0% |
 | ts/test-file-names | 1 | 0 | 0% |
 
-Gates other than findings, counted by change: `ledger` 8, `protected` 2, `tests` 1. A `ledger` red means the change removed findings and left the allowance where it was. The author's fix is to run `blackhole ledger`. The two protected changes edit `.github/` or blackhole's own files and wait for a person's approval.
+Gates other than findings, counted by change: `ledger` 8, `protected` 2, `tests` 1. A `ledger` red means the change removed findings and left the allowance where it was. The author's fix is to run `blackhole ledger`. The two protected changes edit files that decide how the repository is judged and wait for a person's approval: is 05 changes `package.json` and `tsconfig.json`, zustand 04 changes `package.json` and a workflow under `.github/workflows/`.
 
 Many reds are true positives against policy: these projects never adopted the rules, so new comments, `any` and explicit return types are flagged as the rules intend.
 
@@ -64,7 +64,7 @@ Many reds are true positives against policy: these projects never adopted the ru
 
 ## Rerun
 
-Prerequisites: a fork of each project with Actions enabled and the upstream workflows disabled, and `gh` signed in with push access to the forks. From 2026-12-02, GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it, so each fork needs that policy. The judge binary is the published package, for example from `pnpm dlx @gaspardip/blackhole@0.0.0`.
+Prerequisites: your own fork of each project, named in each project's `fork` field in the manifest, with no `backtest/*` branches or pull requests yet, Actions enabled and the upstream workflows disabled, and `gh` signed in with push access to the forks. From 2026-12-02, GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it, so each fork needs that policy. The judge binary is the published package, for example from `pnpm dlx @gaspardip/blackhole@0.0.0`.
 
 ```bash
 python3 -I tools/fork_backtest.py open --binary /path/to/blackhole --manifest benchmark/fork-backtest.json --out /path/to/results
