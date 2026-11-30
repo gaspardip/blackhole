@@ -169,8 +169,8 @@ def collect_project(directory: Path, binary: Path, url: str) -> None:
                 lines[finding.path, finding.rule].append(finding.line)
             for (path, rule), numbers in sorted(lines.items()):
                 diff = git(repo, env, "diff", pull.adopted_base, pull.head, "--", path).stdout
-                # Named by content, so labels saved for one run never attach to another run's groups.
-                groups.append({"id": f"{directory.name}-{pull.k}-{rule}-{path}", "k": pull.k, "path": path, "rule": rule,
+                # The head commits to the replayed change and the adopted version, so a label never moves runs.
+                groups.append({"id": f"{directory.name}-{pull.k}-{pull.head[:12]}-{rule}-{path}", "k": pull.k, "path": path, "rule": rule,
                                "lines": sorted(numbers), "diff": diff})
     write_rows(directory / "verdicts.jsonl", verdicts)
     write_rows(directory / "groups.jsonl", groups)
