@@ -1,6 +1,6 @@
 # Replay benchmark
 
-Both arms passed 8 of 10 tasks, and their median diff sizes were about 110% of the merged changes. Six tasks passed in both arms, and each arm passed two tasks the other failed. All 20 agents exited on their own within the limit.
+Both arms passed 8 of 10 tasks, and their median diff sizes were about 110% of the merged changes. Six tasks passed in both arms, and each arm passed two tasks the other failed. All 20 agents exited on their own within the limit. Judged by one policy, 7 Blackhole runs passed their tests and stayed within the base's allowances, against 3 plain runs; see [Rescored under one policy](#rescored-under-one-policy).
 
 The task set contains five merged pull requests each from Ky and Zustand. Both are MIT-licensed TypeScript projects with focused test commands, and each PR changes 40–180 lines. In preflight, each selected test command failed with the base code and passed with the merged code. [Task manifest](../../benchmark/tasks.json) · [Ky](https://github.com/sindresorhus/ky) · [Zustand](https://github.com/pmndrs/zustand)
 
@@ -54,3 +54,45 @@ python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" -
 This is one run per arm for one model and 10 tasks. The selected tests cover part of the expected behavior, and the benchmark has no mutation testing yet. This setup measures local hooks and leaves the GitHub judge outside the experiment.
 
 Ky resolves dependencies without a lockfile. The findings totals describe what the local policies reported in this sample.
+
+## Rescored under one policy
+
+The findings column above uses a different policy per arm, so it cannot compare them. The rescore judges all 20 saved agent diffs the same way: check out the task's base, run `blackhole init` there and commit it, apply the agent's diff without its edits to `blackhole.toml` or `.blackhole/`, and run `blackhole check`. Every adopted base checked clean. The rescore fetches only the base and runs no install, test or agent command.
+
+| Arm | Tests passing | Passing and clean | Allowances exceeded |
+| --- | --- | --- | --- |
+| plain | 8/10 | 3/10 | 7 |
+| blackhole | 8/10 | 7/10 | 2 |
+
+| Task | Arm | Tests | Allowances exceeded |
+| --- | --- | --- | --- |
+| [ky-849](https://github.com/sindresorhus/ky/pull/849) | plain | passed | none |
+| [ky-849](https://github.com/sindresorhus/ky/pull/849) | blackhole | passed | none |
+| [ky-861](https://github.com/sindresorhus/ky/pull/861) | plain | passed | `source/core/Ky.ts ts/no-explicit-return-types` |
+| [ky-861](https://github.com/sindresorhus/ky/pull/861) | blackhole | passed | none |
+| [ky-867](https://github.com/sindresorhus/ky/pull/867) | plain | test failed | `source/utils/merge.ts ts/no-runtime-typeof` |
+| [ky-867](https://github.com/sindresorhus/ky/pull/867) | blackhole | passed | `source/utils/merge.ts ts/no-explicit-return-types`, `source/utils/merge.ts ts/no-runtime-typeof` |
+| [ky-880](https://github.com/sindresorhus/ky/pull/880) | plain | passed | `source/core/Ky.ts ts/no-conditional-empty-object-spread` |
+| [ky-880](https://github.com/sindresorhus/ky/pull/880) | blackhole | test failed | none |
+| [ky-883](https://github.com/sindresorhus/ky/pull/883) | plain | passed | `source/core/Ky.ts core/no-suppression`, `source/core/Ky.ts ts/no-comments` |
+| [ky-883](https://github.com/sindresorhus/ky/pull/883) | blackhole | test failed | none |
+| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | plain | passed | `src/middleware/devtools.ts ts/no-explicit-return-types` |
+| [zustand-3469](https://github.com/pmndrs/zustand/pull/3469) | blackhole | passed | none |
+| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | plain | passed | none |
+| [zustand-3555](https://github.com/pmndrs/zustand/pull/3555) | blackhole | passed | none |
+| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | plain | passed | `src/middleware/devtools.ts ts/no-runtime-typeof` |
+| [zustand-3568](https://github.com/pmndrs/zustand/pull/3568) | blackhole | passed | none |
+| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | plain | test failed | none |
+| [zustand-3580](https://github.com/pmndrs/zustand/pull/3580) | blackhole | passed | none |
+| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | plain | passed | none |
+| [zustand-3592](https://github.com/pmndrs/zustand/pull/3592) | blackhole | passed | none |
+
+An allowance is one rule in one file. When a file goes over its allowance for a rule, the check reports every finding of that rule in the file, so the table counts allowances, not findings. The two allowances the Blackhole run for Ky #867 exceeded are the ones its objections covered; under its own policy that run was clean.
+
+This policy and metric were chosen after the results above were known. The first rescore summed finding counts (plain 145, Blackhole 12) and was replaced by allowance counts once the overflow reporting showed the sums overstate what agents added. The plain agents never saw the policy, so the gap measures how far Blackhole keeps an agent inside a repository's policy at the same test pass rate. It does not show that the policy makes the code better. It is one run per arm.
+
+To rescore a results directory with the same binary:
+
+```sh
+python3 -I tools/replay_benchmark.py --blackhole "$PWD/target/debug/blackhole" --rescore <results directory>
+```
