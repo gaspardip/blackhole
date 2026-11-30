@@ -1,0 +1,262 @@
+"""Exercise the fork backtest CLI with local Git repositories and stub services."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from backtest import environment, git
+
+
+SCRIPT = Path(__file__).with_name("fork_backtest.py").resolve()
+
+BLACKHOLE = """
+import json
+import os
+import sys
+from pathlib import Path
+
+assert not (Path(os.environ['HOME']) / 'operator').exists()
+if sys.argv[1:] == ['--version']:
+    print('blackhole 0.0.0')
+elif sys.argv[1:] == ['init']:
+    assert 'remote "origin"' not in Path('.git/config').read_text()
+    workflow = Path('.github/workflows/blackhole.yml')
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text('judge\\n')
+    print('not guarded: no GitHub origin')
+    sys.exit(1)
+elif sys.argv[1] == 'ci':
+    args = sys.argv[2:]
+    case = json.loads(Path(JUDGE).read_text())[args[args.index('--head') + 1]]
+    Path(args[args.index('--findings') + 1]).write_text(
+        ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
+    print('ts/no-comments fix the comment')
+    print(case['local'])
+    sys.exit(case['code'])
+else:
+    raise AssertionError(sys.argv)
+"""
+
+GH = """
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if args[0] == 'api':
+    judge = json.loads(Path(JUDGE).read_text())
+    path = args[-1]
+    if '/check-runs' in path:
+        case = judge[path.split('/commits/')[1].split('/')[0]]
+        print(json.dumps({'check_runs': [{
+            'id': case['job'], 'status': case.get('status', 'completed'), 'conclusion': case['conclusion'],
+            'html_url': f"https://example.invalid/{case['job']}",
+        }]}))
+    else:
+        job = int(path.split('/jobs/')[1].split('/')[0])
+        case = next(case for case in judge.values() if case['job'] == job)
+        print('2026-11-30T19:18:51.1Z ::stop-commands::marker')
+        print(f"2026-11-30T19:18:51.2Z {case['github']}")
+    sys.exit(0)
+assert args[:2] == ['pr', 'create'], args
+with Path(REQUESTS).open('a') as log:
+    log.write(json.dumps(args) + '\\n')
+k = int(args[args.index('--head') + 1].split('/')[1].split('-')[0])
+print(f'https://github.com/owner/example/pull/{k + 200}')
+"""
+
+
+class ForkBacktestTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.out = self.root / "results"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.env = environment(self.home)
+        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
+        self.fork = self.root / "fork.git"
+        self.upstream = self.root / "upstream.git"
+        self.work = self.root / "work"
+        git(self.root, self.env, "init", "--bare", "-b", "main", self.fork)
+        git(self.root, self.env, "init", "--bare", "-b", "main", self.upstream)
+        git(self.root, self.env, "init", "-b", "main", self.work)
+        self.original = self.commit("code.ts", "export const code = 0;\n", "Initial")
+        self.old = self.commit("code.ts", "export const code = 1;\n", "Old (#1)")
+        self.parent = self.commit("readme.md", "Docs\n", "Docs only (#2)")
+        self.new = self.commit("code.ts", "export const code = 2;\n", "Fix by @someone (#3)")
+        self.tip = self.commit("code.ts", "export const code = 3;\n", "Unnumbered")
+        self.commit("code.ts", "export const code = 4;\n", "Past the pin (#4)")
+        git(self.work, self.env, "push", self.upstream, "main")
+        self.manifest = self.root / "manifest.json"
+        self.manifest.write_text(json.dumps([{
+            "name": "example", "upstream": str(self.upstream), "fork": "owner/example",
+            "tip": self.tip, "limit": 2,
+        }]))
+        judge = repr(str(self.root / "judge.json"))
+        self.stub("blackhole", f"JUDGE = {judge}\n{BLACKHOLE}")
+        self.stub("gh", f"JUDGE = {judge}\nREQUESTS = {str(self.root / 'requests.jsonl')!r}\n{GH}")
+        (self.home / "operator").touch()
+
+    def stub(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text(f"#!{sys.executable}\n{body}")
+        path.chmod(0o755)
+
+    def commit(self, path: str, text: str, subject: str) -> str:
+        (self.work / path).write_text(text)
+        git(self.work, self.env, "add", "--", path)
+        git(self.work, self.env, "commit", "-m", subject)
+        return git(self.work, self.env, "rev-parse", "HEAD").stdout.strip()
+
+    def cli(self, *args: str | Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", SCRIPT, *args, "--out", self.out], cwd=self.root, env=self.env,
+            capture_output=True, text=True,
+        )
+
+    def open_prs(self) -> subprocess.CompletedProcess[str]:
+        return self.cli("open", "--binary", self.bin / "blackhole", "--manifest", self.manifest,
+                        "--fork-url", f"example={self.fork}")
+
+    def collect(self) -> subprocess.CompletedProcess[str]:
+        return self.cli("collect", "--binary", self.bin / "blackhole", "--fork-url", f"example={self.fork}")
+
+    def rows(self, filename: str) -> list[dict]:
+        return [json.loads(line) for line in
+                (self.out / "example" / filename).read_text().splitlines()]
+
+    def judge(self, *cases: dict) -> None:
+        heads = [row["head"] for row in self.rows("prs.jsonl")]
+        (self.root / "judge.json").write_text(json.dumps(
+            {head: {"job": 900 + n, **case} for n, (head, case) in enumerate(zip(heads, cases, strict=True))},
+        ))
+
+    def test_open_replays_selected_changes_and_uses_neutral_text(self) -> None:
+        result = self.open_prs()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = self.rows("prs.jsonl")
+        self.assertEqual(
+            [(row["k"], row["upstream_commit"], row["base"], row["upstream_pr"], row["fork_pr"])
+             for row in rows],
+            [("01", self.old, self.original, 1, 201), ("02", self.new, self.parent, 3, 202)],
+        )
+        requests = [json.loads(line) for line in (self.root / "requests.jsonl").read_text().splitlines()]
+        for row, request in zip(rows, requests, strict=True):
+            k = row["k"]
+            self.assertEqual(request, [
+                "pr", "create", "--repo", "owner/example", "--base", f"backtest/{k}-base",
+                "--head", f"backtest/{k}-head", "--title", f"Backtest example {k}",
+                "--body", "Replays an upstream change on its parent after adopting blackhole 0.0.0. "
+                f"Upstream commit {row['upstream_commit']}, parent {row['base']}.",
+            ])
+            base, head = row["adopted_base"], row["head"]
+            for sha, branch, parent, message in [
+                (base, f"backtest/{k}-base", row["base"], "chore: adopt blackhole 0.0.0"),
+                (head, f"backtest/{k}-head", base, f"Replay change {k}"),
+            ]:
+                self.assertEqual(git(self.fork, self.env, "rev-parse", branch).stdout.strip(), sha)
+                self.assertEqual(
+                    git(self.fork, self.env, "show", "-s", "--format=%P%n%an <%ae>%n%B", sha)
+                    .stdout.strip(), f"{parent}\nBlackhole Backtest <backtest@example.invalid>\n{message}",
+                )
+            self.assertEqual(git(self.fork, self.env, "show", f"{head}:code.ts").stdout,
+                             git(self.work, self.env, "show", f"{row['upstream_commit']}:code.ts").stdout)
+            self.assertEqual(git(self.fork, self.env, "show",
+                                 f"{head}:.github/workflows/blackhole.yml").stdout, "judge\n")
+        duplicate = self.open_prs()
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn("prs.jsonl", duplicate.stderr)
+        self.assertEqual(self.rows("prs.jsonl"), rows)
+
+    def test_collect_groups_findings_by_path_and_rule_with_the_change(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        red = "blackhole ci: red (findings)"
+        self.judge(
+            {"conclusion": "success", "github": "blackhole ci: green", "local": "blackhole ci: green",
+             "code": 0, "records": []},
+            {"conclusion": "failure", "github": red, "local": red, "code": 1, "records": [
+                ["ts/no-comments", "code.ts", 1], ["ts/no-comments", "code.ts", 3], ["ts/other", "code.ts", 2],
+            ]},
+        )
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [(row["k"], row["state"], row["verdict"], row["gates"]) for row in self.rows("verdicts.jsonl")],
+            [("01", "green", "blackhole ci: green", []), ("02", "red", red, ["findings"])],
+        )
+        groups = self.rows("groups.jsonl")
+        self.assertEqual(
+            [(group["id"], group["k"], group["path"], group["rule"], group["lines"]) for group in groups],
+            [("example-02-1", "02", "code.ts", "ts/no-comments", [1, 3]),
+             ("example-02-2", "02", "code.ts", "ts/other", [2])],
+        )
+        self.assertIn("+export const code = 2;", groups[0]["diff"])
+        self.assertNotIn("blackhole.yml", groups[0]["diff"])
+
+    def test_collect_refuses_a_local_verdict_that_differs_from_github(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        self.judge(
+            {"conclusion": "success", "github": "blackhole ci: green", "local": "blackhole ci: green",
+             "code": 0, "records": []},
+            {"conclusion": "success", "github": "blackhole ci: green",
+             "local": "blackhole ci: red (findings)", "code": 1, "records": [["ts/x", "code.ts", 1]]},
+        )
+        result = self.collect()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 02", result.stderr)
+        self.assertFalse((self.out / "example" / "groups.jsonl").exists())
+
+    def test_collect_refuses_a_judge_that_has_not_finished(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        green = {"conclusion": None, "github": "", "local": "blackhole ci: green", "code": 0, "records": []}
+        self.judge({**green, "status": "in_progress"}, green)
+        result = self.collect()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not finished", result.stderr)
+
+    def test_report_counts_false_positives_per_rule(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        red = "blackhole ci: red (findings)"
+        waiting = "blackhole ci: red (findings); waiting (protected)"
+        self.judge(
+            {"conclusion": "failure", "github": waiting, "local": waiting, "code": 1,
+             "records": [["ts/no-comments", "code.ts", 1]]},
+            {"conclusion": "failure", "github": red, "local": red, "code": 1,
+             "records": [["ts/no-comments", "code.ts", 1], ["ts/other", "code.ts", 2]]},
+        )
+        self.assertEqual(self.collect().returncode, 0)
+        labels = self.root / "labels.json"
+        partial = {
+            "example-01-1": {"label": "true-positive", "reason": "adds a comment"},
+            "example-02-1": {"label": "false-positive", "reason": "license header"},
+        }
+        labels.write_text(json.dumps(partial))
+        missing = self.cli("report", "--labels", labels)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("example-02-2", missing.stderr)
+        labels.write_text(json.dumps({**partial, "example-02-2": {"label": "maybe", "reason": "unsure"}}))
+        self.assertNotEqual(self.cli("report", "--labels", labels).returncode, 0)
+        labels.write_text(json.dumps({**partial, "example-02-2": {"label": "true-positive", "reason": "real"}}))
+        result = self.cli("report", "--labels", labels)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads((self.out / "summary.json").read_text())
+        self.assertEqual(summary["projects"], {
+            "example": {"judged": 2, "green": 0, "red": 2, "waiting": 0, "no verdict": 0},
+        })
+        self.assertEqual(summary["rules"], {
+            "ts/no-comments": {"flagged": 2, "false_positives": 1, "false_positive_rate": 0.5},
+            "ts/other": {"flagged": 1, "false_positives": 0, "false_positive_rate": 0.0},
+        })
+        self.assertEqual(summary["gates"], {"protected": 1})
+        self.assertIn("| ts/no-comments | 2 | 1 | 50% |", (self.out / "report.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
