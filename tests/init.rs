@@ -58,6 +58,14 @@ fn status_127_launcher(event: &str) -> String {
     )
 }
 
+fn local_launcher(event: &str) -> String {
+    let checked = checked_launcher(event);
+    let condition = checked.split_once("; then exec").unwrap().0;
+    format!(
+        r#"{condition}; then hook_bin="$local_bin"; else hook_bin=$(unset -f blackhole; command -v blackhole) || {{ echo "blackhole: hook {event} needs blackhole on PATH or installed in this checkout" >&2; exit 2; }}; fi; [ -s "$hook_bin" ] || {{ echo "blackhole: hook {event} could not run blackhole (empty executable)" >&2; exit 2; }}; hook_status=0; {{ (exec "$hook_bin" hook {event} 2>&3) || hook_status=$?; }} 3>&2 2>/dev/null; case "$hook_status" in 0|2|75) exit "$hook_status";; *) echo "blackhole: hook {event} could not run blackhole (exit $hook_status)" >&2; exit 2;; esac"#
+    )
+}
+
 const NO_REMOTE: &str = "not guarded: origin names no GitHub repository (add the GitHub repository as the origin remote)";
 
 // A checkout without a GitHub remote completes the install and reads as not guarded without calling gh.
@@ -102,6 +110,7 @@ fn installs_and_merges_once() {
                     {"type":"command","command":checked_launcher("stop")},
                     {"type":"command","command":project_launcher("stop")},
                     {"type":"command","command":status_127_launcher("stop")},
+                    {"type":"command","command":local_launcher("stop")},
                     {"type":"command","command":"second"}
                 ]}
             ],
@@ -137,11 +146,12 @@ fn installs_and_merges_once() {
         assert_ne!(stop, &Value::String(old_launcher(ISOLATED_ROOT, "stop")));
         assert_ne!(stop, &Value::String(checked_launcher("stop")));
         assert_ne!(stop, &Value::String(project_launcher("stop")));
+        assert_ne!(stop, &Value::String(local_launcher("stop")));
         if let Some(previous) = installed.replace(stop.clone()) {
             assert_eq!(stop, &previous);
         }
         let mut upgraded = original.clone();
-        for index in 0..6 {
+        for index in 0..7 {
             upgraded["hooks"]["Stop"][1]["hooks"][index]["command"] = stop.clone();
         }
         for event in ["PreToolUse", "PostToolUse"] {
@@ -174,8 +184,8 @@ fn git_only_path() -> tempfile::TempDir {
 }
 
 #[test]
-fn generated_hooks_use_the_checkout_install_or_the_global_binary() {
-    use std::os::unix::fs::symlink;
+fn generated_hooks_run_only_the_binary_on_path() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     let dir = tempdir().unwrap();
     let root = &dir.path().join("checkout with spaces");
@@ -211,10 +221,19 @@ fn generated_hooks_use_the_checkout_install_or_the_global_binary() {
 
     let ambient = git_only_path();
 
-    let local = root.join("node_modules/.bin/blackhole");
-    fs::create_dir_all(local.parent().unwrap()).unwrap();
-    for bin in [&local, &ambient.path().join("blackhole")] {
-        symlink(env!("CARGO_BIN_EXE_blackhole"), bin).unwrap();
+    // The agent can write the checkout, so a binary planted there must never run.
+    let planted = root.join("node_modules/.bin/blackhole");
+    fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    fs::write(&planted, "#!/bin/sh\n: >\"$0.ran\"\n").unwrap();
+    fs::set_permissions(&planted, fs::Permissions::from_mode(0o755)).unwrap();
+    for on_path in [false, true] {
+        if on_path {
+            symlink(
+                env!("CARGO_BIN_EXE_blackhole"),
+                ambient.path().join("blackhole"),
+            )
+            .unwrap();
+        }
         for (name, tool) in HOOK_FILES.into_iter().zip(["Write", "apply_patch"]) {
             let doc: Value = serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
             let payload = |path: &str| {
@@ -247,16 +266,23 @@ fn generated_hooks_use_the_checkout_install_or_the_global_binary() {
                         .envs(git_env),
                     input.to_string().as_bytes(),
                     2,
-                    false,
+                    // Without blackhole on PATH the launcher blocks before reading its input.
+                    !on_path,
                 );
+                let error = String::from_utf8_lossy(&output.stderr);
                 assert!(
-                    output.stderr.starts_with(expected),
+                    if on_path {
+                        output.stderr.starts_with(expected)
+                    } else {
+                        error.starts_with("blackhole: hook ")
+                            && error.contains(" needs blackhole on PATH")
+                    },
                     "{name} {event}: {output:?}"
                 );
             }
         }
-        fs::remove_file(bin).unwrap();
     }
+    assert!(!planted.with_file_name("blackhole.ran").exists());
 }
 #[test]
 fn invalid_settings_are_preserved() {
@@ -772,7 +798,7 @@ fn generated_hooks_skip_the_local_binary_of_another_root() {
                         .env("PATH", ambient.path()),
                     input.to_string().as_bytes(),
                     2,
-                    false,
+                    !global,
                 );
                 let error = String::from_utf8(output.stderr).unwrap();
                 assert_eq!(error.lines().count(), 1, "{name} {event}: {error}");
@@ -921,7 +947,7 @@ fn the_launcher_uses_only_path_without_git() {
                         .env("CLAUDE_PROJECT_DIR", root),
                     json!({"stop_hook_active": active}).to_string().as_bytes(),
                     status,
-                    false,
+                    path == empty.path(),
                 );
                 // A released stop shows its warning as a systemMessage, since hosts drop stderr on exit 0.
                 let shown = if status == 0 {
@@ -952,52 +978,45 @@ fn generated_stop_blocks_when_the_selected_binary_cannot_start() {
     let root = dir.path();
     init(root, true);
     let ambient = git_only_path();
-    let local = root.join("node_modules/.bin/blackhole");
-    fs::create_dir_all(local.parent().unwrap()).unwrap();
-    for bin in [local, ambient.path().join("blackhole")] {
-        for (script, status, launch_failed) in [
-            ("#!/no/such/blackhole-interpreter\n", 2, true),
-            ("#!/bin/sh\nexit 126\n", 2, true),
-            ("#!/bin/sh\nexit 127\n", 2, true),
-            ("", 2, true),
-            ("#!/bin/sh\nexit 1\n", 2, true),
-            ("#!/bin/sh\nulimit -c 0; kill -ABRT $$\n", 2, true),
-            ("#!/bin/sh\nexit 0\n", 0, false),
-            ("#!/bin/sh\nexit 2\n", 2, false),
-            ("#!/bin/sh\nexit 75\n", 75, false),
-        ] {
-            fs::write(&bin, script).unwrap();
-            fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-            for name in HOOK_FILES {
-                let doc: Value =
-                    serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
-                let command = doc["hooks"]["Stop"][0]["hooks"][0]["command"]
-                    .as_str()
-                    .unwrap();
-                let output = common::command("/bin/sh")
-                    .args(["-c", &format!("blackhole() {{ exit 0; }}; {command}")])
-                    .current_dir(root)
-                    .env("PATH", ambient.path())
-                    .output()
-                    .unwrap();
-                assert_eq!(
-                    output.status.code(),
-                    Some(status),
-                    "{name} {bin:?}: {output:?}"
-                );
-                assert_eq!(
-                    String::from_utf8_lossy(&output.stderr)
-                        .lines()
-                        .filter(
-                            |line| line.starts_with("blackhole: hook stop could not run blackhole")
-                        )
-                        .count(),
-                    usize::from(launch_failed),
-                    "{name} {bin:?}: {output:?}"
-                );
-            }
+    let bin = ambient.path().join("blackhole");
+    for (script, status, launch_failed) in [
+        ("#!/no/such/blackhole-interpreter\n", 2, true),
+        ("#!/bin/sh\nexit 126\n", 2, true),
+        ("#!/bin/sh\nexit 127\n", 2, true),
+        ("", 2, true),
+        ("#!/bin/sh\nexit 1\n", 2, true),
+        ("#!/bin/sh\nulimit -c 0; kill -ABRT $$\n", 2, true),
+        ("#!/bin/sh\nexit 0\n", 0, false),
+        ("#!/bin/sh\nexit 2\n", 2, false),
+        ("#!/bin/sh\nexit 75\n", 75, false),
+    ] {
+        fs::write(&bin, script).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        for name in HOOK_FILES {
+            let doc: Value = serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+            let command = doc["hooks"]["Stop"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            let output = common::command("/bin/sh")
+                .args(["-c", &format!("blackhole() {{ exit 0; }}; {command}")])
+                .current_dir(root)
+                .env("PATH", ambient.path())
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{name} {bin:?}: {output:?}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .filter(|line| line.starts_with("blackhole: hook stop could not run blackhole"))
+                    .count(),
+                usize::from(launch_failed),
+                "{name} {bin:?}: {output:?}"
+            );
         }
-        fs::remove_file(bin).unwrap();
     }
 }
 
