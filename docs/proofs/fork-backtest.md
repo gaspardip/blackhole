@@ -64,7 +64,7 @@ Many reds are true positives against policy: these projects never adopted the ru
 
 ## Rerun
 
-Prerequisites: your own fork of each project, named in each project's `fork` field in the manifest, with no `backtest/*` branches or pull requests yet, Actions enabled and the upstream workflows disabled, and `gh` signed in with a token that can write workflow files to the forks (the `workflow` scope on an OAuth or classic token, Contents and Workflows write on a fine-grained one), since `open` writes the judge workflow before it pushes. From 2026-12-02, GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it, so each fork needs that policy. The judge binary is the published package, for example from `pnpm dlx @gaspardip/blackhole@0.0.0`.
+Prerequisites: your own fork of each project, named in each project's `fork` field in the manifest, with no `backtest/*` branches or pull requests yet, Actions enabled and the upstream workflows disabled, and `gh` signed in with a token that can write workflow files and open pull requests in the forks (the `repo` and `workflow` scopes on an OAuth or classic token; Contents, Workflows and Pull requests write on a fine-grained one), with git using it for HTTPS pushes (`gh auth setup-git`). From 2026-12-02, GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it, so each fork needs that policy. The judge binary is the published package, for example from `pnpm dlx @gaspardip/blackhole@0.0.0`.
 
 ```bash
 python3 -I tools/fork_backtest.py open --binary /path/to/blackhole --manifest benchmark/fork-backtest.json --out /path/to/results
