@@ -1,4 +1,4 @@
-use super::test_context::{callback_body, callback_kind};
+use super::test_context::{callback_body, callback_kind, context_parameter};
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{ast::ast::Expression, span::GetSpan};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,6 +85,36 @@ fn tautology<'a>(
             || first.is_some_and(|arg| same(ctx, subject, arg))
     })
 }
+const AVA_ASSERTIONS: &[&str] = &[
+    "pass",
+    "fail",
+    "assert",
+    "truthy",
+    "falsy",
+    "true",
+    "false",
+    "is",
+    "not",
+    "deepEqual",
+    "notDeepEqual",
+    "like",
+    "throws",
+    "throwsAsync",
+    "notThrows",
+    "notThrowsAsync",
+    "regex",
+    "notRegex",
+    "snapshot",
+];
+
+// AVA hands each test its assertions as the callback's first parameter (`t.is(...)`).
+fn context_assertion<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> bool {
+    super::values::receiver(ctx, callee).is_some_and(|(owner, key)| {
+        AVA_ASSERTIONS.contains(&key)
+            && context_parameter(ctx, owner, |site| site.test() && site.runner.is_ava())
+    })
+}
+
 pub(super) struct Inventory {
     cases: usize,
     assertions: BTreeMap<u32, Option<usize>>,
@@ -119,14 +149,13 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             helpers.insert(c.span.start, body);
         }
         if parts.is_empty()
-            && let Some(id) = c.callee.get_identifier_reference()
+            && (c.callee.get_identifier_reference().is_some_and(|id| {
+                let name = id.name.as_str();
+                (name.starts_with("expect") && name != "expect")
+                    || (name.starts_with("assert") && name != "assert")
+            }) || context_assertion(ctx, c.callee))
         {
-            let name = id.name.as_str();
-            if (name.starts_with("expect") && name != "expect")
-                || (name.starts_with("assert") && name != "assert")
-            {
-                assertions.entry(c.span.start).or_default();
-            }
+            assertions.entry(c.span.start).or_default();
         }
         let Some(&base) = parts.first() else {
             continue;
@@ -171,7 +200,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                 *finding = Some(position());
             }
         }
-        if !parts.test()
+        if !parts.case()
             || parts.todo
             || super::no_skipped_tests::skip_option(ctx, &inv, parts).is_some_and(|(_, todo)| todo)
             || c.callee.get_member_expr().is_some_and(|m| {
@@ -183,8 +212,11 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         {
             continue;
         }
-        cases += 1;
-        if let Some(body) = inv.test_body(ctx) {
+        // A macro's body is judged where it is declared, and each registration is the case.
+        if !parts.ava_macro() {
+            cases += 1;
+        }
+        if let Some(body) = inv.test_body(ctx, parts) {
             tests.push((position(), body));
         }
     }

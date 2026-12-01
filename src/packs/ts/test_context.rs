@@ -102,6 +102,7 @@ enum OptionSyntax {
     Flexible,
     Node,
     Playwright,
+    Ava,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -122,6 +123,7 @@ impl<'a> Runner<'a> {
                 (Origin::Global, _) | (_, Some("vitest")) => OptionSyntax::Flexible,
                 (_, Some("node:test")) => OptionSyntax::Node,
                 (_, Some("@playwright/test")) => OptionSyntax::Playwright,
+                (_, Some("ava")) => OptionSyntax::Ava,
                 _ => OptionSyntax::Named,
             },
             ..Self::default()
@@ -134,7 +136,7 @@ impl<'a> Runner<'a> {
                 result.module_root = ModuleRoot::CallableTest;
                 rest
             }
-            (_, ["node:test" | "@playwright/test", rest @ ..]) => {
+            (_, ["node:test" | "@playwright/test" | "ava", rest @ ..]) => {
                 result.module_root = ModuleRoot::DefaultTest;
                 rest
             }
@@ -264,6 +266,9 @@ impl Runner<'_> {
     pub(super) fn test(&self) -> bool {
         self.first().is_some_and(|name| is_test(name))
     }
+    pub(super) fn case(&self) -> bool {
+        self.test() && self.hook().is_none()
+    }
     pub(super) fn test_or_suite(&self) -> bool {
         self.test() || self.first().is_some_and(|name| suite(name))
     }
@@ -283,7 +288,26 @@ impl Runner<'_> {
         self.option_syntax == OptionSyntax::Playwright
     }
 
+    pub(super) fn is_ava(&self) -> bool {
+        self.option_syntax == OptionSyntax::Ava
+    }
+
+    // `test.macro(implementation)` declares a body that each registration using it runs.
+    pub(super) fn ava_macro(&self) -> bool {
+        self.is_ava() && *self == ["test", "macro"]
+    }
+
     pub(super) fn hook(&self) -> Option<&str> {
+        // `test.serial.before`, `test.afterEach.always.skip`
+        if self.is_ava() {
+            let ["test", rest @ ..] = self.prefix.get(..self.length.min(3))? else {
+                return None;
+            };
+            return rest
+                .iter()
+                .copied()
+                .find(|name| matches!(*name, "before" | "beforeEach" | "after" | "afterEach"));
+        }
         match self.short()? {
             [name @ ("beforeEach" | "beforeAll" | "afterEach" | "afterAll")] => Some(name),
             [
@@ -479,6 +503,10 @@ impl<'a> Runner<'a> {
         ctx: &TsCtx<'a>,
         call: &Invocation<'a>,
     ) -> [Option<TestOption<'a>>; 2] {
+        // AVA has no per-test options: it hands trailing arguments to the implementation.
+        if self.is_ava() {
+            return [None, None];
+        }
         let object = |arg| properties(ctx, arg).map(|props| TestOption::Object(arg, props));
         let is_callback = |arg| callback(ctx, arg, self.option_syntax);
         let opaque = |arg| {
@@ -592,9 +620,44 @@ pub(super) fn returned_values<'a>(
 }
 
 impl<'a> Invocation<'a> {
-    pub(super) fn test_body(&self, ctx: &TsCtx<'a>) -> Option<oxc::span::Span> {
-        ctx.counted(self.args.iter())
-            .flatten()
+    // The arguments that can be the body this runner calls.
+    fn callbacks(
+        &self,
+        ctx: &TsCtx<'a>,
+        runner: Runner<'a>,
+    ) -> impl Iterator<Item = &'a Expression<'a>> {
+        let is_ava = runner.is_ava();
+        let ava = is_ava
+            .then(|| self.ava_implementation(ctx, runner))
+            .flatten();
+        let all = (!is_ava).then(|| ctx.counted(self.args.iter()).flatten().copied());
+        ava.into_iter().chain(all.into_iter().flatten())
+    }
+
+    // AVA runs `test([title], implementation, ...data)`, and the data may hold functions.
+    // Only a slot read for certain is the body: an unreadable title or a macro abstains.
+    fn ava_implementation(
+        &self,
+        ctx: &TsCtx<'a>,
+        runner: Runner<'a>,
+    ) -> Option<&'a Expression<'a>> {
+        let first = self.arg(0)?;
+        if runner.ava_macro() {
+            return Some(
+                properties(ctx, first)
+                    .and_then(|object| object.named.get("exec").map(|exec| &exec.value))
+                    .unwrap_or(first),
+            );
+        }
+        if string_title(ctx, first) {
+            self.arg(1)
+        } else {
+            Some(first)
+        }
+    }
+
+    pub(super) fn test_body(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> Option<oxc::span::Span> {
+        self.callbacks(ctx, runner)
             .find_map(|arg| callback_kind(ctx, arg).and_then(callback_body))
     }
 }
@@ -616,7 +679,7 @@ pub(super) struct CallbackSite<'a> {
 
 impl CallbackSite<'_> {
     pub(super) fn test(&self) -> bool {
-        self.runner.test() && self.runner.hook().is_none()
+        self.runner.case()
     }
 }
 
@@ -631,9 +694,8 @@ pub(super) fn callback_sites<'ctx, 'a>(
     let direct = super::values::enclosing_call(ctx, function).and_then(|call| {
         let runner = runner(ctx, &call);
         (callback_owner(runner)
-            && ctx
-                .counted(call.args.iter())
-                .flatten()
+            && call
+                .callbacks(ctx, runner)
                 .any(|arg| callback_kind(ctx, arg).is_some_and(|kind| kind.node_id() == function)))
         .then_some(CallbackSite { runner })
     });
@@ -652,8 +714,10 @@ pub(super) fn callback_sites<'ctx, 'a>(
                         if !callback_owner(runner) {
                             continue;
                         }
-                        for arg in ctx.counted(site.call.args.iter()).flatten() {
-                            if unwrapped(ctx, arg).get_identifier_reference().is_some()
+                        // Inline callbacks are found directly; this map adds named ones and an AVA macro's `exec`.
+                        for arg in site.call.callbacks(ctx, runner) {
+                            if (runner.ava_macro()
+                                || unwrapped(ctx, arg).get_identifier_reference().is_some())
                                 && let Some(callback) = callback_kind(ctx, arg)
                             {
                                 sites
@@ -671,6 +735,20 @@ pub(super) fn callback_sites<'ctx, 'a>(
     direct
         .into_iter()
         .chain(ctx.counted(named.into_iter().flatten().copied()))
+}
+
+// Whether `owner` names a test callback's first parameter bound as a plain name: `t`, not `{skip}`.
+pub(super) fn context_parameter<'a>(
+    ctx: &TsCtx<'a>,
+    owner: &'a Expression<'a>,
+    accepts: impl Fn(CallbackSite<'a>) -> bool,
+) -> bool {
+    use super::values::{resolve, symbol};
+    resolve(ctx, owner)
+        .get_identifier_reference()
+        .and_then(|id| symbol(ctx, id))
+        .and_then(|id| callback_parameter(ctx, id, accepts))
+        .is_some_and(|parameter| parameter.pattern.get_binding_identifier().is_some())
 }
 
 pub(super) fn callback_parameter<'a>(
