@@ -55,7 +55,20 @@ pub fn run(event: Event) -> ExitCode {
     let mut out = HookOutput(io::stderr().lock());
     let _ = out.write_all(&text);
     let error = match result {
-        Ok(false) => return ExitCode::SUCCESS,
+        Ok(false) => {
+            if matches!(event, Event::Stop) {
+                // A green stop hides stderr, so the version warning check printed there goes out again where the person sees it.
+                match crate::files::root().and_then(|root| crate::version_warning(&root)) {
+                    Ok(Some(warning)) => system_message(&warning),
+                    Ok(None) => {}
+                    Err(e) => system_message(&format!(
+                        "blackhole: cannot read the judge's pinned version: {}",
+                        crate::diagnostic_text(&e.to_string())
+                    )),
+                }
+            }
+            return ExitCode::SUCCESS;
+        }
         Ok(true) => return ExitCode::from(2),
         Err(error) => error,
     };
@@ -64,15 +77,9 @@ pub fn run(event: Event) -> ExitCode {
     if fault != crate::Fault::NoVerdict {
         let _ = writeln!(out, "blackhole: {cause}");
     } else if matches!(event, Event::Stop) && continued(&bytes) {
-        // Both hosts drop stderr when a hook exits 0 but show a systemMessage from stdout.
-        let message = format!(
+        system_message(&format!(
             "blackhole: no verdict: {cause}; the judgment could not run, so the agent may stop"
-        );
-        let _ = writeln!(
-            io::stdout(),
-            "{}",
-            serde_json::json!({ "systemMessage": message })
-        );
+        ));
         return ExitCode::SUCCESS;
     } else {
         let _ = writeln!(out, "blackhole: no verdict: {cause}");
@@ -86,6 +93,15 @@ pub fn run(event: Event) -> ExitCode {
         // A guard that cannot decide inside a checkout must block, since Codex ignores exit 1.
         _ => ExitCode::from(2),
     }
+}
+
+// Both hosts drop stderr when a hook exits 0 but show a systemMessage from stdout; one that cannot be written leaves the exit code alone.
+fn system_message(message: &str) {
+    let _ = writeln!(
+        io::stdout(),
+        "{}",
+        serde_json::json!({ "systemMessage": message })
+    );
 }
 
 fn attempt(event: Event, bytes: &[u8]) -> (Vec<u8>, io::Result<bool>) {

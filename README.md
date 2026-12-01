@@ -131,6 +131,11 @@ it. Install blackhole globally (`pnpm add -g @gaspardip/blackhole` or
 `cargo install blackhole-check`) for the hooks. Rerun `blackhole init` to
 upgrade an installed launcher.
 
+When the blackhole on PATH is not the version `.github/workflows/blackhole.yml`
+installs, `blackhole check`, post-edit and stop print one line naming the
+pinned version and the `pnpm add -g` command that installs it. The verdict
+stays the same. A green stop hook shows the line as a `systemMessage`.
+
 Shell edits bypass edit hooks. The judge workflow judges every pull request.
 Pre-edit compares the ledger path case-insensitively, but it does not catch
 aliases of a ledger that does not exist yet on filesystems that ignore some

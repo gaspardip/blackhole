@@ -1,6 +1,26 @@
 use crate::github::Repo;
+use std::{io, path::Path};
 
 pub(crate) const PATH: &str = ".github/workflows/blackhole.yml";
+
+pub(crate) const PACKAGE: &str = "@gaspardip/blackhole";
+
+/// The blackhole version the checkout's judge workflow installs, if it has one.
+pub(crate) fn pinned(root: &Path) -> io::Result<Option<String>> {
+    let workflow = match crate::files::policy(&root.join(PATH)) {
+        // A `.github` that is a file holds no judge.
+        Err(e) if e.kind() == io::ErrorKind::NotADirectory => return Ok(None),
+        read => read?,
+    };
+    let install = format!(" {PACKAGE}@");
+    Ok(workflow.and_then(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .find_map(|line| line.rsplit_once(&install))
+            .map(|(_, version)| version.to_owned())
+            .filter(|version| !version.is_empty())
+    }))
+}
 
 /// The judge workflow for the running version.
 pub(crate) fn content() -> String {

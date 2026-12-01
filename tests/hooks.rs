@@ -1823,3 +1823,29 @@ fn a_package_json_directory_does_not_change_a_scoped_check() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn a_judge_pinned_to_another_version_warns_without_changing_the_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    let pinned = fs::read_to_string(root.join(".github/workflows/blackhole.yml"))
+        .unwrap()
+        .replace(env!("CARGO_PKG_VERSION"), "9.9.9-rc.1");
+    fs::write(root.join(".github/workflows/blackhole.yml"), pinned).unwrap();
+    let warning = format!(
+        "blackhole {} runs here, but .github/workflows/blackhole.yml pins 9.9.9-rc.1; run pnpm add -g @gaspardip/blackhole@9.9.9-rc.1 so local checks match CI\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(String::from_utf8(check(root, &[], 0)).unwrap(), warning);
+    let stop = run(root, &["hook", "stop"], "{}", 0, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stop.stdout).unwrap(),
+        json!({ "systemMessage": warning.trim_end() })
+    );
+    fs::write(root.join("a.py"), "# noqa").unwrap();
+    let red = check(root, &[], 1);
+    assert!(red.starts_with(warning.as_bytes()));
+    assert_eq!(hook(root, "post-edit", &edit("Write", "a.py"), 2), red);
+    assert!(hook(root, "stop", &json!({}), 2).starts_with(&red));
+}
