@@ -1878,6 +1878,54 @@ fn only_a_plain_version_on_the_install_line_counts_as_the_pin() {
 }
 
 #[test]
+fn trailing_spaces_after_the_pin_still_count() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{}\n", env!("CARGO_PKG_VERSION")),
+        "@gaspardip/blackhole@9.9.9  \n",
+    );
+    let out = String::from_utf8(check(root, &[], 0)).unwrap();
+    assert!(out.contains(" pins 9.9.9; "), "{out}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_warning_that_cannot_be_written_leaves_a_green_check_green() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{}\n", env!("CARGO_PKG_VERSION")),
+        "@gaspardip/blackhole@9.9.9\n",
+    );
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap()
+    };
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .arg("check")
+        .stdout(full())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    fs::write(root.join("a.py"), "# noqa").unwrap();
+    let red = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .arg("check")
+        .stdout(full())
+        .output()
+        .unwrap();
+    assert_eq!(red.status.code(), Some(75), "{red:?}");
+}
+
+#[test]
 fn an_unreadable_pin_warns_without_changing_the_verdict() {
     let dir = repo();
     let root = dir.path();

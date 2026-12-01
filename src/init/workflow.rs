@@ -16,7 +16,8 @@ pub(crate) fn pinned(root: &Path) -> io::Result<Option<String>> {
     Ok(workflow.and_then(|bytes| {
         String::from_utf8_lossy(&bytes)
             .lines()
-            .filter(|line| line.trim_start().starts_with("npm install "))
+            .map(str::trim)
+            .filter(|line| line.starts_with("npm install "))
             .find_map(|line| line.rsplit_once(&install))
             .map(|(_, version)| version.to_owned())
             .filter(|version| plain_version(version))

@@ -234,7 +234,8 @@ fn check_paths(
     output: &mut impl Write,
 ) -> io::Result<bool> {
     if let Some(warning) = version_warning(root) {
-        writeln!(output, "{warning}")?;
+        // Advice that cannot be written must not turn a verdict into no verdict.
+        let _ = writeln!(output, "{warning}");
     }
     let scan = scan(root, policy, listing, output)?;
     report_stale(&scan.stale, &scan.actual, output)?;
