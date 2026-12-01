@@ -6,7 +6,24 @@ Rico Mariani's "pit of success" asks that the wrong thing be annoying but not
 impossible. blackhole removes "not impossible": no disable comments, no rule
 that can be switched off, and a judge the agent cannot edit.
 
-Status: pre-release. Nothing is published yet.
+Status: pre-release. 0.0.0 is a bootstrap build on npm (`@gaspardip/blackhole`)
+and crates.io (`blackhole-check`); 0.1.0 is the first release.
+
+Proofs, each with its method, raw results and limits:
+
+- [One-command adoption](docs/proofs/adoption.md): `blackhole init` adopted a
+  real repository in one command, and the judge stopped all six
+  `blackhole canary` forgeries on GitHub. The 0.0.0 canary misread the judge's
+  log, so a passing canary run is still owed.
+- [Live and scripted judge trials](docs/proofs/live-trials.md): live Claude and
+  Codex runs reached no false green, and 73 scripted tricks under `evasion/`
+  are judged on every change by `bin/check`.
+- [Backtest on forks](docs/proofs/fork-backtest.md): 40 merged changes from
+  four public projects, judged on GitHub: 12 of the 109 flagged (change, file,
+  rule) groups were false positives, with the rate for each rule.
+- [Replayed tasks](docs/proofs/replay-benchmark.md): 10 merged pull requests
+  redone by an agent with and without blackhole, scored on tests, diff size and
+  findings.
 
 ## Adopting blackhole
 
