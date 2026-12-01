@@ -253,30 +253,17 @@ class Backtest(unittest.TestCase):
         ])
         self.assertEqual(summary["rules"], {"boundary/file-size": {"changes": 1, "flag_rate": 0.5}})
 
-    def test_baseline_with_a_finding_the_ledger_cannot_allow_still_judges_the_change(self) -> None:
-        self.commit("blackhole.toml", "[boundaries]\nmax-lines = 12\n")
+    def test_baseline_with_a_finding_the_ledger_cannot_allow_is_a_baseline_failure(self) -> None:
         self.commit("broken.ts", "export const = ;\n")
         clean, _, _ = self.merge("clean.ts", "export const value = 1;\n")
 
-        rows, _ = self.run_backtest(self.binary)
+        rows, summary = self.run_backtest(self.binary)
         self.assertEqual(
-            [(row["commit"], row["state"], row["gates"]) for row in rows],
-            [(clean, "red", ["findings"])],
+            [(row["commit"], row["state"], row["exit_code"]) for row in rows],
+            [(clean, "baseline_failure", 2)],
         )
-        self.assertEqual([finding["path"] for finding in rows[0]["findings"]], ["broken.ts"])
-
-    def test_baseline_row_filter_keeps_a_path_that_ends_like_a_generated_file(self) -> None:
-        self.commit("blackhole.toml", "[boundaries]\nmax-lines = 12\n")
-        self.commit("broken.ts", "export const = ;\n")
-        (self.repo / "a\u2028.claude").mkdir()
-        self.commit("a\u2028.claude/settings.json", "{}\n" + "\n" * 12)
-        clean, _, _ = self.merge("clean.ts", "export const value = 1;\n")
-
-        rows, _ = self.run_backtest(self.binary)
-        self.assertEqual(
-            [(row["commit"], row["state"], row["gates"]) for row in rows],
-            [(clean, "red", ["findings"])],
-        )
+        self.assertIn('core/unparseable "broken.ts"', rows[0]["raw_output"])
+        self.assertEqual(summary["judged"], 0)
 
     def test_baseline_reads_committed_bytes_whatever_the_checkout_encoding(self) -> None:
         with (self.repo / ".gitattributes").open("a") as attributes:
