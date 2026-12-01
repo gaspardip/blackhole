@@ -77,15 +77,9 @@ pub fn run(output: &mut impl Write) -> io::Result<u8> {
     writeln!(
         report,
         "{} {}",
-        if created.is_some() { "Created" } else { "Kept" },
+        if created { "Created" } else { "Kept" },
         crate::files::LEDGER_PATH
     )?;
-    if let Some(count @ 1..) = created {
-        writeln!(
-            report,
-            "{count} finding(s) remain red. Run blackhole check to list them."
-        )?;
-    }
     writeln!(
         report,
         "Hooks give early warning. Shell edits bypass edit hooks.\nThe judge is the blackhole check that {} runs once it is on the default branch.",
@@ -168,7 +162,7 @@ fn settings<'a>(root: &Path, path: &'a str, matcher: &str) -> io::Result<Setting
     read().map_err(|e| io::Error::new(e.kind(), format!("{path}: {e}")))
 }
 
-fn install_settings(root: &Path, files: &[Settings<'_>]) -> io::Result<Option<usize>> {
+fn install_settings(root: &Path, files: &[Settings<'_>]) -> io::Result<bool> {
     match files.split_first() {
         Some((file, rest)) => file.install_then(root, || install_settings(root, rest)),
         None => first_ledger(root),
@@ -474,22 +468,29 @@ fn unignored(root: &Path) -> io::Result<()> {
     }
 }
 
-fn first_ledger(root: &Path) -> io::Result<Option<usize>> {
+// A finding the ledger cannot bank would leave the adopted tree red against itself, so init stops instead.
+fn first_ledger(root: &Path) -> io::Result<bool> {
     crate::enter(root, ".blackhole", true)?;
     if crate::policy(true, "ledger")?.is_some() {
-        return Ok(None);
+        return Ok(false);
     }
     let policy = crate::Policy::load(root)?;
-    let mut scan = crate::scan_all(root, &policy, &mut io::sink())?;
-    let mut remaining = 0;
-    scan.actual.retain(|(rule, path), count| {
-        let allowed = crate::engine::can_allow(crate::engine::registry(), rule)
-            && !crate::ledger::invalid_path(path);
-        if !allowed {
-            remaining += *count;
-        }
-        allowed
-    });
+    let scan = crate::scan_all(root, &policy, &mut io::sink())?;
+    let red: Vec<_> = scan
+        .actual
+        .keys()
+        .filter(|(rule, path)| {
+            !crate::engine::can_allow(crate::engine::registry(), rule)
+                || crate::ledger::invalid_path(path)
+        })
+        .map(|(rule, path)| format!("{rule} {path:?}"))
+        .collect();
+    if !red.is_empty() {
+        return Err(crate::red(format!(
+            "the first ledger cannot allow {}; make each file parse or rename it so the ledger can record it, or add it to exclude in blackhole.toml, then run init again",
+            red.join("; ")
+        )));
+    }
     crate::replace("ledger", crate::ledger::write(&scan.actual)?)?;
-    Ok(Some(remaining))
+    Ok(true)
 }

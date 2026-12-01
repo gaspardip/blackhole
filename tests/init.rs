@@ -433,28 +433,28 @@ fn separate_git_directory_is_untouched() {
     assert_eq!(entries(&external), before);
 }
 
+// A finding the first ledger cannot bank would make the adopted tree red against itself.
 #[test]
-fn initial_ledger_banks_only_allowable_findings() {
+fn red_tree_stops_init_and_names_each_finding() {
     let temp = repo();
     let root = temp.path();
     fs::write(root.join("ordinary.py"), "# noqa").unwrap();
     fs::write(root.join("broken.ts"), "const = ;").unwrap();
-    let message = init(root, true);
-    assert!(
-        message
-            .lines()
-            .any(|l| l.contains("1 finding") && l.contains("blackhole check"))
-    );
+    let error = init(root, false);
+    assert!(error.contains("core/unparseable \"broken.ts\""), "{error}");
+    assert!(error.contains("exclude"), "{error}");
+    assert!(!error.contains("ordinary.py"), "{error}");
+    assert_eq!(error.lines().count(), 1);
+    assert!(!root.join(".blackhole/ledger").exists());
+    assert!(!root.join(HOOK_FILES[0]).exists());
+    fs::write(root.join("blackhole.toml"), "exclude = [\"broken.ts\"]").unwrap();
+    init(root, true);
     assert_eq!(
         fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
         "blackhole-ledger 1\ncore/no-suppression\t1\tordinary.py\n"
     );
-    let out = check(root, &[], 1);
-    let findings = String::from_utf8(out.stdout).unwrap();
-    assert!(findings.contains("core/unparseable"));
-    assert!(!findings.contains("ordinary.py"));
-    let stop = run(root, &["hook", "stop"], "{}", 2, false);
-    assert!(stop.stderr.starts_with(findings.as_bytes()));
+    check(root, &[], 0);
+    assert_eq!(run(root, &["hook", "stop"], "{}", 0, false).stderr, b"");
 }
 
 #[test]
@@ -564,21 +564,18 @@ fn codex_rejects_unknown_top_level_keys() {
 }
 
 #[test]
-fn unrepresentable_names_remain_red() {
+fn unrepresentable_names_stop_init() {
     let dir = repo();
     let root = dir.path();
     for name in ["a\\b.py", "a\tb.py", "ordinary.py"] {
         fs::write(root.join(name), "# noqa").unwrap();
     }
+    let error = init(root, false);
     assert!(
-        init(root, true)
-            .lines()
-            .any(|l| l.starts_with("2 finding") && l.contains("blackhole check"))
+        error.contains(r#"core/no-suppression "a\tb.py"; core/no-suppression "a\\b.py""#),
+        "{error}"
     );
-    assert_eq!(
-        fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
-        "blackhole-ledger 1\ncore/no-suppression\t1\tordinary.py\n"
-    );
+    assert!(!root.join(".blackhole/ledger").exists());
 }
 
 // A link to itself cannot be read, so the first ledger fails after the settings are installed.

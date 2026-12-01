@@ -31,6 +31,10 @@ Run `blackhole init` from anywhere in the checkout. It writes `blackhole.toml`,
 the first ledger, the agent hooks described below and three workflows under
 `.github/workflows/`. Init refuses to start if Git ignores any of those paths
 or an existing workflow at one of those paths differs from the generated file.
+It also stops, naming each one, when an existing finding cannot enter the
+ledger: a file that does not parse, or a name the ledger cannot record (such
+as one with a tab or backslash).
+Fix those files or list them under `exclude`, then rerun it.
 Commit the files, open a pull request and merge it.
 Everything init writes is visible to git, so reverting that commit restores the
 repository byte for byte.
@@ -114,7 +118,7 @@ Adoption does not catch these cases:
 ## Agent hooks
 
 `blackhole init` creates a root `blackhole.toml` if needed, records existing
-allowable findings in the first ledger, and installs project hooks for Claude
+findings in the first ledger, and installs project hooks for Claude
 Code and Codex. Rerunning it keeps the existing ledger. Trust the project hooks in your agent to activate
 them.
 

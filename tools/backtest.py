@@ -160,7 +160,6 @@ def baseline(tree: Path, env: dict[str, str], binary: Path, base: str, today: st
             raise CommandError(tree, validation)
         (tree / OBJECTIONS).unlink()
     output = adopt_without_origin(tree, env, binary)
-    removed, restored = set(), False
     for line in output:
         action, _, path = line.partition(" ")
         if action not in {"Wrote", "Created"} or path in POLICY:
@@ -170,23 +169,11 @@ def baseline(tree: Path, env: dict[str, str], binary: Path, base: str, today: st
             raise RuntimeError(f"init reported an invalid path: {path!r}")
         if git(tree, env, "ls-files", "--", path).stdout:
             git(tree, env, "restore", "--", path)
-            restored = True
         else:
             target.unlink()
-            removed.add(path)
     git(tree, env, "add", "-f", "--", *POLICY)
     if f"Created {LEDGER}" in output:
-        shrink = run(tree, env, binary, "ledger", check=False)
-        if shrink.returncode == 1 and not restored:
-            # The ledger command writes nothing while a finding is over its allowance, so drop the rows of the files init wrote.
-            ledger = tree / LEDGER
-            # Only LF ends a ledger row; a path may hold other line separators.
-            rows = ledger.read_text().split("\n")
-            ledger.write_text("\n".join(
-                row for row in rows if row.count("\t") < 2 or row.split("\t", 2)[2] not in removed
-            ))
-        elif shrink.returncode:
-            raise CommandError(tree, shrink)
+        run(tree, env, binary, "ledger")
         git(tree, env, "add", "-f", "--", LEDGER)
     if has_objections:
         git(tree, env, "restore", "--", OBJECTIONS)
