@@ -42,16 +42,20 @@ tagged template.
 
 1. Test cases are invocation sites whose resolved runner starts with `it`,
    `test` or `specify`. The runner recognizes globals and supported exports
-   from `vitest`, `@jest/globals`, `node:test` and `@playwright/test`, including
-   aliases the resolver can follow. A recognized `todo` modifier or truthy
-   `todo` runner option excludes the site. Direct member invocations of
-   `each`, `for` and `extend` are factories and are excluded. A parameterized
-   test registration counts once at its invocation site.
+   from `vitest`, `@jest/globals`, `node:test`, `@playwright/test` and `ava`,
+   including aliases the resolver can follow. Hooks, a recognized `todo`
+   modifier and a truthy `todo` runner option exclude the site. Direct member
+   invocations of `each`, `for` and `extend` are factories and are excluded, and
+   so is an AVA `test.macro` declaration. A parameterized test registration,
+   including one that uses an AVA macro, counts once at its invocation site.
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
    assert modules. When the resolver finds no runner, a site also counts
    if its callee is a bare identifier with either prefix, except for the
-   exact names `expect` and `assert`. The judge counts each source position
+   exact names `expect` and `assert`. A call of an AVA assertion method
+   (`is`, `deepEqual`, `throws`, `pass` and the rest) on the first parameter
+   of a test callback also counts, but not on a name destructured from it.
+   The judge counts each source position
    once across the file, including top-level assertions and assertions in
    helpers.
 3. The expectation builders `expect(...)`, `expect.soft(...)` and

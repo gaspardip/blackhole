@@ -71,6 +71,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         let AstKind::AwaitExpression(wait) = node.kind() else {
             continue;
         };
+        // Only a sleep awaited itself: raced through `Promise.race` or `Promise.any` it may be a watchdog, which only the test's intent tells apart.
         let value = resolve(ctx, &wait.argument);
         let sleep = if let Expression::NewExpression(n) = value {
             promise(ctx, n)

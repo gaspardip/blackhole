@@ -25,21 +25,17 @@ fn body_skip<'a>(ctx: &TsCtx<'a>, e: &'a Expression<'a>) -> Option<usize> {
 }
 
 fn node_context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<usize> {
-    use super::values::{member_span, receiver, resolve, symbol};
+    use super::values::{member_span, receiver};
     let (owner, "skip" | "todo") = receiver(ctx, callee)? else {
         return None;
     };
-    let id = resolve(ctx, owner).get_identifier_reference()?;
-    let parameter = super::test_context::callback_parameter(ctx, symbol(ctx, id)?, |site| {
-        site.test() && site.runner.is_node()
-    })?;
-    parameter.pattern.get_binding_identifier()?;
-    Some(
-        callee
-            .get_member_expr()
-            .map_or_else(|| callee.span(), |m| member_span(ctx, m))
-            .start as usize,
-    )
+    super::test_context::context_parameter(ctx, owner, |site| site.test() && site.runner.is_node())
+        .then(|| {
+            callee
+                .get_member_expr()
+                .map_or_else(|| callee.span(), |m| member_span(ctx, m))
+                .start as usize
+        })
 }
 fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
     match super::values::resolve(ctx, value) {
