@@ -1,0 +1,6 @@
+[
+  {"name": "is", "upstream": "https://github.com/sindresorhus/is.git", "fork": "gaspardip/is", "tip": "e9c026c611c1160eaad50da00be4e676b626018f", "limit": 10},
+  {"name": "type-fest", "upstream": "https://github.com/sindresorhus/type-fest.git", "fork": "gaspardip/type-fest", "tip": "fb6bf5f00ee658e1dacc91cb9cd12d5abbbc499f", "limit": 10},
+  {"name": "ky", "upstream": "https://github.com/sindresorhus/ky.git", "fork": "gaspardip/ky", "tip": "3541888878c4d303a8bc2ad61815f4e048f55a5d", "limit": 10},
+  {"name": "zustand", "upstream": "https://github.com/pmndrs/zustand.git", "fork": "gaspardip/zustand", "tip": "5d66d53be80363b94491868b41325ea058fd16bb", "limit": 10}
+]
