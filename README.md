@@ -98,6 +98,17 @@ once and prints the admin command. It reads the check's job log with
 `gh api --allow-escape-sequences`, so it needs gh 2.97 or later; an older gh
 stops it with `unknown flag: --allow-escape-sequences`.
 
+To move an adopted repository to a new release, install that release and run
+`blackhole upgrade` from the checkout. It replaces the three workflows with the
+installed version's, whatever they held, and prints `rewrote the judge
+workflows for <version>`, or `the judge already runs <version>` when nothing
+changed. It leaves `blackhole.toml`, the ledger and the agent hooks alone, and
+refuses a checkout without `blackhole.yml` (exit 2). The pull request that
+carries the upgrade is still judged by the old version, because the judge runs
+the default branch's copy of its workflow, so run `blackhole check` before
+merging to see what a new rule finds. Like any change under `.github/`, the
+upgrade needs a person's approval to merge.
+
 Adoption does not catch these cases:
 
 - Another workflow that runs pull request code with `checks: write` can post a
