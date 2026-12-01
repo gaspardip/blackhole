@@ -54,6 +54,14 @@ reads GitHub through `gh` with GET calls only and checks, in this order:
 Run init signed in as the account your agent uses. It exits 0 when guarded, 1
 when a setting needs fixing and 75 when GitHub cannot be read.
 
+Since December 2, 2026, GitHub blocks `pull_request_target` in public
+repositories unless an Actions event policy allows it. GitHub shows that policy
+only to admins, so for a public repository init prints, before its last line,
+the `gh api` command an admin runs to allow `pull_request_target` for
+`blackhole.yml` alone (Settings, Actions, Policies in the web UI). Without it
+the judge never starts, no `blackhole` check appears and the required check
+blocks every merge.
+
 `blackhole canary` then proves the judge on the real repository. It pushes one
 branch with a commit per forgery (a raised ledger allowance, an edit to
 `blackhole.toml`, an edit to the objections file, a deleted test file, a
@@ -63,7 +71,9 @@ waits up to `--timeout` seconds (default 1200) for the GitHub Actions
 request and deletes the branch even when interrupted, and exits 0 only when the
 check named every forgery. A push GitHub refuses because gh's credential cannot
 change workflows counts as stopped. It exits 1 when a forgery got through and
-75 when no check finished in time.
+75 when no check finished in time. When GitHub refuses to start the judge (a
+run that ends in `startup_failure`, as an event policy causes), it exits 75 at
+once and prints the admin command.
 
 Adoption does not catch these cases:
 

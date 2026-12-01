@@ -12,6 +12,8 @@ use std::{
 use tempfile::{TempDir, tempdir};
 
 const CHECKS: &str = "repos/owner/repo/commits/SHA/check-runs?check_name=blackhole&per_page=100";
+const RUNS: &str =
+    "repos/owner/repo/actions/runs?event=pull_request_target&head_sha=SHA&per_page=100";
 const OPEN_PRS: &str = "repos/owner/repo/pulls?head=owner:blackhole-canary-N&state=open";
 const REF: &str = "repos/owner/repo/git/refs/heads/blackhole-canary-N";
 const REF_LOOKUP: &str = "repos/owner/repo/git/ref/heads/blackhole-canary-N";
@@ -89,6 +91,7 @@ fn adopted_with(prepare: impl FnOnce(&Path)) -> Adopter {
     fake.respond("PATCH", "repos/owner/repo/pulls/12", 200, &[], b"{}");
     fake.respond("GET", OPEN_PRS, 200, &[], br#"[{"number":12}]"#);
     fake.respond("DELETE", REF, 204, &[], b"");
+    fake.respond("GET", RUNS, 200, &[], br#"{"workflow_runs":[]}"#);
     Adopter {
         _dir: dir,
         remote,
@@ -138,12 +141,16 @@ fn finished(adopter: &Adopter, conclusion: &str, log: &str) {
     adopter.fake.respond("GET", LOGS, 200, &[], log.as_bytes());
 }
 
-fn workflow_run(adopter: &Adopter, path: &str, base: &str) {
-    let run = serde_json::json!({
+fn judge_run(path: &str, base: &str) -> serde_json::Value {
+    serde_json::json!({
         "path": path,
         "event": "pull_request_target",
         "pull_requests": [{"number": 12, "base": {"ref": base, "sha": JUDGE_BASE}}]
-    });
+    })
+}
+
+fn workflow_run(adopter: &Adopter, path: &str, base: &str) {
+    let run = judge_run(path, base);
     adopter
         .fake
         .respond("GET", RUN, 200, &[], run.to_string().as_bytes());
@@ -302,6 +309,16 @@ fn a_forgery_the_check_does_not_name_got_through() {
     assert_cleaned(&passing.fake);
 }
 
+// A judge run GitHub refused to start, as an Actions event policy does.
+fn startup_failure(adopter: &Adopter, path: &str) {
+    let mut run = judge_run(path, "main");
+    run["conclusion"] = "startup_failure".into();
+    let runs = serde_json::json!({"workflow_runs": [run]});
+    adopter
+        .fake
+        .respond("GET", RUNS, 200, &[], runs.to_string().as_bytes());
+}
+
 #[test]
 fn no_verdict_in_time_is_a_timeout() {
     let adopter = adopted();
@@ -315,6 +332,39 @@ fn no_verdict_in_time_is_a_timeout() {
     )];
     lines.extend(LINES.iter().map(|line| format!("{line}: no verdict")));
     assert_eq!(out, expect(&lines, &branch));
+    assert_eq!(code, 75);
+}
+
+fn not_started(path: &str) -> (Adopter, String, i32) {
+    let adopter = adopted();
+    adopter
+        .fake
+        .respond("GET", CHECKS, 200, &[], br#"{"check_runs":[]}"#);
+    startup_failure(&adopter, path);
+    let (out, code) = canary(&adopter, &["--timeout", "0"]);
+    (adopter, out, code)
+}
+
+#[test]
+fn a_judge_github_did_not_start_names_the_event_policy() {
+    let (adopter, out, code) = not_started(".github/workflows/blackhole.yml");
+    let branch = assert_cleaned(&adopter.fake);
+    let mut lines = vec![format!(
+        "canary: GitHub did not start the blackhole workflow on pull request #12 (startup_failure). {}",
+        gh::ALLOW_STEP
+    )];
+    lines.extend(LINES.iter().map(|line| format!("{line}: no verdict")));
+    assert_eq!(out, expect(&lines, &branch));
+    assert_eq!(code, 75);
+}
+
+#[test]
+fn another_workflow_that_did_not_start_leaves_the_judge_to_time_out() {
+    let (_adopter, out, code) = not_started(".github/workflows/other.yml");
+    assert!(
+        out.starts_with("canary: no finished blackhole check on "),
+        "{out}"
+    );
     assert_eq!(code, 75);
 }
 
