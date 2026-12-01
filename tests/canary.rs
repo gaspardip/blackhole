@@ -337,9 +337,9 @@ fn no_verdict_in_time_is_a_timeout() {
 
 fn not_started(path: &str) -> (Adopter, String, i32) {
     let adopter = adopted();
-    adopter
-        .fake
-        .respond("GET", CHECKS, 200, &[], br#"{"check_runs":[]}"#);
+    // Another Actions check named blackhole, still running, must not hide the run GitHub never started.
+    let pending = br#"{"check_runs":[{"id":99,"status":"in_progress","conclusion":null,"app":{"id":15368}}]}"#;
+    adopter.fake.respond("GET", CHECKS, 200, &[], pending);
     startup_failure(&adopter, path);
     let (out, code) = canary(&adopter, &["--timeout", "0"]);
     (adopter, out, code)
