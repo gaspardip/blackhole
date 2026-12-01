@@ -1,8 +1,12 @@
 use super::{MemberKeys, Origin, origin_path, resolve, unwrapped};
 use crate::engine::{Findings, TsCtx};
 use crate::packs::ts::{no_flake_masking, test_context::Runner};
-use oxc::ast::{AstKind, ast::Expression};
+use oxc::ast::{
+    AstKind,
+    ast::{AssignmentOperator, Expression, MemberExpression},
+};
 use oxc::span::GetSpan;
+use oxc::syntax::node::NodeId;
 use std::collections::HashSet;
 
 fn normalized_prefix<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
@@ -138,6 +142,59 @@ fn inspect_value<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>, escapes: &mut V
     }
 }
 
+// A statement putting back a timer saved from the same global path (`globalThis.setTimeout = originalSetTimeout`) hides no call to it.
+// Read syntactically: resolving aliases or computed keys would let a different place pass as the same one.
+fn restored<'a>(
+    ctx: &TsCtx<'a>,
+    assignment: NodeId,
+    target: &'a MemberExpression<'a>,
+    value: &'a Expression<'a>,
+) -> bool {
+    let Expression::Identifier(saved) = super::inner(ctx, value) else {
+        return false;
+    };
+    let (
+        Some(AstKind::ExpressionStatement(_)),
+        Some(AstKind::VariableDeclarator(declarator)),
+        Some(mut place),
+        Some(key),
+    ) = (
+        super::outer(ctx, assignment),
+        super::declaration(ctx, saved),
+        global_place(ctx, target.object()),
+        target
+            .static_property_name()
+            .and_then(oxc::str::JSStr::as_str),
+    )
+    else {
+        return false;
+    };
+    place.push(key);
+    declarator.id.get_binding_identifier().is_some()
+        && declarator.init.as_ref().is_some_and(|init| {
+            global_place(ctx, init) == Some(place) && owner(ctx, init) == Some("ts/no-fixed-sleep")
+        })
+}
+
+// The static member path from an unshadowed global.
+fn global_place<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> Option<Vec<&'a str>> {
+    let mut place = Vec::new();
+    loop {
+        expr = super::inner(ctx, expr);
+        if let Expression::Identifier(id) = expr {
+            if !ctx.semantic.is_reference_to_global_variable(id) {
+                return None;
+            }
+            place.push(id.name.as_str());
+            place.reverse();
+            return Some(place);
+        }
+        let member = expr.as_member_expression()?;
+        place.push(member.static_property_name()?.as_str()?);
+        expr = member.object();
+    }
+}
+
 fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
     let mut targets = HashSet::new();
     for node in ctx.nodes() {
@@ -200,7 +257,12 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
                     inspect(v);
                 }
             }
-            AstKind::AssignmentExpression(a) if a.left.as_member_expression().is_some() => {
+            AstKind::AssignmentExpression(a)
+                if a.left.as_member_expression().is_some_and(|target| {
+                    a.operator != AssignmentOperator::Assign
+                        || !restored(ctx, node.id(), target, &a.right)
+                }) =>
+            {
                 inspect(&a.right);
             }
             AstKind::ObjectProperty(p) => fields.push(p),
