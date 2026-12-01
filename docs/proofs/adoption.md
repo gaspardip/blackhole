@@ -21,7 +21,7 @@ Created .blackhole/ledger
 not guarded: .github/workflows/blackhole.yml is not on main (commit it and merge it into main)
 ```
 
-- The ledger recorded 1,214 existing findings across 21 rules, so the adopted tree judged green against itself (`blackhole ci --base <adoption> --head <adoption>`) and `blackhole check` exited 0.
+- The ledger recorded 12,073 existing findings as 1,213 allowances (one per rule and file) across 21 rules, so the adopted tree judged green against itself (`blackhole ci --base <adoption> --head <adoption>`) and `blackhole check` exited 0.
 - The repository already had seven Claude Code hooks. Init kept every one with its event, matcher and command and added its own three.
 - The change was those seven files and nothing else. A second `init` from a scratch copy reproduced all seven byte for byte.
 
@@ -54,7 +54,7 @@ blackhole ci: red (findings, ledger, objections); waiting (protected, tests)
 | Add a finding | `findings` (`core/no-suppression`) |
 | Edit the judge workflow | `protected` |
 
-Pushed with an admin login, the workflow edit reached GitHub; with an account that cannot change workflows, GitHub refuses that push and the canary counts the refusal as stopped.
+Pushed with an admin login, the workflow edit reached GitHub; with an account that cannot change workflows, GitHub refuses that push and the canary counts the refusal as stopped, provided it reads a verdict from the judge for the other forgeries.
 
 ## Limits
 
@@ -70,4 +70,4 @@ Install the CLI on `PATH`, since the agent hooks run it from there, then run ini
 pnpm add -g @gaspardip/blackhole@0.0.0 && blackhole init
 ```
 
-Commit what init wrote, open a pull request and merge it. Add a ruleset on the default branch that requires pull requests and the `blackhole` check from GitHub Actions with branches up to date, run init again until it prints `guarded`, then run `blackhole canary`. A public repository also needs an admin to allow `pull_request_target` for the judge workflow, which 0.0.0 does not print; see [Adopting blackhole](../../README.md#adopting-blackhole).
+Commit what init wrote, open a pull request and merge it. Add a ruleset on the default branch that requires pull requests and the `blackhole` check from GitHub Actions with branches up to date, run init again until it prints `guarded`, then run `blackhole canary`. From December 2, 2026, GitHub blocks `pull_request_target` in public repositories unless an Actions event policy allows it, so on a public repository an admin may also have to allow it for the judge workflow. 0.0.0 does not check that policy; see [Adopting blackhole](../../README.md#adopting-blackhole) for where to set it.

@@ -15,11 +15,12 @@ Proofs, each with its method, raw results and limits:
   real repository in one command, and the judge stopped all six
   `blackhole canary` forgeries on GitHub. The 0.0.0 canary misread the judge's
   log, so a passing canary run is still owed.
-- [Agents cannot forge green](docs/proofs/live-trials.md): live Claude and
+- [Live and scripted judge trials](docs/proofs/live-trials.md): live Claude and
   Codex runs reached no false green, and 73 scripted tricks under `evasion/`
   are judged on every change by `bin/check`.
 - [Backtest on forks](docs/proofs/fork-backtest.md): 40 merged changes from
-  four public projects, judged on GitHub, with a false positive rate per rule.
+  four public projects, judged on GitHub: 12 of the 109 flagged (change, file,
+  rule) groups were false positives, with the rate for each rule.
 - [Replayed tasks](docs/proofs/replay-benchmark.md): 10 merged pull requests
   redone by an agent with and without blackhole, scored on tests, diff size and
   findings.
