@@ -507,6 +507,11 @@ rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-11.t
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/restore-compound-assignment.test.ts:2:27 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-computed-key.test.ts:4:27 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-computed-receiver.test.ts:4:31 ts/no-fixed-sleep cannot read how `originalWait` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-into-other-global.test.ts:2:21 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-result-returned.test.ts:2:46 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/review-await-parenthesized.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-optional.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-promise-callback.test.ts:1:25 ts/no-fixed-sleep
@@ -516,6 +521,7 @@ rules/ts/no-fixed-sleep/reject/timeout-global-alias.test.ts:1:62 ts/no-fixed-sle
 rules/ts/no-fixed-sleep/reject/timeout-global-destructure.test.ts:1:55 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-node-timers.test.ts:1:62 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-restored-inner.test.ts:1:100 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/timeout-stored-elsewhere.test.ts:2:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep
@@ -570,6 +576,7 @@ rules/ts/no-flake-masking/reject/rejects-timeouts-beyond-the-allowlisted-count-0
 rules/ts/no-flake-masking/reject/rejects-timeouts-beyond-the-allowlisted-count-01.ts:2:31 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/rejects-timeouts-outside-the-allowlist-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-flake-masking/reject/rejects-timeouts-outside-the-allowlist-01.ts:1:32 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/restore-set-config.test.ts:2:16 ts/no-flake-masking cannot read how `originalSetConfig` is used here; call it by name
 rules/ts/no-flake-masking/reject/review-options-alias.test.ts:1:18 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/review-spread.test.ts:1:16 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/review-wrapped-key.test.ts:1:21 ts/no-flake-masking
