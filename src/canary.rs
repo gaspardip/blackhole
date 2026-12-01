@@ -367,7 +367,8 @@ impl Run<'_> {
             self.repo,
             "GET",
             &format!("repos/{slug}/actions/jobs/{id}/logs"),
-            &[],
+            // Job logs carry the terminal colors of the steps, and gh 2.97 and newer withhold those unless asked.
+            &["--allow-escape-sequences"],
             &[200],
         )?;
         Ok(Outcome::Judged {

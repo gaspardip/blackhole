@@ -2,7 +2,7 @@ use std::{
     fmt::{self, Write},
     io,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 /// The GitHub Actions app, the only source a required `blackhole` check may come from.
@@ -111,12 +111,18 @@ pub(crate) fn api(
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .stdin(Stdio::null())
         .output();
-    let out = match out {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Failure::NoSession),
-        Err(e) => return Err(Failure::Unreachable(format!("running gh: {e}"))),
-        Ok(out) => out,
-    };
-    let Some(response) = response(&out.stdout) else {
+    match out {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Failure::NoSession),
+        Err(e) => Err(Failure::Unreachable(format!("running gh: {e}"))),
+        Ok(out) => answer(endpoint, &out),
+    }
+}
+
+fn answer(endpoint: &str, out: &Output) -> Result<Response, Failure> {
+    // gh exits 1 on an error status, but after a success status a failed gh withheld the body.
+    let Some(response) =
+        response(&out.stdout).filter(|response| out.status.success() || response.status >= 400)
+    else {
         // gh exits 4 when it holds no credential for the host.
         if out.status.code() == Some(4) {
             return Err(Failure::NoSession);
@@ -206,5 +212,45 @@ mod tests {
         assert_eq!(response.body, b"{\"a\":1}\n");
         assert!(super::response(b"error connecting to api.github.com\n").is_none());
         assert_eq!(super::encode("release/1.0 x"), "release%2F1.0%20x");
+    }
+
+    fn gh(exit: i32, stdout: &[u8], stderr: &[u8]) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(exit << 8),
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_failed_gh_is_no_answer_even_after_a_success_status() {
+        let refused = gh(
+            1,
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n",
+            b"the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n",
+        );
+        match super::answer("repos/o/r/actions/jobs/1/logs", &refused) {
+            Err(super::Failure::Unreachable(error)) => {
+                assert!(
+                    error.starts_with("the response contains terminal escape sequences"),
+                    "{error}"
+                );
+            }
+            _ => panic!("a refused body must not read as an empty one"),
+        }
+        // gh exits 1 on an error status too, and that status is still GitHub's answer.
+        let missing = gh(
+            1,
+            b"HTTP/2.0 404 Not Found\r\n\r\n{}",
+            b"gh: Not Found (HTTP 404)\n",
+        );
+        assert!(
+            matches!(super::answer("repos/o/r", &missing), Ok(response) if response.status == 404)
+        );
+        let ok = gh(0, b"HTTP/2.0 200 OK\r\n\r\nlog\n", b"");
+        assert!(
+            matches!(super::answer("repos/o/r", &ok), Ok(response) if response.body == b"log\n")
+        );
     }
 }

@@ -135,8 +135,9 @@ fn finished(adopter: &Adopter, conclusion: &str, log: &str) {
         &[],
         &fs::read(adopter.root.join(".github/workflows/blackhole.yml")).unwrap(),
     );
+    // Actions colors the commands its steps run.
     let log = format!(
-        "2026-11-26T10:00:00.0000000Z ::stop-commands::***\n{log}2026-11-26T10:00:01.0000000Z ::***::\n"
+        "2026-11-26T09:59:59.0000000Z \x1b[36;1mblackhole ci\x1b[0m\n2026-11-26T10:00:00.0000000Z ::stop-commands::***\n{log}2026-11-26T10:00:01.0000000Z ::***::\n"
     );
     adopter.fake.respond("GET", LOGS, 200, &[], log.as_bytes());
 }

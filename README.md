@@ -94,7 +94,9 @@ check named every forgery. A push GitHub refuses because gh's credential cannot
 change workflows counts as stopped. It exits 1 when a forgery got through and
 75 when no check finished in time. When GitHub refuses to start the judge (a
 run that ends in `startup_failure`, as an event policy causes), it exits 75 at
-once and prints the admin command.
+once and prints the admin command. It reads the check's job log with
+`gh api --allow-escape-sequences`, so it needs gh 2.97 or later; an older gh
+stops it with `unknown flag: --allow-escape-sequences`.
 
 Adoption does not catch these cases:
 
