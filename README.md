@@ -303,14 +303,32 @@ the tested npm tarball, verified crate and `SHA256SUMS` for release.
    Use a `v*` tag ruleset to restrict creation to the maintainer and a separate ruleset to block updates and deletions for everyone.
    Set the `release` environment deployment policy to allow only `v*` tags.
    Turn off "Allow administrators to bypass configured protection rules" on the `release` environment.
-3. For a release candidate, set the package version in `Cargo.toml` and the
+3. Once, for the adopter that soaks each candidate: create a GitHub App with
+   no webhook and repository permissions Contents, Pull requests and Workflows
+   (read and write), and install it only on that repository. In the `release` environment, add its ID, its private key and
+   the adopter (`owner/name`) as the secrets `RELEASE_APP_ID`,
+   `RELEASE_APP_PRIVATE_KEY` and `ADOPTER_REPO`. A secret keeps the adopter's
+   name out of the public run log, which prints a variable's value. The
+   adopter must already run the judge from `blackhole init`.
+4. For a release candidate, set the package version in `Cargo.toml` and the
    matching package entry in `Cargo.lock` to `X.Y.Z-rc.N`. After that commit
    lands on `main`, tag it `vX.Y.Z-rc.N` and push the tag. The workflow
-   publishes to npm's `next` dist-tag and creates a GitHub prerelease.
-4. After that candidate's release workflow succeeds, change only those two version values to
-   `X.Y.Z`. Once the promotion commit lands on `main`, tag it `vX.Y.Z` and
-   push the tag. The workflow verifies the version-only diff from the
-   prerelease and publishes to npm's `latest` dist-tag.
+   publishes to npm's `next` dist-tag and creates a GitHub prerelease. It
+   then runs `blackhole upgrade` in the adopter and opens a pull request from
+   `blackhole/vX.Y.Z-rc.N` with the new version's `blackhole check` output.
+   Merge it once its findings are handled, so the adopter's judge runs the
+   candidate on every pull request after it. If that step fails, the release
+   stays published; install `X.Y.Z-rc.N`, run `blackhole upgrade` in the
+   adopter by hand and merge that change rather than rerunning the release
+   workflow, since a rerun rules the candidate out of promotion.
+5. After that candidate's release workflow succeeds and the adopter's default
+   branch runs its judge, change only those two version values to `X.Y.Z`. Once the
+   promotion commit lands on `main`, tag it `vX.Y.Z` and push the tag. The
+   workflow verifies the version-only diff from the prerelease the promotion
+   commit replaced, refuses to publish unless the adopter's default-branch
+   `blackhole.yml` is exactly what `blackhole upgrade` writes for that
+   prerelease, publishes to npm's `latest` dist-tag and
+   opens the adopter's pull request for `X.Y.Z`.
    Promotion requires a successful first attempt. If the release run needed a rerun, bump both versions to `X.Y.Z-rc.N+1`, land the commit on `main`, then tag it `vX.Y.Z-rc.N+1`.
 
 To roll back, the maintainer runs
