@@ -13,7 +13,7 @@ use oxc::{
     parser::{ParseOptions, Parser},
     semantic::{AstNode, Semantic, SemanticBuilder},
     span::SourceType,
-    syntax::{line_terminator::is_line_terminator, node::NodeId},
+    syntax::{line_terminator::is_line_terminator, node::NodeId, symbol::SymbolFlags},
 };
 use std::{
     cell::{Cell, OnceCell},
@@ -310,6 +310,35 @@ fn diagnostic(error: &OxcDiagnostic) -> (usize, String) {
     (at as usize, error.message.to_string())
 }
 
+// A type alias declared twice is a type checker error (TS2300): the file parses and its JavaScript runs.
+fn semantic_error<'e>(
+    semantic: &Semantic<'_>,
+    errors: &'e [OxcDiagnostic],
+) -> Option<&'e OxcDiagnostic> {
+    if errors.is_empty() {
+        return None;
+    }
+    let scoping = semantic.scoping();
+    // Each later alias declaration, keyed by where it starts, to where the first one starts.
+    let mut redeclared = BTreeMap::new();
+    for id in scoping.symbol_ids() {
+        let declarations = scoping.symbol_redeclarations(id);
+        if declarations
+            .iter()
+            .all(|d| d.flags.difference(SymbolFlags::Ambient) == SymbolFlags::TypeAlias)
+        {
+            let first = scoping.symbol_span(id).start;
+            redeclared.extend(declarations.iter().map(|d| (d.span.start, first)));
+        }
+    }
+    // Oxc's redeclaration diagnostic labels the first declaration, then the later one.
+    errors.iter().find(|error| {
+        !matches!(error.labels.as_slice(), [first, later]
+            if later.offset() != first.offset()
+                && redeclared.get(&later.offset()) == Some(&first.offset()))
+    })
+}
+
 fn parse<'a>(
     arena: &'a Allocator,
     path: &'a str,
@@ -342,7 +371,7 @@ fn parse<'a>(
         .with_build_nodes(true)
         .with_check_syntax_error(true)
         .build(program);
-    if let Some(error) = built.diagnostics.first() {
+    if let Some(error) = semantic_error(&built.semantic, &built.diagnostics) {
         return Err(diagnostic(error));
     }
     Ok(TsCtx {
