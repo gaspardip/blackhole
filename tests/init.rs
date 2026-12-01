@@ -2304,3 +2304,62 @@ fn the_judge_reports_green_only_while_the_base_tip_is_the_judged_one() {
         }
     }
 }
+
+// An adopter on an older release: the judge pins that release and its workflows differ from this one's.
+fn older_judge(root: &Path) {
+    let ours = env!("CARGO_PKG_VERSION");
+    let judge = fs::read_to_string(root.join(WORKFLOW))
+        .unwrap()
+        .replace(ours, "0.0.1");
+    fs::write(root.join(WORKFLOW), judge + "# older template\n").unwrap();
+    fs::write(root.join(REVIEW_WORKFLOW), "# older review workflow\n").unwrap();
+    fs::remove_file(root.join(RERUN_WORKFLOW)).unwrap();
+}
+
+#[test]
+fn upgrade_rewrites_only_the_judge_workflows() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = init(root, true);
+    fs::write(root.join("a.py"), "# noqa\n").unwrap();
+    let adopted = snapshot(root);
+    older_judge(root);
+    let out = cli::run(root, &["upgrade"], 0);
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!(
+            "rewrote the judge workflows for {}\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert_eq!(snapshot(root), adopted);
+    let again = cli::run(root, &["upgrade"], 0);
+    assert_eq!(
+        String::from_utf8(again.stdout).unwrap(),
+        format!("the judge already runs {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(snapshot(root), adopted);
+    fs::remove_file(root.join(RERUN_WORKFLOW)).unwrap();
+    let repaired = cli::run(root, &["upgrade"], 0);
+    assert_eq!(
+        String::from_utf8(repaired.stdout).unwrap(),
+        format!(
+            "rewrote the judge workflows for {}\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert_eq!(snapshot(root), adopted);
+}
+
+#[test]
+fn upgrade_without_a_judge_is_a_usage_error() {
+    let dir = repo();
+    let root = dir.path();
+    let before = snapshot(root);
+    let out = cli::run(root, &["upgrade"], 2);
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "blackhole: .github/workflows/blackhole.yml is missing; run blackhole init to adopt\n"
+    );
+    assert_eq!(snapshot(root), before);
+}

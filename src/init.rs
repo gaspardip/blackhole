@@ -41,11 +41,7 @@ pub fn run(output: &mut impl Write) -> io::Result<u8> {
     let root = crate::files::root()?;
     let _lock = crate::files::lock(&root)?;
     let judge = workflow::content();
-    let workflows = [
-        (workflow::PATH, judge.as_bytes()),
-        (workflow::REVIEW_PATH, workflow::REVIEW.as_bytes()),
-        (workflow::RERUN_PATH, workflow::RERUN.as_bytes()),
-    ];
+    let workflows = workflows(&judge);
     let settings = [
         settings(&root, CLAUDE, "^(Edit|Write|MultiEdit|NotebookEdit)$")?,
         settings(&root, CODEX, "^apply_patch$")?,
@@ -112,6 +108,46 @@ pub fn run(output: &mut impl Write) -> io::Result<u8> {
             Ok(stop.code)
         }
     }
+}
+
+/// Rewrites the judge workflows for the running version, leaving hooks, config and the ledger as they are.
+///
+/// # Errors
+/// A checkout without the judge is a usage error, and filesystem failures pass through.
+pub fn upgrade(output: &mut impl Write) -> io::Result<u8> {
+    let root = crate::files::root()?;
+    let _lock = crate::files::lock(&root)?;
+    let path = workflow::PATH;
+    if crate::files::policy(&root.join(path))?.is_none() {
+        return Err(crate::usage(format!(
+            "{path} is missing; run blackhole init to adopt"
+        )));
+    }
+    let judge = workflow::content();
+    let mut wrote = false;
+    // The new release only knows its own workflows, so each one is replaced rather than compared with an older template.
+    for (file, wanted) in workflows(&judge) {
+        let (dir, name) = parts(file);
+        if crate::policy(crate::enter(&root, dir, false)?, name)?.as_deref() != Some(wanted) {
+            install(&root, file, Some(wanted))?;
+            wrote = true;
+        }
+    }
+    let ours = env!("CARGO_PKG_VERSION");
+    if wrote {
+        writeln!(output, "rewrote the judge workflows for {ours}")?;
+    } else {
+        writeln!(output, "the judge already runs {ours}")?;
+    }
+    Ok(0)
+}
+
+fn workflows(judge: &str) -> [(&'static str, &[u8]); 3] {
+    [
+        (workflow::PATH, judge.as_bytes()),
+        (workflow::REVIEW_PATH, workflow::REVIEW.as_bytes()),
+        (workflow::RERUN_PATH, workflow::RERUN.as_bytes()),
+    ]
 }
 
 fn parts(path: &str) -> (&str, &str) {

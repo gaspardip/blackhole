@@ -17,6 +17,8 @@ struct Args {
 #[derive(Subcommand)]
 enum Action {
     Init,
+    /// Rewrites the judge workflows for this version.
+    Upgrade,
     Hook {
         event: hooks::Event,
     },
@@ -140,6 +142,7 @@ fn main() -> ExitCode {
             State::Waiting => WAITING,
         }),
         Action::Ledger => blackhole_check::regenerate(&mut out).map(u8::from),
+        Action::Upgrade => init::upgrade(&mut out),
     };
     let error = match result {
         Ok(code) => return ExitCode::from(code),
