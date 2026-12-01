@@ -39,6 +39,17 @@ if [ ! -f "$file" ]; then
 fi
 [ ! -f "$file.err" ] || cat "$file.err" >&2
 status=$(cat "$file.exit")
+# gh 2.97 and newer refuse to print a body with terminal escape sequences unless asked to.
+if [ "$status" = 0 ] && sed '1,/^[[:space:]]*$/d' "$file" | grep -q "$(printf '\033')"; then
+  case " $* " in
+    *" --allow-escape-sequences "*) ;;
+    *)
+      case " $* " in *" -i "*) sed '/^[[:space:]]*$/q' "$file" ;; esac
+      echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+      exit 1
+      ;;
+  esac
+fi
 if [ -n "$query" ] && [ "$status" = 0 ]; then
   sed '1,/^[[:space:]]*$/d' "$file" | jq -r "$query" || exit 1
 else
