@@ -1849,3 +1849,55 @@ fn a_judge_pinned_to_another_version_warns_without_changing_the_verdict() {
     assert_eq!(hook(root, "post-edit", &edit("Write", "a.py"), 2), red);
     assert!(hook(root, "stop", &json!({}), 2).starts_with(&red));
 }
+
+fn pin(root: &Path, from: &str, to: &str) {
+    let path = root.join(".github/workflows/blackhole.yml");
+    let text = fs::read_to_string(&path).unwrap().replacen(from, to, 1);
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn only_a_plain_version_on_the_install_line_counts_as_the_pin() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    let ours = env!("CARGO_PKG_VERSION");
+    pin(
+        root,
+        "jobs:",
+        "# 0.0.1 was npm install @gaspardip/blackhole@0.0.1\njobs:",
+    );
+    assert_eq!(check(root, &[], 0), b"");
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{ours}\n"),
+        "@gaspardip/blackhole@1.0.0;touch${IFS}pwned\n",
+    );
+    assert_eq!(check(root, &[], 0), b"");
+    assert_eq!(run(root, &["hook", "stop"], "{}", 0, false).stdout, b"");
+}
+
+#[test]
+fn an_unreadable_pin_warns_without_changing_the_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".github/workflows/blackhole.yml")).unwrap();
+    let warning = String::from_utf8(check(root, &[], 0)).unwrap();
+    assert!(
+        warning.starts_with(
+            "blackhole: cannot read the version .github/workflows/blackhole.yml pins:"
+        ),
+        "{warning}"
+    );
+    assert_eq!(warning.lines().count(), 1);
+    let stop = run(root, &["hook", "stop"], "{}", 0, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stop.stdout).unwrap(),
+        json!({ "systemMessage": warning.trim_end() })
+    );
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    assert_eq!(
+        hook(root, "post-edit", &edit("Write", "a.py"), 0),
+        warning.as_bytes()
+    );
+}

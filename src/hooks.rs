@@ -30,6 +30,14 @@ pub fn run(event: Event) -> ExitCode {
         },
     };
     crate::deadline::activity(|| "judging the hook".into());
+    // Looked up before the check moves the process; a root git cannot find is the check's own error to report.
+    let warning = matches!(event, Event::Stop)
+        .then(|| {
+            crate::files::root()
+                .ok()
+                .and_then(|root| crate::version_warning(&root))
+        })
+        .flatten();
     // Reading the policy moves the process into `.blackhole`, and a retry must resolve the payload from where the agent started.
     let start = std::env::current_dir();
     let (bytes, (text, result)) = match payload {
@@ -56,16 +64,8 @@ pub fn run(event: Event) -> ExitCode {
     let _ = out.write_all(&text);
     let error = match result {
         Ok(false) => {
-            if matches!(event, Event::Stop) {
-                // A green stop hides stderr, so the version warning check printed there goes out again where the person sees it.
-                match crate::files::root().and_then(|root| crate::version_warning(&root)) {
-                    Ok(Some(warning)) => system_message(&warning),
-                    Ok(None) => {}
-                    Err(e) => system_message(&format!(
-                        "blackhole: cannot read the judge's pinned version: {}",
-                        crate::diagnostic_text(&e.to_string())
-                    )),
-                }
+            if let Some(warning) = warning {
+                system_message(&warning);
             }
             return ExitCode::SUCCESS;
         }

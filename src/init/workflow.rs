@@ -5,7 +5,7 @@ pub(crate) const PATH: &str = ".github/workflows/blackhole.yml";
 
 pub(crate) const PACKAGE: &str = "@gaspardip/blackhole";
 
-/// The blackhole version the checkout's judge workflow installs, if it has one.
+/// The plain version the checkout's judge workflow installs, if it pins one.
 pub(crate) fn pinned(root: &Path) -> io::Result<Option<String>> {
     let workflow = match crate::files::policy(&root.join(PATH)) {
         // A `.github` that is a file holds no judge.
@@ -16,10 +16,23 @@ pub(crate) fn pinned(root: &Path) -> io::Result<Option<String>> {
     Ok(workflow.and_then(|bytes| {
         String::from_utf8_lossy(&bytes)
             .lines()
+            .filter(|line| line.trim_start().starts_with("npm install "))
             .find_map(|line| line.rsplit_once(&install))
             .map(|(_, version)| version.to_owned())
-            .filter(|version| !version.is_empty())
+            .filter(|version| plain_version(version))
     }))
+}
+
+// The version is printed inside a shell command for a person to run, so only version characters pass.
+fn plain_version(version: &str) -> bool {
+    let core = version.split(['-', '+']).next().unwrap_or_default();
+    core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
 }
 
 /// The judge workflow for the running version.
