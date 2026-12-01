@@ -209,12 +209,34 @@ pub fn check(paths: &[PathBuf], output: &mut impl Write) -> io::Result<bool> {
     check_paths(&root, &policy, &listing, output)
 }
 
+/// Names the version the checkout's judge installs when it differs from this one, so local checks can be made to match CI.
+pub(crate) fn version_warning(root: &Path) -> Option<String> {
+    let ours = env!("CARGO_PKG_VERSION");
+    let path = init::workflow::PATH;
+    match init::workflow::pinned(root) {
+        Ok(Some(pinned)) if pinned != ours => Some(format!(
+            "blackhole {ours} runs here, but {path} pins {pinned}; run pnpm add -g {}@{pinned} so local checks match CI",
+            init::workflow::PACKAGE
+        )),
+        Ok(_) => None,
+        // The warning is advice, so a pin it cannot read is reported and never changes the verdict.
+        Err(e) => Some(format!(
+            "blackhole: cannot read the version {path} pins: {}",
+            diagnostic_text(&e.to_string())
+        )),
+    }
+}
+
 fn check_paths(
     root: &Path,
     policy: &Policy,
     listing: &files::Listing<'_>,
     output: &mut impl Write,
 ) -> io::Result<bool> {
+    if let Some(warning) = version_warning(root) {
+        // Advice that cannot be written must not turn a verdict into no verdict.
+        let _ = writeln!(output, "{warning}");
+    }
     let scan = scan(root, policy, listing, output)?;
     report_stale(&scan.stale, &scan.actual, output)?;
     Ok(scan.over || !scan.stale.is_empty())

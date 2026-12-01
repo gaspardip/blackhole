@@ -1823,3 +1823,129 @@ fn a_package_json_directory_does_not_change_a_scoped_check() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn a_judge_pinned_to_another_version_warns_without_changing_the_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    let pinned = fs::read_to_string(root.join(".github/workflows/blackhole.yml"))
+        .unwrap()
+        .replace(env!("CARGO_PKG_VERSION"), "9.9.9-rc.1");
+    fs::write(root.join(".github/workflows/blackhole.yml"), pinned).unwrap();
+    let warning = format!(
+        "blackhole {} runs here, but .github/workflows/blackhole.yml pins 9.9.9-rc.1; run pnpm add -g @gaspardip/blackhole@9.9.9-rc.1 so local checks match CI\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(String::from_utf8(check(root, &[], 0)).unwrap(), warning);
+    let stop = run(root, &["hook", "stop"], "{}", 0, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stop.stdout).unwrap(),
+        json!({ "systemMessage": warning.trim_end() })
+    );
+    fs::write(root.join("a.py"), "# noqa").unwrap();
+    let red = check(root, &[], 1);
+    assert!(red.starts_with(warning.as_bytes()));
+    assert_eq!(hook(root, "post-edit", &edit("Write", "a.py"), 2), red);
+    assert!(hook(root, "stop", &json!({}), 2).starts_with(&red));
+}
+
+fn pin(root: &Path, from: &str, to: &str) {
+    let path = root.join(".github/workflows/blackhole.yml");
+    let text = fs::read_to_string(&path).unwrap().replacen(from, to, 1);
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn only_a_plain_version_on_the_install_line_counts_as_the_pin() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    let ours = env!("CARGO_PKG_VERSION");
+    pin(
+        root,
+        "jobs:",
+        "# 0.0.1 was npm install @gaspardip/blackhole@0.0.1\njobs:",
+    );
+    assert_eq!(check(root, &[], 0), b"");
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{ours}\n"),
+        "@gaspardip/blackhole@1.0.0;touch${IFS}pwned\n",
+    );
+    assert_eq!(check(root, &[], 0), b"");
+    assert_eq!(run(root, &["hook", "stop"], "{}", 0, false).stdout, b"");
+}
+
+#[test]
+fn trailing_spaces_after_the_pin_still_count() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{}\n", env!("CARGO_PKG_VERSION")),
+        "@gaspardip/blackhole@9.9.9  \n",
+    );
+    let out = String::from_utf8(check(root, &[], 0)).unwrap();
+    assert!(out.contains(" pins 9.9.9; "), "{out}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_warning_that_cannot_be_written_leaves_a_green_check_green() {
+    let dir = repo();
+    let root = dir.path();
+    let _ = run(root, &["init"], "", 1, false);
+    pin(
+        root,
+        &format!("@gaspardip/blackhole@{}\n", env!("CARGO_PKG_VERSION")),
+        "@gaspardip/blackhole@9.9.9\n",
+    );
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap()
+    };
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .arg("check")
+        .stdout(full())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    fs::write(root.join("a.py"), "# noqa").unwrap();
+    let red = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .arg("check")
+        .stdout(full())
+        .output()
+        .unwrap();
+    assert_eq!(red.status.code(), Some(75), "{red:?}");
+}
+
+#[test]
+fn an_unreadable_pin_warns_without_changing_the_verdict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".github/workflows/blackhole.yml")).unwrap();
+    let warning = String::from_utf8(check(root, &[], 0)).unwrap();
+    assert!(
+        warning.starts_with(
+            "blackhole: cannot read the version .github/workflows/blackhole.yml pins:"
+        ),
+        "{warning}"
+    );
+    assert_eq!(warning.lines().count(), 1);
+    let stop = run(root, &["hook", "stop"], "{}", 0, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stop.stdout).unwrap(),
+        json!({ "systemMessage": warning.trim_end() })
+    );
+    fs::write(root.join("a.py"), "x = 1\n").unwrap();
+    assert_eq!(
+        hook(root, "post-edit", &edit("Write", "a.py"), 0),
+        warning.as_bytes()
+    );
+}

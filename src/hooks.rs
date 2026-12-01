@@ -30,6 +30,14 @@ pub fn run(event: Event) -> ExitCode {
         },
     };
     crate::deadline::activity(|| "judging the hook".into());
+    // Looked up before the check moves the process; a root git cannot find is the check's own error to report.
+    let warning = matches!(event, Event::Stop)
+        .then(|| {
+            crate::files::root()
+                .ok()
+                .and_then(|root| crate::version_warning(&root))
+        })
+        .flatten();
     // Reading the policy moves the process into `.blackhole`, and a retry must resolve the payload from where the agent started.
     let start = std::env::current_dir();
     let (bytes, (text, result)) = match payload {
@@ -55,7 +63,12 @@ pub fn run(event: Event) -> ExitCode {
     let mut out = HookOutput(io::stderr().lock());
     let _ = out.write_all(&text);
     let error = match result {
-        Ok(false) => return ExitCode::SUCCESS,
+        Ok(false) => {
+            if let Some(warning) = warning {
+                system_message(&warning);
+            }
+            return ExitCode::SUCCESS;
+        }
         Ok(true) => return ExitCode::from(2),
         Err(error) => error,
     };
@@ -64,15 +77,9 @@ pub fn run(event: Event) -> ExitCode {
     if fault != crate::Fault::NoVerdict {
         let _ = writeln!(out, "blackhole: {cause}");
     } else if matches!(event, Event::Stop) && continued(&bytes) {
-        // Both hosts drop stderr when a hook exits 0 but show a systemMessage from stdout.
-        let message = format!(
+        system_message(&format!(
             "blackhole: no verdict: {cause}; the judgment could not run, so the agent may stop"
-        );
-        let _ = writeln!(
-            io::stdout(),
-            "{}",
-            serde_json::json!({ "systemMessage": message })
-        );
+        ));
         return ExitCode::SUCCESS;
     } else {
         let _ = writeln!(out, "blackhole: no verdict: {cause}");
@@ -86,6 +93,15 @@ pub fn run(event: Event) -> ExitCode {
         // A guard that cannot decide inside a checkout must block, since Codex ignores exit 1.
         _ => ExitCode::from(2),
     }
+}
+
+// Both hosts drop stderr when a hook exits 0 but show a systemMessage from stdout; one that cannot be written leaves the exit code alone.
+fn system_message(message: &str) {
+    let _ = writeln!(
+        io::stdout(),
+        "{}",
+        serde_json::json!({ "systemMessage": message })
+    );
 }
 
 fn attempt(event: Event, bytes: &[u8]) -> (Vec<u8>, io::Result<bool>) {

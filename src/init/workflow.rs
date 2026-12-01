@@ -1,6 +1,40 @@
 use crate::github::Repo;
+use std::{io, path::Path};
 
 pub(crate) const PATH: &str = ".github/workflows/blackhole.yml";
+
+pub(crate) const PACKAGE: &str = "@gaspardip/blackhole";
+
+/// The plain version the checkout's judge workflow installs, if it pins one.
+pub(crate) fn pinned(root: &Path) -> io::Result<Option<String>> {
+    let workflow = match crate::files::policy(&root.join(PATH)) {
+        // A `.github` that is a file holds no judge.
+        Err(e) if e.kind() == io::ErrorKind::NotADirectory => return Ok(None),
+        read => read?,
+    };
+    let install = format!(" {PACKAGE}@");
+    Ok(workflow.and_then(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("npm install "))
+            .find_map(|line| line.rsplit_once(&install))
+            .map(|(_, version)| version.to_owned())
+            .filter(|version| plain_version(version))
+    }))
+}
+
+// The version is printed inside a shell command for a person to run, so only version characters pass.
+fn plain_version(version: &str) -> bool {
+    let core = version.split(['-', '+']).next().unwrap_or_default();
+    core.split('.').count() == 3
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+}
 
 /// The judge workflow for the running version.
 pub(crate) fn content() -> String {
