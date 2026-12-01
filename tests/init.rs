@@ -1521,7 +1521,7 @@ fn guarded_github(workflow: &[u8]) -> gh::FakeGh {
         "repos/owner/repo",
         200,
         &[],
-        br#"{"default_branch":"main","permissions":{"admin":false,"push":true}}"#,
+        br#"{"default_branch":"main","visibility":"private","permissions":{"admin":false,"push":true}}"#,
     );
     fake.respond("GET", CONTENTS, 200, &[], workflow);
     let dir = repo();
@@ -1609,9 +1609,7 @@ fn the_guard_requires_both_review_workflows_on_the_default_branch() {
     }
 }
 
-#[test]
-fn guarded_repository_reads_as_guarded_and_suggests_the_canary() {
-    let fake = guarded_github(&generated_workflow());
+fn guarded_stdout(fake: &gh::FakeGh, code: i32) -> String {
     let dir = repo();
     let root = dir.path();
     common::git(
@@ -1625,19 +1623,75 @@ fn guarded_repository_reads_as_guarded_and_suggests_the_canary() {
             .arg("init")
             .env("PATH", fake.path()),
         b"",
-        0,
+        code,
         false,
     );
-    let stdout = String::from_utf8(out.stdout).unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn guarded_repository_reads_as_guarded_and_suggests_the_canary() {
+    let fake = guarded_github(&generated_workflow());
+    let stdout = guarded_stdout(&fake, 0);
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines[lines.len() - 1], "guarded");
     assert!(
         lines[lines.len() - 2].contains("blackhole canary"),
         "{stdout}"
     );
+    // GitHub blocks pull_request_target by default only in public repositories.
+    assert!(!stdout.contains("actions/policies"), "{stdout}");
     // Rulesets answered every condition, so the admin-only classic protection was never asked for.
     assert!(!fake.calls().iter().any(|call| call.ends_with(CLASSIC)));
     assert_eq!(fake.calls().len(), 7);
+}
+
+fn with_repository(info: &str) -> gh::FakeGh {
+    let fake = guarded_github(&generated_workflow());
+    let body =
+        format!(r#"{{"default_branch":"main",{info}"permissions":{{"admin":false,"push":true}}}}"#);
+    fake.respond("GET", "repos/owner/repo", 200, &[], body.as_bytes());
+    fake
+}
+
+#[test]
+fn a_public_repository_names_the_event_policy_an_admin_adds() {
+    // `visibility` decides when GitHub sends it, and `private` when it does not.
+    for (info, public) in [
+        (r#""visibility":"public","private":false,"#, true),
+        (r#""private":false,"#, true),
+        (r#""visibility":"internal","private":true,"#, false),
+        (r#""private":true,"#, false),
+    ] {
+        let stdout = guarded_stdout(&with_repository(info), 0);
+        let lines: Vec<_> = stdout.lines().collect();
+        assert_eq!(lines[lines.len() - 1], "guarded");
+        assert!(
+            lines[lines.len() - 2].contains("blackhole canary"),
+            "{stdout}"
+        );
+        assert_eq!(
+            lines[lines.len() - 3] == gh::ALLOW_STEP,
+            public,
+            "{info}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_public_repository_gets_the_event_policy_step_before_it_is_guarded() {
+    let fake = with_repository(r#""visibility":"public","#);
+    fake.respond("GET", CONTENTS, 404, &[], b"");
+    let stdout = guarded_stdout(&fake, 1);
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            gh::ALLOW_STEP,
+            "not guarded: .github/workflows/blackhole.yml is not on main (commit it and merge it into main)",
+        ],
+        "{stdout}"
+    );
 }
 
 enum Canned {

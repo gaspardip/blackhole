@@ -51,8 +51,20 @@ enum Classic {
     Rules(Value),
 }
 
+/// Whether GitHub guards the repository, and the admin step a public repository needs before GitHub starts the judge.
+pub(super) struct Verdict {
+    pub(super) step: Option<String>,
+    pub(super) result: Result<(), Stop>,
+}
+
 /// Reads GitHub for the conditions under which an agent cannot get a change past the judge.
-pub(super) fn verdict(root: &Path, workflows: &[(&str, &[u8])]) -> Result<(), Stop> {
+pub(super) fn verdict(root: &Path, workflows: &[(&str, &[u8])]) -> Verdict {
+    let mut step = None;
+    let result = check(root, workflows, &mut step);
+    Verdict { step, result }
+}
+
+fn check(root: &Path, workflows: &[(&str, &[u8])], step: &mut Option<String>) -> Result<(), Stop> {
     let repo = github::origin(root)
         .map_err(|e| not(format!("cannot read the origin remote ({e})")))?
         .ok_or_else(|| {
@@ -72,6 +84,16 @@ pub(super) fn verdict(root: &Path, workflows: &[(&str, &[u8])]) -> Result<(), St
         )));
     }
     let info = json(&endpoint, &response)?;
+    // GitHub shows the Actions event policy only to admins, and the guard runs as a non-admin, so it names the step instead.
+    // `private` is always present, `visibility` (which also tells internal apart) not on every response.
+    if info["visibility"]
+        .as_str()
+        .map_or(info["private"] == false, |visibility| {
+            visibility == "public"
+        })
+    {
+        *step = Some(super::workflow::allow_step(&repo));
+    }
     let branch = info["default_branch"]
         .as_str()
         .ok_or_else(|| unexpected(&endpoint, &response))?;

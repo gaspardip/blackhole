@@ -100,7 +100,11 @@ pub fn run(output: &mut impl Write) -> io::Result<u8> {
         "The check refreshes on review events on a best-effort basis, and a branch rule requiring one approval of the latest push makes a dismissed approval block the merge natively."
     )?;
     output.write_all(&report)?;
-    match guard::verdict(&root, &workflows) {
+    let verdict = guard::verdict(&root, &workflows);
+    if let Some(step) = verdict.step {
+        writeln!(output, "{step}")?;
+    }
+    match verdict.result {
         Ok(()) => {
             writeln!(
                 output,

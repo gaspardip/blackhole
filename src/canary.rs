@@ -339,6 +339,9 @@ impl Run<'_> {
                     break 'poll (run.clone(), id, base_sha);
                 }
             }
+            if let Some(message) = self.not_started(head, number)? {
+                return Ok(Outcome::Unavailable(message));
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Ok(Outcome::Unavailable(format!(
@@ -372,6 +375,39 @@ impl Run<'_> {
             log: String::from_utf8_lossy(&log.body).into_owned(),
         })
     }
+    // The entry for this canary's pull request, when the workflow run is the judge's.
+    fn judged<'a>(&self, run: &'a Value, number: u64) -> Option<&'a Value> {
+        if run["event"] != "pull_request_target" || run["path"] != WORKFLOW_PATH {
+            return None;
+        }
+        run["pull_requests"]
+            .as_array()?
+            .iter()
+            .find(|pr| pr["number"].as_u64() == Some(number) && pr["base"]["ref"] == self.base)
+    }
+
+    // GitHub records a judge it refused to start, such as one an Actions event policy blocks, as a run that ended in startup_failure.
+    fn not_started(&self, head: &str, number: u64) -> io::Result<Option<String>> {
+        let slug = &self.repo.slug;
+        let endpoint = format!(
+            "repos/{slug}/actions/runs?event=pull_request_target&head_sha={head}&per_page=100"
+        );
+        let runs = json(&call(self.repo, "GET", &endpoint, &[], &[200])?)?;
+        let refused = runs["workflow_runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|run| {
+                run["conclusion"] == "startup_failure" && self.judged(run, number).is_some()
+            });
+        Ok(refused.then(|| {
+            format!(
+                "canary: GitHub did not start the blackhole workflow on pull request #{number} (startup_failure). {}",
+                workflow::allow_step(self.repo)
+            )
+        }))
+    }
+
     fn judge_base(&self, job_id: u64, number: u64) -> io::Result<Option<String>> {
         let slug = &self.repo.slug;
         let job = call(
@@ -394,14 +430,8 @@ impl Run<'_> {
             &[],
             &[200],
         )?)?;
-        if run["event"] != "pull_request_target" || run["path"] != WORKFLOW_PATH {
-            return Ok(None);
-        }
-        Ok(run["pull_requests"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|pr| pr["number"].as_u64() == Some(number) && pr["base"]["ref"] == self.base)
+        Ok(self
+            .judged(&run, number)
             .map(|pr| pr["base"]["sha"].as_str().unwrap_or_default().to_owned()))
     }
 

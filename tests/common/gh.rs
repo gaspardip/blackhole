@@ -6,6 +6,9 @@ use std::{
 };
 use tempfile::{TempDir, tempdir};
 
+/// What init and canary print for owner/repo on github.com when GitHub needs an event policy to start the judge.
+pub const ALLOW_STEP: &str = r#"In a public repository GitHub starts the judge only when an Actions event policy allows pull_request_target for .github/workflows/blackhole.yml; unless one already does, an admin runs: echo '{"name":"blackhole judge","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/blackhole.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}' | gh api --hostname github.com --method POST repos/owner/repo/actions/policies --input -"#;
+
 /// A `gh` on PATH that records every call and answers from canned responses keyed by method and endpoint.
 /// An endpoint registered with `SHA` or `blackhole-canary-N` answers for any commit SHA or canary branch.
 pub struct FakeGh {

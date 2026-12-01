@@ -1,3 +1,5 @@
+use crate::github::Repo;
+
 pub(crate) const PATH: &str = ".github/workflows/blackhole.yml";
 
 /// The judge workflow for the running version.
@@ -5,7 +7,24 @@ pub(crate) fn content() -> String {
     TEMPLATE.replace("@VERSION@", env!("CARGO_PKG_VERSION"))
 }
 
-const TEMPLATE: &str = r#"# Written by blackhole init. It judges every pull request with the base branch's copy of this file.
+/// What GitHub needs before it starts the judge on `pull_request_target` in a public repository, and the command an admin runs for it.
+pub(crate) fn allow_step(repo: &Repo) -> String {
+    let policy = serde_json::json!({
+        "name": "blackhole judge",
+        "enforcement": "active",
+        "conditions": {"workflow_path": {"include": [PATH], "exclude": []}},
+        "rules": [{
+            "type": "restrict_action_events",
+            "parameters": {"allowed_events": ["pull_request_target"]}
+        }]
+    });
+    format!(
+        "In a public repository GitHub starts the judge only when an Actions event policy allows pull_request_target for {PATH}; unless one already does, an admin runs: echo '{policy}' | gh api --hostname {} --method POST repos/{}/actions/policies --input -",
+        repo.host, repo.slug
+    )
+}
+
+const TEMPLATE: &str = r#"# Written by blackhole init. It judges every pull request with the default branch's copy of this file.
 name: blackhole
 
 on:
