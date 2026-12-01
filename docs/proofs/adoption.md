@@ -70,4 +70,4 @@ Install the CLI on `PATH`, since the agent hooks run it from there, then run ini
 pnpm add -g @gaspardip/blackhole@0.0.0 && blackhole init
 ```
 
-Commit what init wrote, open a pull request and merge it. Add a ruleset on the default branch that requires pull requests and the `blackhole` check from GitHub Actions with branches up to date, run init again until it prints `guarded`, then run `blackhole canary`.
+Commit what init wrote, open a pull request and merge it. Add a ruleset on the default branch that requires pull requests and the `blackhole` check from GitHub Actions with branches up to date, run init again until it prints `guarded`, then run `blackhole canary`. A public repository also needs an admin to allow `pull_request_target` for the judge workflow, which 0.0.0 does not print; see [Adopting blackhole](../../README.md#adopting-blackhole).
