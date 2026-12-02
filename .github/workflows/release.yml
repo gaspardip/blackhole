@@ -19,6 +19,7 @@ jobs:
       contents: read
     outputs:
       npm-tag: ${{ steps.tag.outputs.npm-tag }}
+      candidate: ${{ steps.tag.outputs.candidate }}
       notes: ${{ steps.tag.outputs.notes }}
     steps:
       - name: Fetch tag and main history
@@ -32,8 +33,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          npm_tag=$(python3 -I tools/release_tag.py "$GITHUB_REF_NAME")
-          printf 'npm-tag=%s\nnotes=blackhole %s\n' "$npm_tag" "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          python3 -I tools/release_tag.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          printf 'notes=blackhole %s\n' "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
   packaging:
     needs: validate
@@ -65,7 +66,8 @@ jobs:
         with:
           node-version: '24'
           token: ''
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.16.1
       - name: Run scenario suite against the installed Linux x64 binary
@@ -110,6 +112,42 @@ jobs:
       - *download
       - *verify
       - *node
+      - *pnpm
+      # The adopter stays unnamed in this public log, and an unset secret fails only the steps that need it.
+      - name: Name the adopter repository
+        id: adopter
+        continue-on-error: true
+        env:
+          ADOPTER_REPO: ${{ secrets.ADOPTER_REPO }}
+        run: |
+          # Masks match whole strings, and the token action prints the owner and the name on their own.
+          echo "::add-mask::${ADOPTER_REPO}"
+          echo "::add-mask::${ADOPTER_REPO%%/*}"
+          echo "::add-mask::${ADOPTER_REPO#*/}"
+          if [[ ! "${ADOPTER_REPO}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Set the release environment secret ADOPTER_REPO to owner/name."
+            exit 1
+          fi
+          printf 'owner=%s\nname=%s\n' "${ADOPTER_REPO%%/*}" "${ADOPTER_REPO#*/}" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app
+        if: steps.adopter.outcome == 'success'
+        continue-on-error: true
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.adopter.outputs.owner }}
+          repositories: ${{ steps.adopter.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      # The script, not an output that could arrive empty, decides whether this tag needs the gate.
+      - name: Require the adopter to run the candidate's judge
+        env:
+          ADOPTER_REPO: ${{ secrets.ADOPTER_REPO }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          CANDIDATE: ${{ needs.validate.outputs.candidate }}
+        run: python3 -I tools/adopter.py gate "$GITHUB_REF_NAME" "$CANDIDATE" "$RUNNER_TEMP"
       - name: Compare published registry digests
         id: registries
         run: python3 -I tools/release_uploads.py registries dist/*.tgz dist/*.crate dist/SHA256SUMS >> "$GITHUB_OUTPUT"
@@ -133,3 +171,23 @@ jobs:
           NPM_DIST_TAG: ${{ needs.validate.outputs.npm-tag }}
           RELEASE_NOTES: ${{ needs.validate.outputs.notes }}
         run: python3 -I tools/release_uploads.py github dist/*.tgz dist/*.crate dist/SHA256SUMS
+      # A failed bump leaves the release published; the gate stops its promotion until the adopter pins it.
+      - name: Install the released tarball for the adopter
+        id: tool
+        continue-on-error: true
+        run: |
+          tool="${RUNNER_TEMP}/blackhole-bump"
+          mkdir "${tool}"
+          printf '{"private":true}\n' > "${tool}/package.json"
+          pnpm --dir "${tool}" add --offline --ignore-scripts "$PWD"/dist/*.tgz
+          echo "blackhole=${tool}/node_modules/.bin/blackhole" >> "$GITHUB_OUTPUT"
+      # Only this step holds the adopter's token, and it runs nothing but the bump script.
+      - name: Open the adopter upgrade pull request
+        if: steps.tool.outcome == 'success'
+        continue-on-error: true
+        env:
+          ADOPTER_REPO: ${{ secrets.ADOPTER_REPO }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          BLACKHOLE: ${{ steps.tool.outputs.blackhole }}
+        run: python3 -I tools/adopter.py bump "$GITHUB_REF_NAME" "$BLACKHOLE" "$RUNNER_TEMP"

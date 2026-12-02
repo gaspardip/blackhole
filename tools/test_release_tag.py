@@ -7,9 +7,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from test_name_guard import git
-from release_tag import github_candidate_succeeded, verify_tag
+from test_name_guard import git, isolated_env
+from release_tag import Release, github_candidate_succeeded, verify_tag
 
+
+PROMOTED = Release("latest", "v1.2.3-rc.1")
 
 GITHUB_ENV = {
     "GITHUB_API_URL": "https://api.github.test",
@@ -23,6 +25,10 @@ class ReleaseTag(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)
+        # verify_tag's own git calls must not see the developer's config, such as tag.sort.
+        isolated = patch.dict("os.environ", isolated_env(self.repo))
+        isolated.start()
+        self.addCleanup(isolated.stop)
         git(self.repo, "init", "-q", "-b", "main")
         self.version("1.2.3-rc.1")
         self.commit()
@@ -45,13 +51,31 @@ class ReleaseTag(unittest.TestCase):
         git(self.repo, "tag", "v1.2.3")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-    def check(self, tag: str = "v1.2.3", released: bool = True) -> str:
+    def check(self, tag: str = "v1.2.3", released: bool = True) -> Release:
         return verify_tag(self.repo, tag, lambda rc, sha: released and rc == "v1.2.3-rc.1")
 
     def test_final_accepts_only_version_changes(self) -> None:
         self.version("1.2.3")
         self.final()
-        self.assertEqual(self.check(), "latest")
+        self.assertEqual(self.check(), PROMOTED)
+
+    def test_final_names_the_candidate_it_was_promoted_from(self) -> None:
+        self.version("1.2.3-rc.2")
+        self.commit()
+        git(self.repo, "tag", "-a", "v1.2.3-rc.2", "-m", "prerelease")
+        self.version("1.2.3")
+        self.final()
+        self.assertEqual(
+            verify_tag(self.repo, "v1.2.3", lambda rc, sha: True), Release("latest", "v1.2.3-rc.2"),
+        )
+
+    def test_final_rejects_a_candidate_without_its_tag(self) -> None:
+        self.version("1.2.3-rc.2")
+        self.commit()
+        self.version("1.2.3")
+        self.final()
+        with self.assertRaisesRegex(ValueError, "version-only"):
+            verify_tag(self.repo, "v1.2.3", lambda rc, sha: True)
 
     def test_final_rejects_an_extra_line(self) -> None:
         self.version("1.2.3")
@@ -97,7 +121,7 @@ class ReleaseTag(unittest.TestCase):
                 io.BytesIO(json.dumps({"workflow_runs": [run]}).encode()),
                 io.BytesIO(json.dumps(release).encode()),
             ]
-            self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), "latest")
+            self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), PROMOTED)
             request = urlsplit(lookup.call_args_list[0].args[0].full_url)
             self.assertEqual(request.path, "/repos/owner/project/actions/workflows/release.yml/runs")
             query = parse_qs(request.query)
@@ -120,7 +144,7 @@ class ReleaseTag(unittest.TestCase):
                 io.BytesIO(json.dumps({"workflow_runs": [run]}).encode()),
                 io.BytesIO(json.dumps(release).encode()),
             ]
-            self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), "latest")
+            self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), PROMOTED)
             second_page = urlsplit(lookup.call_args_list[offset + 1].args[0].full_url)
             self.assertEqual(parse_qs(second_page.query)["page"], ["2"])
 
@@ -159,7 +183,7 @@ class ReleaseTag(unittest.TestCase):
                     result if isinstance(result, HTTPError) else io.BytesIO(json.dumps(result).encode()),
                 ]
                 if outcome == "latest":
-                    self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), "latest")
+                    self.assertEqual(verify_tag(self.repo, "v1.2.3", github_candidate_succeeded), PROMOTED)
                 else:
                     with self.assertRaisesRegex(ValueError, outcome):
                         verify_tag(self.repo, "v1.2.3", github_candidate_succeeded)
@@ -171,7 +195,7 @@ class ReleaseTag(unittest.TestCase):
 
     def test_matching_rc_tag_selects_next(self) -> None:
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-        self.assertEqual(self.check("v1.2.3-rc.1", released=False), "next")
+        self.assertEqual(self.check("v1.2.3-rc.1", released=False), Release("next", None))
 
     def test_rc_tag_must_match_the_manifest(self) -> None:
         git(self.repo, "tag", "v1.2.3-rc.2")

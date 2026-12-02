@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
+from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
 from urllib.error import HTTPError
@@ -17,7 +18,14 @@ TAG = re.compile(rf"v({NUMBER}\.{NUMBER}\.{NUMBER})(?:-rc\.({NUMBER}))?")
 VERSION_FILES = {"Cargo.toml": "[package]", "Cargo.lock": "[[package]]"}
 
 
-def verify_tag(repo: Path, tag: str, successful_release: Callable[[str, str], bool]) -> str:
+@dataclass(frozen=True)
+class Release:
+    npm_tag: str
+    # The prerelease a final tag was promoted from; the adopter must have run it green.
+    candidate: str | None
+
+
+def verify_tag(repo: Path, tag: str, successful_release: Callable[[str, str], bool]) -> Release:
     def git_bytes(*args: str) -> bytes:
         return subprocess.check_output(["git", *args], cwd=repo)
 
@@ -60,15 +68,23 @@ def verify_tag(repo: Path, tag: str, successful_release: Callable[[str, str], bo
     if manifest["package"]["version"] != tag[1:]:
         raise ValueError("release tag does not match the Cargo version")
     if match.group(2) is not None:
-        return "next"
+        return Release("next", None)
 
-    for rc in git("tag", "--list", f"{tag}-rc.*").splitlines():
-        candidate = TAG.fullmatch(rc)
-        if candidate is None or candidate.group(1) != match.group(1):
-            continue
+    # The candidate is the version the promotion replaced, so an older green rc cannot stand in for it.
+    parent = subprocess.run(
+        ["git", "show", f"{head}^:Cargo.toml"], cwd=repo, capture_output=True, text=True, check=False
+    )
+    rc = f"v{tomllib.loads(parent.stdout)['package']['version']}" if parent.returncode == 0 else ""
+    candidate = TAG.fullmatch(rc)
+    if (
+        candidate is not None
+        and candidate.group(1) == match.group(1)
+        and candidate.group(2) is not None
+        and git("tag", "--list", rc).strip() == rc
+    ):
         base = git("rev-parse", f"refs/tags/{rc}^{{commit}}").strip()
         if ancestor(base, head) and only_version_changes(rc, base, head) and successful_release(rc, base):
-            return "latest"
+            return Release("latest", rc)
     raise ValueError("final tag needs a successfully released candidate ancestor with a version-only diff")
 
 
@@ -109,6 +125,7 @@ def github_candidate_succeeded(tag: str, sha: str) -> bool:
 
 if __name__ == "__main__":
     try:
-        print(verify_tag(Path.cwd(), sys.argv[1], github_candidate_succeeded))
+        release = verify_tag(Path.cwd(), sys.argv[1], github_candidate_succeeded)
+        print(f"npm-tag={release.npm_tag}\ncandidate={release.candidate or ''}")
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"release: {error}")
