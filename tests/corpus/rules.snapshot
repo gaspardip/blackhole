@@ -497,9 +497,25 @@ rules/ts/no-explicit-return-types/reject/reports-implemented-return-annotations-
 rules/ts/no-explicit-return-types/reject/reports-implemented-return-annotations-without-autofixing-10.ts:1:32 ts/no-explicit-return-types
 rules/ts/no-explicit-return-types/reject/visits-nested-implementations-independently-01.ts:1:17 ts/no-explicit-return-types
 rules/ts/no-explicit-return-types/reject/visits-nested-implementations-independently-01.ts:1:44 ts/no-explicit-return-types
+rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:11:33 ts/no-fixed-sleep cannot read how `root[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:12:33 ts/no-fixed-sleep cannot read how `either[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:13:33 ts/no-fixed-sleep cannot read how `holder.root[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:7:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:8:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:10:3 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:11:3 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:5:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:11:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:4:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:6:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:7:1 ts/no-fixed-sleep `Object.defineProperties` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:9:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:4:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:4:1 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-fixed-sleep `Object.defineProperties` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-02.ts:1:1 ts/no-assertionless-tests
@@ -541,6 +557,14 @@ rules/ts/no-fixed-sleep/reject/timeout-restored-inner.test.ts:1:100 ts/no-fixed-
 rules/ts/no-fixed-sleep/reject/timeout-stored-elsewhere.test.ts:2:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:6:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
+rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:4:33 ts/no-fixed-sleep cannot read how `globalThis[['set', 'Timeout'].join('')]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:6:33 ts/no-fixed-sleep cannot read how `root[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:7:2 ts/no-fixed-sleep cannot read how `globalThis[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:7:2 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:7:25 ts/no-fixed-sleep cannot read how `setTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-timer-owner-key.test.ts:4:8 ts/no-fixed-sleep cannot read how `scheduler[getKey()]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-timer-owner-key.test.ts:5:8 ts/no-fixed-sleep cannot read how `Bun[['sl', 'eep'].join('')]` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/unreadable-timer-owner-key.test.ts:6:8 ts/no-fixed-sleep cannot read how `globalThis.scheduler[getKey()]` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep
@@ -876,6 +900,7 @@ rules/ts/no-test-aware-code/reject/typeof-vi.ts:1:5 ts/no-runtime-typeof
 rules/ts/no-test-aware-code/reject/typeof-vi.ts:1:5 ts/no-test-aware-code
 rules/ts/no-test-aware-code/reject/typeof-vitest.ts:1:5 ts/no-runtime-typeof
 rules/ts/no-test-aware-code/reject/typeof-vitest.ts:1:5 ts/no-test-aware-code
+rules/ts/no-test-doubles/reject/Object-defineProperty-dynamic-key.test.ts:1:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-test-doubles/reject/Object-defineProperty-dynamic-key.test.ts:1:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/Reflect-deleteProperty-dynamic-key.test.ts:1:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/Reflect-set-dynamic-key.test.ts:1:1 ts/no-test-doubles
@@ -886,6 +911,7 @@ rules/ts/no-test-doubles/reject/awaited-environment.fixture.ts:1:45 ts/no-test-d
 rules/ts/no-test-doubles/reject/b-module-require-guard.ts:1:35 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/default-pattern-mock.test.ts:1:39 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/delete-unreadable-global.test.ts:1:1 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/delete-unreadable-global.test.ts:1:8 ts/no-fixed-sleep cannot read how `globalThis[getKey()]` is used here; call it by name
 rules/ts/no-test-doubles/reject/detects-handwritten-bindings-passed-to-proven-hono-applications-01.fixture.tsx:1:58 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/detects-handwritten-bindings-passed-to-proven-hono-applications-02.fixture.tsx:1:101 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/detects-handwritten-bindings-passed-to-proven-hono-applications-03.fixture.tsx:1:137 ts/no-test-doubles
@@ -1267,9 +1293,12 @@ rules/ts/no-test-doubles/reject/reports-a-reused-sdk-transport-once-01.fixture.t
 rules/ts/no-test-doubles/reject/reports-a-typed-native-fetch-replacement-once-when-reused-as-sdk-transport-01.fixture.tsx:1:70 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/rest-pattern-mock.test.ts:1:40 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/review-comma.test.ts:1:1 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/review-computed-owner.test.ts:1:1 ts/no-fixed-sleep cannot read how `globalThis[unknown()]` is used here; call it by name
 rules/ts/no-test-doubles/reject/review-computed-owner.test.ts:1:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/review-globalthis.test.ts:1:1 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/upstream-accept-allows-real-implementations-and-observation-09.fixture.tsx:1:26 ts/no-fixed-sleep cannot read how `globalThis[key]` is used here; call it by name
 rules/ts/no-test-doubles/reject/upstream-accept-allows-real-implementations-and-observation-09.fixture.tsx:1:26 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/upstream-accept-allows-real-implementations-and-observation-10.fixture.tsx:1:1 ts/no-fixed-sleep cannot read how `globalThis[`custom${suffix}`]` is used here; call it by name
 rules/ts/no-test-doubles/reject/upstream-accept-allows-real-implementations-and-observation-10.fixture.tsx:1:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/upstream-accept-allows-real-or-unrelated-reader-and-observer-behavior-13.fixture.tsx:1:32 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/wrapped-route.test.ts:1:97 ts/no-test-doubles

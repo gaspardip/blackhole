@@ -1,11 +1,15 @@
 use super::{MemberKeys, Origin, origin_path, resolve, unwrapped};
 use crate::engine::{Findings, TsCtx};
-use crate::packs::ts::{no_flake_masking, test_context::Runner};
-use oxc::ast::{
-    AstKind,
-    ast::{AssignmentOperator, Expression, MemberExpression},
+use crate::packs::ts::{
+    no_fixed_sleep::{self, SleepApi, sleep_api},
+    no_flake_masking,
+    test_context::Runner,
 };
-use oxc::span::GetSpan;
+use oxc::ast::{
+    AstKind, MemberExpressionKind,
+    ast::{AssignmentOperator, ComputedMemberExpression, Expression, MemberExpression},
+};
+use oxc::span::{GetSpan, Span};
 use oxc::syntax::node::NodeId;
 use std::collections::HashSet;
 
@@ -55,6 +59,29 @@ pub(super) struct Escape {
     message: String,
 }
 
+impl Escape {
+    fn new(ctx: &TsCtx<'_>, rule: &'static str, span: Span) -> Self {
+        Self::described(ctx, rule, span, |name| {
+            format!("cannot read how `{name}` is used here; call it by name")
+        })
+    }
+
+    fn described(
+        ctx: &TsCtx<'_>,
+        rule: &'static str,
+        span: Span,
+        message: impl FnOnce(&str) -> String,
+    ) -> Self {
+        let name = span.source_text(ctx.text);
+        ctx.record_string_work(name.len());
+        Self {
+            rule,
+            start: span.start as usize,
+            message: message(name),
+        }
+    }
+}
+
 fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str> {
     if super::super::strict_msw::tracked(ctx, value) {
         return Some("ts/strict-msw");
@@ -75,14 +102,8 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     if mock_value(origin, &path) {
         return Some("ts/no-test-doubles");
     }
-    if matches!(
-        (origin, path.as_slice()),
-        (
-            Origin::Module | Origin::Required,
-            ["node:timers/promises" | "timers/promises", "setTimeout"]
-        )
-    ) {
-        return Some("ts/no-fixed-sleep");
+    if origin != Origin::Global && sleep_api(origin, &path) == Some(SleepApi::PromisedTimeout) {
+        return Some(no_fixed_sleep::RULE.id);
     }
     let runner = Runner::from_path(ctx, origin, &path)?;
     let names = runner.short();
@@ -96,10 +117,7 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     if no_flake_masking::api(&runner).is_some() {
         return Some(no_flake_masking::RULE.id);
     }
-    match names? {
-        ["Bun", "sleep"] | ["scheduler", "wait"] | ["setTimeout"] => Some("ts/no-fixed-sleep"),
-        _ => None,
-    }
+    sleep_api(Origin::Global, names?).map(|_| no_fixed_sleep::RULE.id)
 }
 
 fn inspect_value<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>, escapes: &mut Vec<Escape>) {
@@ -131,13 +149,7 @@ fn inspect_value<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>, escapes: &mut V
             let span = value
                 .get_member_expr()
                 .map_or_else(|| value.span(), |m| super::member_span(ctx, m));
-            let name = span.source_text(ctx.text);
-            ctx.record_string_work(name.len());
-            escapes.push(Escape {
-                rule,
-                start: span.start as usize,
-                message: format!("cannot read how `{name}` is used here; call it by name"),
-            });
+            escapes.push(Escape::new(ctx, rule, span));
         }
     }
 }
@@ -195,6 +207,64 @@ fn global_place<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> Option<Vec
     }
 }
 
+// The callee of a call that defines a timer place on the global object.
+fn defined_timer<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> Option<Span> {
+    let (callee, target) = super::site_target(ctx, node)?;
+    let many = match target.global_path()? {
+        ["Object" | "Reflect", "defineProperty"] => false,
+        ["Object", "defineProperties"] => true,
+        _ => return None,
+    };
+    let call = target.expand(ctx, false);
+    let object = call.arg(0)?;
+    let key_or_descriptors = call.arg(1)?;
+    // A key that resolves to a literal other than a string names no timer.
+    let reaches = |key: Option<&str>, expr: Option<&'a Expression<'a>>| {
+        (key.is_some() || !expr.is_some_and(|e| resolve(ctx, e).is_literal()))
+            && no_fixed_sleep::may_reach_global_sleep(ctx, object, key)
+    };
+    let defines = if many {
+        super::any_property(ctx, key_or_descriptors, |p| {
+            reaches(super::key(ctx, &p.key), p.key.as_expression())
+        })
+    } else {
+        reaches(
+            super::literal(ctx, key_or_descriptors),
+            Some(key_or_descriptors),
+        )
+    };
+    defines.then(|| callee.span())
+}
+
+fn unreadable_global_key<'a>(ctx: &TsCtx<'a>, member: &'a ComputedMemberExpression<'a>) -> bool {
+    MemberKeys(ctx)
+        .read_kind(MemberExpressionKind::Computed(member))
+        .is_none()
+        && !resolve(ctx, &member.expression).is_literal()
+        && no_fixed_sleep::may_reach_global_sleep(ctx, &member.object, None)
+}
+
+// Timer places on the global object that a test reaches in ways the sleep rule cannot follow.
+fn hidden_timers(ctx: &TsCtx<'_>) -> Vec<Escape> {
+    if !super::super::test_context::test_file(ctx) {
+        return Vec::new();
+    }
+    let rule = no_fixed_sleep::RULE.id;
+    ctx.nodes()
+        .filter_map(|node| match node.kind() {
+            kind @ AstKind::CallExpression(_) => defined_timer(ctx, kind).map(|span| {
+                Escape::described(ctx, rule, span, |name| {
+                    format!("`{name}` may redefine a global timer here, which hides later sleeps; leave the timers as they are")
+                })
+            }),
+            AstKind::ComputedMemberExpression(m) if unreadable_global_key(ctx, m) => {
+                Some(Escape::new(ctx, rule, m.span))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
     let mut targets = HashSet::new();
     for node in ctx.nodes() {
@@ -202,7 +272,7 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
             targets.extend(ctx.counted(site.call.intrinsic_targets.iter().copied()));
         }
     }
-    let mut escapes = Vec::new();
+    let mut escapes = hidden_timers(ctx);
     let mut inspect = |value| inspect_value(ctx, value, &mut escapes);
     let mut fields = Vec::new();
     let mut projections = HashSet::new();
