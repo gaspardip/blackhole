@@ -281,7 +281,13 @@ fn may_rebind_global_object(ctx: &TsCtx<'_>) -> bool {
             Some(AstKind::TSTypeQuery(_) | AstKind::TSQualifiedName(_)) => false,
             Some(kind) if let Some(member) = kind.as_member_expression_kind() => {
                 !matches!(super::member_object(member).get_inner_expression(), Expression::Identifier(object) if object.span == id.span)
-                    || MemberKeys(ctx).read_kind(member).is_none_or(|key| {
+                    || match member {
+                        // Only a literal or a const binding of one, since a property key can be reassigned.
+                        MemberExpressionKind::Computed(m) => super::member_values::selector_key(ctx, &m.expression),
+                        m => m.static_property_name(),
+                    }
+                    .and_then(oxc::str::JSStr::as_str)
+                    .is_none_or(|key| {
                         super::global_object(key) || matches!(key, "valueOf" | "__defineGetter__" | "__defineSetter__")
                     })
             }
