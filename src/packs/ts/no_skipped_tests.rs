@@ -30,6 +30,7 @@ fn node_context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<
         return None;
     };
     super::test_context::context_parameter(ctx, owner, |site| site.test() && site.runner.is_node())
+        .is_some()
         .then(|| {
             callee
                 .get_member_expr()

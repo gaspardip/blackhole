@@ -12,7 +12,7 @@ use oxc::ast::{
     },
 };
 use oxc::span::GetSpan;
-use oxc::syntax::{node::NodeId, operator::BinaryOperator};
+use oxc::syntax::{node::NodeId, operator::BinaryOperator, symbol::SymbolId};
 
 pub(super) fn test_file(ctx: &TsCtx<'_>) -> bool {
     ctx.record_string_work(ctx.path.len());
@@ -742,13 +742,13 @@ pub(super) fn context_parameter<'a>(
     ctx: &TsCtx<'a>,
     owner: &'a Expression<'a>,
     accepts: impl Fn(CallbackSite<'a>) -> bool,
-) -> bool {
+) -> Option<SymbolId> {
     use super::values::{resolve, symbol};
-    resolve(ctx, owner)
-        .get_identifier_reference()
-        .and_then(|id| symbol(ctx, id))
-        .and_then(|id| callback_parameter(ctx, id, accepts))
-        .is_some_and(|parameter| parameter.pattern.get_binding_identifier().is_some())
+    let id = symbol(ctx, resolve(ctx, owner).get_identifier_reference()?)?;
+    callback_parameter(ctx, id, accepts)?
+        .pattern
+        .get_binding_identifier()
+        .map(|_| id)
 }
 
 pub(super) fn callback_parameter<'a>(
