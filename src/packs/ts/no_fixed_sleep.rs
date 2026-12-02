@@ -13,6 +13,44 @@ pub(crate) const RULE: Rule = Rule {
     fix: "With fake timers, advance them (for example, await vi.advanceTimersByTimeAsync(ms)) instead of scheduling a timeout in the test. Otherwise, await a signal from the code under test.",
     run: Run::Ts(check),
 };
+#[derive(PartialEq, Eq)]
+pub(super) enum SleepApi {
+    CallbackTimeout,
+    PromisedTimeout,
+    Direct,
+}
+
+const GLOBAL_SLEEPS: [&[&str]; 3] = [&["setTimeout"], &["scheduler", "wait"], &["Bun", "sleep"]];
+
+pub(super) fn sleep_api(origin: Origin, path: &[&str]) -> Option<SleepApi> {
+    match (origin, path) {
+        (_, ["setTimeout"]) => Some(SleepApi::CallbackTimeout),
+        (_, ["node:timers/promises" | "timers/promises", "setTimeout"]) => {
+            Some(SleepApi::PromisedTimeout)
+        }
+        (Origin::Global, _) if GLOBAL_SLEEPS.contains(&path) => Some(SleepApi::Direct),
+        _ => None,
+    }
+}
+
+// Whether `object[key]` may be a global sleep or an object on the way to one; `None` is a key the
+// resolver cannot read.
+pub(super) fn may_reach_global_sleep<'a>(
+    ctx: &TsCtx<'a>,
+    object: &'a Expression<'a>,
+    key: Option<&str>,
+) -> bool {
+    any_assigned_path(ctx, object, |origin, owner| {
+        origin == Origin::Global
+            && GLOBAL_SLEEPS.iter().any(|sleep| {
+                sleep.starts_with(owner)
+                    && sleep
+                        .get(owner.len())
+                        .is_some_and(|next| key.is_none_or(|key| *next == key))
+            })
+    })
+}
+
 fn promise<'a>(ctx: &TsCtx<'a>, n: &'a NewExpression<'a>) -> bool {
     use super::values::{path, symbol};
     if path(ctx, &n.callee).as_deref() != Some(&["Promise"]) {
@@ -43,7 +81,9 @@ fn promise<'a>(ctx: &TsCtx<'a>, n: &'a NewExpression<'a>) -> bool {
         return false;
     };
     let timer = invoked(ctx, effect);
-    if !any_assigned_path(ctx, timer.callee, |_, path| path == ["setTimeout"]) {
+    if !any_assigned_path(ctx, timer.callee, |origin, path| {
+        sleep_api(origin, path) == Some(SleepApi::CallbackTimeout)
+    }) {
         return false;
     }
     let Some(arg) = timer.arg(0).map(|e| resolve(ctx, e)) else {
@@ -79,12 +119,8 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
             call_expr(value).is_some_and(|call| {
                 any_assigned_path(ctx, invoked(ctx, call).callee, |origin, path| {
                     matches!(
-                        (origin, path),
-                        (Origin::Global, ["scheduler", "wait"] | ["Bun", "sleep"])
-                            | (
-                                _,
-                                ["node:timers/promises" | "timers/promises", "setTimeout"]
-                            )
+                        sleep_api(origin, path),
+                        Some(SleepApi::Direct | SleepApi::PromisedTimeout)
                     )
                 })
             })
