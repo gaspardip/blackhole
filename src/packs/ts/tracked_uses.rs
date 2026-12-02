@@ -7,7 +7,9 @@ use crate::packs::ts::{
 };
 use oxc::ast::{
     AstKind, MemberExpressionKind,
-    ast::{AssignmentOperator, ComputedMemberExpression, Expression, MemberExpression},
+    ast::{
+        AssignmentOperator, ComputedMemberExpression, Expression, MemberExpression, UnaryOperator,
+    },
 };
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::node::NodeId;
@@ -265,6 +267,35 @@ fn hidden_timers(ctx: &TsCtx<'_>) -> Vec<Escape> {
         .collect()
 }
 
+// A restore only reaches the built-in global object when no use of its names can point them elsewhere.
+fn may_rebind_global_object(ctx: &TsCtx<'_>) -> bool {
+    ctx.nodes().any(|node| {
+        let AstKind::IdentifierReference(id) = node.kind() else {
+            return false;
+        };
+        if !super::global_object(id.name.as_str()) || !ctx.semantic.is_reference_to_global_variable(id) {
+            return false;
+        }
+        match super::outer(ctx, node.id()) {
+            Some(AstKind::UnaryExpression(u)) if u.operator == UnaryOperator::Typeof => false,
+            Some(AstKind::TSTypeQuery(_) | AstKind::TSQualifiedName(_)) => false,
+            Some(kind) if let Some(member) = kind.as_member_expression_kind() => {
+                !matches!(super::member_object(member).get_inner_expression(), Expression::Identifier(object) if object.span == id.span)
+                    || match member {
+                        // Only a literal or a const binding of one, since a property key can be reassigned.
+                        MemberExpressionKind::Computed(m) => super::member_values::selector_key(ctx, &m.expression),
+                        m => m.static_property_name(),
+                    }
+                    .and_then(oxc::str::JSStr::as_str)
+                    .is_none_or(|key| {
+                        super::global_object(key) || matches!(key, "valueOf" | "__defineGetter__" | "__defineSetter__")
+                    })
+            }
+            _ => true,
+        }
+    })
+}
+
 fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
     let mut targets = HashSet::new();
     for node in ctx.nodes() {
@@ -273,6 +304,8 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
         }
     }
     let mut escapes = hidden_timers(ctx);
+    let rebound = std::cell::OnceCell::new();
+    let rebound = || *rebound.get_or_init(|| may_rebind_global_object(ctx));
     let mut inspect = |value| inspect_value(ctx, value, &mut escapes);
     let mut fields = Vec::new();
     let mut projections = HashSet::new();
@@ -331,6 +364,7 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
                 if a.left.as_member_expression().is_some_and(|target| {
                     a.operator != AssignmentOperator::Assign
                         || !restored(ctx, node.id(), target, &a.right)
+                        || rebound()
                 }) =>
             {
                 inspect(&a.right);
