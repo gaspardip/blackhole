@@ -810,13 +810,7 @@ pub(super) fn origin_path<'a>(
             return None;
         };
         if ctx.semantic.is_reference_to_global_variable(id) {
-            let name = id.name.as_str();
-            if !(name.len() <= "globalThis".len()
-                && ctx.take_string_work(name.len())
-                && global_object(name))
-            {
-                parts.push(name);
-            }
+            parts.push(id.name.as_str());
             break;
         }
         let decl = ctx.semantic.symbol_declaration(symbol(ctx, id)?);
@@ -837,6 +831,18 @@ pub(super) fn origin_path<'a>(
         break;
     }
     parts.reverse();
+    if origin == Origin::Global {
+        // `window.self` and `globalThis.globalThis` are the global object too.
+        let roots = parts
+            .iter()
+            .take_while(|part| {
+                part.len() <= "globalThis".len()
+                    && ctx.take_string_work(part.len())
+                    && global_object(part)
+            })
+            .count();
+        parts.drain(..roots);
+    }
     if matches!(
         parts.as_slice(),
         ["node:timers" | "timers", "setTimeout" | "setInterval"]
