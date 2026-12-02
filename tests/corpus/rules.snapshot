@@ -516,6 +516,9 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-fi
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-02.ts:1:1 ts/no-assertionless-tests
