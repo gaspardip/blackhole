@@ -14,12 +14,13 @@ fn literal(ctx: &TsCtx<'_>, e: &Expression<'_>) -> bool {
     let e = super::values::unwrapped(ctx, e);
     e.is_literal() || matches!(e,Expression::TemplateLiteral(t) if t.expressions.is_empty())
 }
+// Verdicts follow binding aliases only: a field read sees whatever the code under test left there.
 fn same<'a>(ctx: &TsCtx<'a>, a: &'a Expression<'a>, b: &'a Expression<'a>) -> bool {
-    use super::values::{resolve, same_key, same_string_bytes, symbol, unwrapped};
+    use super::values::{binding_value, same_key, same_string_bytes, symbol, unwrapped};
     let (a, b) = (unwrapped(ctx, a), unwrapped(ctx, b));
     match (a, b) {
         (Expression::Identifier(_), Expression::Identifier(_)) => {
-            let (a, b) = (resolve(ctx, a), resolve(ctx, b));
+            let (a, b) = (binding_value(ctx, a), binding_value(ctx, b));
             match (a, b) {
                 (Expression::Identifier(x), Expression::Identifier(y)) => {
                     match (symbol(ctx, x), symbol(ctx, y)) {
@@ -53,7 +54,7 @@ fn tautology<'a>(
     call: &super::values::Invocation<'a>,
     parts: super::test_context::Runner<'a>,
 ) -> bool {
-    use super::values::{call_expr, invoked, receiver, resolve};
+    use super::values::{binding_value, call_expr, invoked, receiver, resolve};
     let first = call.arg(0);
     if parts == ["assert"] {
         return first.is_some_and(|arg| literal(ctx, arg));
@@ -77,11 +78,11 @@ fn tautology<'a>(
         super::test_context::runner(ctx, &expect).short(),
         Some(["expect"] | ["expect", "soft"])
     ) && expect.arg(0).is_some_and(|subject| {
-        literal(ctx, resolve(ctx, subject))
+        literal(ctx, binding_value(ctx, subject))
             && call.unreadable_args.is_none()
             && ctx
                 .counted(call.args.iter())
-                .all(|arg| arg.is_some_and(|value| literal(ctx, resolve(ctx, value))))
+                .all(|arg| arg.is_some_and(|value| literal(ctx, binding_value(ctx, value))))
             || first.is_some_and(|arg| same(ctx, subject, arg))
     })
 }
