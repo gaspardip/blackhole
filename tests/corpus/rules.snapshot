@@ -507,11 +507,13 @@ rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:11:3 ts/no-asser
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:11:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:4:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:5:25 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:6:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:7:1 ts/no-fixed-sleep `Object.defineProperties` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:9:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:4:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:4:1 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:5:25 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-fixed-sleep `Object.defineProperties` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
@@ -519,6 +521,15 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-te
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/rebound-global-before-restore.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-by-define.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-by-unreadable-assign.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-in-for-of.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-through-cast.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-through-define-getter.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-through-helper.test.ts:11:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-through-member.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/rebound-global-through-value-of.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-02.ts:1:1 ts/no-assertionless-tests

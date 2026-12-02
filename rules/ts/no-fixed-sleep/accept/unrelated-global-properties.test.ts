@@ -1,7 +1,5 @@
 import { expect, test, vi } from 'vitest';
 
-const saved = globalThis.setTimeout;
-globalThis.setTimeout = saved;
 const key = 'unrelated';
 globalThis[key] = 1;
 Object.defineProperty(globalThis, key, { value: 2 });
