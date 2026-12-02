@@ -358,6 +358,13 @@ rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:4:14 ts/n
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:8:16 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:4:17 ts/no-skipped-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:11:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:15:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:18:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:21:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:26:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:4:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:7:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant-assert.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/curried.ts:1:1 ts/no-assertionless-tests
@@ -491,6 +498,7 @@ rules/ts/no-explicit-return-types/reject/reports-implemented-return-annotations-
 rules/ts/no-explicit-return-types/reject/visits-nested-implementations-independently-01.ts:1:17 ts/no-explicit-return-types
 rules/ts/no-explicit-return-types/reject/visits-nested-implementations-independently-01.ts:1:44 ts/no-explicit-return-types
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:10:3 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:11:3 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-01.ts:1:25 ts/no-fixed-sleep
@@ -532,6 +540,7 @@ rules/ts/no-fixed-sleep/reject/timeout-node-timers.test.ts:1:62 ts/no-fixed-slee
 rules/ts/no-fixed-sleep/reject/timeout-restored-inner.test.ts:1:100 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-stored-elsewhere.test.ts:2:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:5:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:6:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep

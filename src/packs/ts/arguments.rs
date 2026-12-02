@@ -21,6 +21,7 @@ pub(super) struct ExpandedArguments<'a> {
     pub(super) values: Vec<Option<&'a Expression<'a>>>,
     pub(super) unreadable: Option<Span>,
     pub(super) positional: usize,
+    pub(super) written: usize,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub(super) struct Arguments<'a> {
     emitted: usize,
     unreadable: Option<Span>,
     first_spread: Option<usize>,
+    first_borrowed: Option<usize>,
 }
 impl<'a> Arguments<'a> {
     pub(super) fn prepend(&mut self, args: &'a [Argument<'a>]) {
@@ -56,10 +58,15 @@ impl<'a> Arguments<'a> {
         args.pending.push(Part::Value(None, Spelling::Positional));
         args
     }
-    pub(super) fn array(value: Option<&'a Expression<'a>>) -> Self {
+    // `.apply(this, list)`: the next operand becomes the whole argument list.
+    pub(super) fn applied(&mut self, ctx: &TsCtx<'a>) -> Self {
         let mut args = Self::default();
-        if let Some(value) = value {
+        if let Some(value) = self.next_expression(ctx) {
             args.pending.push(Part::Array(value, Spelling::Positional));
+        }
+        // A list read out of a named array keeps that array's later writes.
+        if self.first_borrowed.is_some() {
+            args.first_borrowed = Some(0);
         }
         args
     }
@@ -91,6 +98,9 @@ impl<'a> Arguments<'a> {
                         self.pending.clear();
                         return None;
                     };
+                    if !matches!(e.get_inner_expression(), Expression::ArrayExpression(_)) {
+                        self.first_borrowed.get_or_insert(self.emitted);
+                    }
                     let id = array.span.start;
                     if self.done.contains(&id) {
                         continue;
@@ -133,10 +143,14 @@ impl<'a> Arguments<'a> {
             values.push(value.0);
         }
         let positional = self.first_spread.map_or(values.len(), |i| i - start);
+        let written = self
+            .first_borrowed
+            .map_or(values.len(), |i| i.saturating_sub(start));
         ExpandedArguments {
             values,
             unreadable: self.unreadable,
             positional,
+            written,
         }
     }
 }

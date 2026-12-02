@@ -1,7 +1,7 @@
 use super::test_context::{callback_body, callback_kind, context_parameter};
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
-use oxc::{ast::ast::Expression, span::GetSpan};
-use std::collections::{BTreeMap, BTreeSet};
+use oxc::{ast::ast::Expression, span::GetSpan, syntax::symbol::SymbolId};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-assertionless-tests",
     family: Family::Tests,
@@ -49,6 +49,13 @@ fn same<'a>(ctx: &TsCtx<'a>, a: &'a Expression<'a>, b: &'a Expression<'a>) -> bo
         _ => false,
     }
 }
+// node:assert's verdicts, shared by AVA's `t.<method>` of the same shape.
+fn constant_arg<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bool {
+    matches!(call.written(), [Some(arg), ..] if literal(ctx, arg))
+}
+fn same_args<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bool {
+    matches!(call.written(), [Some(a), Some(b), ..] if same(ctx, a, b))
+}
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
@@ -57,10 +64,10 @@ fn tautology<'a>(
     use super::values::{binding_value, call_expr, invoked, receiver, resolve};
     let first = call.arg(0);
     if parts == ["assert"] {
-        return first.is_some_and(|arg| literal(ctx, arg));
+        return constant_arg(ctx, call);
     }
     if parts.first() == Some(&"assert") {
-        return first.zip(call.arg(1)).is_some_and(|(a, b)| same(ctx, a, b));
+        return same_args(ctx, call);
     }
     let Some((object, _)) = receiver(ctx, call.callee) else {
         return false;
@@ -86,6 +93,9 @@ fn tautology<'a>(
             || first.is_some_and(|arg| same(ctx, subject, arg))
     })
 }
+type Finding = (usize, Option<&'static str>);
+const UNPLANNED_PASS: &str =
+    "`t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced";
 const AVA_ASSERTIONS: &[&str] = &[
     "pass",
     "fail",
@@ -109,16 +119,72 @@ const AVA_ASSERTIONS: &[&str] = &[
 ];
 
 // AVA hands each test its assertions as the callback's first parameter (`t.is(...)`).
-fn context_assertion<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> bool {
-    super::values::receiver(ctx, callee).is_some_and(|(owner, key)| {
-        AVA_ASSERTIONS.contains(&key)
-            && context_parameter(ctx, owner, |site| site.test() && site.runner.is_ava())
-    })
+fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(SymbolId, &'a str)> {
+    let (owner, key) = super::values::receiver(ctx, callee)?;
+    if key != "plan" && !AVA_ASSERTIONS.contains(&key) {
+        return None;
+    }
+    let id = context_parameter(ctx, owner, |site| site.test() && site.runner.is_ava())?;
+    Some((id, key))
+}
+
+#[derive(Default)]
+struct Plans {
+    planned: HashSet<SymbolId>,
+    passes: Vec<(u32, SymbolId)>,
+}
+
+impl Plans {
+    // `t.plan(n)` makes AVA count the assertions run, so reaching a counted `t.pass()` is checked.
+    fn settle(self, assertions: &mut BTreeMap<u32, Option<Finding>>) {
+        for (start, id) in self.passes {
+            if self.planned.contains(&id) {
+                assertions.insert(start, None);
+            }
+        }
+    }
+}
+
+// An assertion outside any runner: `expectX(...)`, `assertX(...)` or AVA's `t.<method>(...)`.
+fn record_assertion<'a>(
+    ctx: &TsCtx<'a>,
+    (callee, call, start): (&'a Expression<'a>, &super::values::Invocation<'a>, u32),
+    position: impl FnOnce() -> usize,
+    assertions: &mut BTreeMap<u32, Option<Finding>>,
+    plans: &mut Plans,
+) {
+    // AVA binds `plan` to its test, so `const plan = t.plan; plan(1)` plans too.
+    if let Some((id, "plan")) = context_call(ctx, super::values::binding_value(ctx, callee)) {
+        plans.planned.insert(id);
+    }
+    if callee.get_identifier_reference().is_some_and(|id| {
+        let name = id.name.as_str();
+        (name.starts_with("expect") && name != "expect")
+            || (name.starts_with("assert") && name != "assert")
+    }) {
+        assertions.entry(start).or_default();
+        return;
+    }
+    match context_call(ctx, callee) {
+        Some((_, "plan")) | None => {}
+        Some((id, "pass")) => {
+            plans.passes.push((start, id));
+            assertions.insert(start, Some((position(), Some(UNPLANNED_PASS))));
+        }
+        Some((_, key)) => {
+            let constant = match key {
+                "assert" | "truthy" | "falsy" | "true" | "false" => constant_arg(ctx, call),
+                "is" | "not" | "deepEqual" | "notDeepEqual" | "like" => same_args(ctx, call),
+                _ => false,
+            };
+            assertions.insert(start, constant.then(|| (position(), None)));
+        }
+    }
 }
 
 pub(super) struct Inventory {
     cases: usize,
-    assertions: BTreeMap<u32, Option<usize>>,
+    assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
     tests: Vec<(usize, oxc::span::Span)>,
 }
@@ -131,9 +197,10 @@ impl Inventory {
 
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = 0;
-    let mut assertions = BTreeMap::<u32, Option<usize>>::new();
+    let mut assertions = BTreeMap::<u32, Option<Finding>>::new();
     let mut helpers = BTreeMap::new();
     let mut tests = Vec::new();
+    let mut plans = Plans::default();
     for n in ctx.nodes() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
             continue;
@@ -149,14 +216,14 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         {
             helpers.insert(c.span.start, body);
         }
-        if parts.is_empty()
-            && (c.callee.get_identifier_reference().is_some_and(|id| {
-                let name = id.name.as_str();
-                (name.starts_with("expect") && name != "expect")
-                    || (name.starts_with("assert") && name != "assert")
-            }) || context_assertion(ctx, c.callee))
-        {
-            assertions.entry(c.span.start).or_default();
+        if parts.is_empty() {
+            record_assertion(
+                ctx,
+                (c.callee, &inv, c.span.start),
+                position,
+                &mut assertions,
+                &mut plans,
+            );
         }
         let Some(&base) = parts.first() else {
             continue;
@@ -192,13 +259,13 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                         .and_then(|kind| kind.as_member_expression_kind())
                         .is_none()
                 {
-                    assertions.insert(c.span.start, Some(position()));
+                    assertions.insert(c.span.start, Some((position(), None)));
                 }
                 continue;
             }
             let finding = assertions.entry(c.span.start).or_default();
             if tautology(ctx, &inv, parts) {
-                *finding = Some(position());
+                *finding = Some((position(), None));
             }
         }
         if !parts.case()
@@ -221,6 +288,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             tests.push((position(), body));
         }
     }
+    plans.settle(&mut assertions);
     Inventory {
         cases,
         assertions,
@@ -242,7 +310,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 fn report_assertions(
     ctx: &TsCtx<'_>,
     tests: Vec<(usize, oxc::span::Span)>,
-    assertions: &BTreeMap<u32, Option<usize>>,
+    assertions: &BTreeMap<u32, Option<Finding>>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     findings: &mut Findings,
 ) {
@@ -268,10 +336,10 @@ fn report_assertions(
             }));
         }
         if !asserted {
-            at.insert(start);
+            at.insert((start, None));
         }
     }
-    for pos in at {
-        findings.report(pos, None);
+    for (pos, note) in at {
+        findings.report(pos, note);
     }
 }

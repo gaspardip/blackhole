@@ -1019,6 +1019,7 @@ impl<'a> InvocationTarget<'a> {
                 intrinsic_targets,
                 args: args.values,
                 positional: args.positional,
+                written: args.written,
             })
         }))
     }
@@ -1042,10 +1043,15 @@ pub(super) struct Invocation<'a> {
     pub(super) intrinsic_targets: Vec<oxc::span::Span>,
     pub(super) args: Vec<Option<&'a Expression<'a>>>,
     positional: usize,
+    written: usize,
 }
 impl<'a> Invocation<'a> {
     pub(super) fn positional(&self) -> &[Option<&'a Expression<'a>>] {
         &self.args[..self.positional]
+    }
+    // Slots spelled at the call site: a spread of a named array reads its initializer, which later writes may change.
+    pub(super) fn written(&self) -> &[Option<&'a Expression<'a>>] {
+        &self.args[..self.written]
     }
 
     pub(super) fn arg(&self, i: usize) -> Option<&'a Expression<'a>> {
@@ -1197,7 +1203,7 @@ fn resolve_invocation<'a>(
             && let Some(target) = args.next_expression(ctx)
         {
             this_arg = ThisArg::Explicit(args.next_expression(ctx));
-            args = Arguments::array(args.next_expression(ctx));
+            args = args.applied(ctx);
             intrinsic_targets.push(target.span());
             callee = resolve(ctx, target);
             continue;
@@ -1215,7 +1221,7 @@ fn resolve_invocation<'a>(
             Some(key) if same_key(ctx, key, "apply") => {
                 function_apply = true;
                 this_arg = ThisArg::Explicit(args.next_expression(ctx));
-                args = Arguments::array(args.next_expression(ctx));
+                args = args.applied(ctx);
             }
             _ => break (origin, parts),
         }
