@@ -555,11 +555,25 @@ rules/ts/no-fixed-sleep/reject/rejects-a-fixed-sleep-in-a-test-or-hook-body-11.t
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/rejects-sleeps-beyond-a-file-s-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/restore-across-loop-instances.test.ts:11:21 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-across-loop-var-alias.test.ts:11:21 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-across-rebound-global-path.test.ts:6:14 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-after-alias-passed-on.test.ts:4:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-after-alias-rebinds-global.test.ts:5:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-after-unused-var-alias.test.ts:5:25 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-beside-destructured-global-name.test.ts:3:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/restore-compound-assignment.test.ts:2:27 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/restore-computed-key.test.ts:4:27 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/restore-computed-receiver.test.ts:4:31 ts/no-fixed-sleep cannot read how `originalWait` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-destructured-default.test.ts:2:25 ts/no-fixed-sleep cannot read how `setTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-destructured-inside-with.test.js:4:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-destructured-into-var.test.ts:3:25 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-inside-with.test.js:5:20 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/restore-into-other-global.test.ts:2:21 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/restore-result-returned.test.ts:2:46 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-through-alias-of-other-global.test.ts:3:19 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-through-reassigned-alias.test.ts:5:19 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
+rules/ts/no-fixed-sleep/reject/restore-through-var-alias.test.ts:5:19 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/review-await-parenthesized.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-optional.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-promise-callback.test.ts:1:25 ts/no-fixed-sleep
@@ -843,6 +857,7 @@ rules/ts/no-skipped-tests/reject/it-skip.test.ts:1:30 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/only.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/pending.test.ts:1:27 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/restore-through-alias-of-skip.test.ts:5:19 ts/no-skipped-tests cannot read how `saved` is used here; call it by name
 rules/ts/no-skipped-tests/reject/review-named-import.test.ts:1:39 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/review-overlap-body-wrapped.test.ts:1:20 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/review-overlap-focused-wrapped.test.ts:1:2 ts/no-skipped-tests

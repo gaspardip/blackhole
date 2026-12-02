@@ -8,11 +8,12 @@ use crate::packs::ts::{
 use oxc::ast::{
     AstKind, MemberExpressionKind,
     ast::{
-        AssignmentOperator, ComputedMemberExpression, Expression, MemberExpression, UnaryOperator,
+        AssignmentOperator, BindingPattern, ComputedMemberExpression, Expression, MemberExpression,
+        UnaryOperator,
     },
 };
 use oxc::span::{GetSpan, Span};
-use oxc::syntax::node::NodeId;
+use oxc::syntax::{node::NodeId, symbol::SymbolId};
 use std::collections::HashSet;
 
 fn normalized_prefix<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
@@ -157,7 +158,8 @@ fn inspect_value<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>, escapes: &mut V
 }
 
 // A statement putting back a timer saved from the same global path (`globalThis.setTimeout = originalSetTimeout`) hides no call to it.
-// Read syntactically: resolving aliases or computed keys would let a different place pass as the same one.
+// Read syntactically, through one fixed alias of a global path at most: resolving other aliases or
+// computed keys would let a different place pass as the same one.
 fn restored<'a>(
     ctx: &TsCtx<'a>,
     assignment: NodeId,
@@ -167,14 +169,20 @@ fn restored<'a>(
     let Expression::Identifier(saved) = super::inner(ctx, value) else {
         return false;
     };
+    // `with` can shadow the receiver at the restore.
+    if super::has_with(ctx) {
+        return false;
+    }
     let (
         Some(AstKind::ExpressionStatement(_)),
         Some(AstKind::VariableDeclarator(declarator)),
+        Some(symbol),
         Some(mut place),
         Some(key),
     ) = (
         super::outer(ctx, assignment),
         super::declaration(ctx, saved),
+        super::symbol(ctx, saved),
         global_place(ctx, target.object()),
         target
             .static_property_name()
@@ -183,29 +191,87 @@ fn restored<'a>(
     else {
         return false;
     };
+    let Some(init) = declarator
+        .init
+        .as_ref()
+        .filter(|_| !global_property(ctx, symbol))
+    else {
+        return false;
+    };
     place.push(key);
-    declarator.id.get_binding_identifier().is_some()
-        && declarator.init.as_ref().is_some_and(|init| {
-            global_place(ctx, init) == Some(place) && owner(ctx, init) == Some("ts/no-fixed-sleep")
-        })
+    let from = match &declarator.id {
+        BindingPattern::BindingIdentifier(_) => global_place(ctx, init),
+        // `const { setTimeout: saved } = globalThis`
+        BindingPattern::ObjectPattern(pattern) => {
+            pattern
+                .properties
+                .iter()
+                .find_map(|p| match (&p.value, p.key.static_name()) {
+                    (
+                        BindingPattern::BindingIdentifier(b),
+                        Some(oxc::ast::StaticPropertyName::Borrowed(name)),
+                    ) if !p.computed && b.symbol_id.get() == Some(symbol) => {
+                        let mut from = global_place(ctx, init)?;
+                        from.push(name.as_str()?);
+                        Some(from)
+                    }
+                    _ => None,
+                })
+        }
+        _ => None,
+    };
+    let roots = place
+        .iter()
+        .take_while(|part| super::global_object(part))
+        .count();
+    from.as_ref() == Some(&place) && sleep_api(Origin::Global, &place[roots..]).is_some()
 }
 
-// The static member path from an unshadowed global.
+// A top-level `var` in a classic script is a property of the global object, so writing that property repoints it.
+fn global_property(ctx: &TsCtx<'_>, symbol: SymbolId) -> bool {
+    let scoping = ctx.semantic.scoping();
+    ctx.program.source_type.is_script()
+        && scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+        && scoping
+            .symbol_flags(symbol)
+            .is_function_scoped_declaration()
+}
+
+// The static member path from an unshadowed global, or from a fixed alias of a global object name.
 fn global_place<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> Option<Vec<&'a str>> {
     let mut place = Vec::new();
     loop {
         expr = super::inner(ctx, expr);
         if let Expression::Identifier(id) = expr {
-            if !ctx.semantic.is_reference_to_global_variable(id) {
-                return None;
-            }
-            place.push(id.name.as_str());
+            place.push(if ctx.semantic.is_reference_to_global_variable(id) {
+                id.name.as_str()
+            } else {
+                alias_of(ctx, id)?
+            });
             place.reverse();
             return Some(place);
         }
         let member = expr.as_member_expression()?;
         place.push(member.static_property_name()?.as_str()?);
         expr = member.object();
+    }
+}
+
+// The global object name a never-reassigned binding initialized straight from it stands for
+// (`const root = globalThis`). Only those names, since the file-wide check watches every rebind of them.
+fn alias_of<'a>(ctx: &TsCtx<'a>, id: &oxc::ast::ast::IdentifierReference<'_>) -> Option<&'a str> {
+    let Some(AstKind::VariableDeclarator(alias)) = super::declaration(ctx, id) else {
+        return None;
+    };
+    match (&alias.id, super::inner(ctx, alias.init.as_ref()?)) {
+        (BindingPattern::BindingIdentifier(b), Expression::Identifier(root))
+            if !global_property(ctx, b.symbol_id.get()?)
+                && super::global_object(root.name.as_str())
+                && ctx.semantic.is_reference_to_global_variable(root) =>
+        {
+            Some(root.name.as_str())
+        }
+        _ => None,
     }
 }
 
@@ -273,9 +339,13 @@ fn may_rebind_global_object(ctx: &TsCtx<'_>) -> bool {
         let AstKind::IdentifierReference(id) = node.kind() else {
             return false;
         };
-        if !super::global_object(id.name.as_str()) || !ctx.semantic.is_reference_to_global_variable(id) {
+        let named = (super::global_object(id.name.as_str())
+            && ctx.semantic.is_reference_to_global_variable(id))
+            || alias_of(ctx, id).is_some();
+        if !named {
             return false;
         }
+        let other = |key: &str| super::global_object(key) || matches!(key, "valueOf" | "__defineGetter__" | "__defineSetter__");
         match super::outer(ctx, node.id()) {
             Some(AstKind::UnaryExpression(u)) if u.operator == UnaryOperator::Typeof => false,
             Some(AstKind::TSTypeQuery(_) | AstKind::TSQualifiedName(_)) => false,
@@ -287,10 +357,25 @@ fn may_rebind_global_object(ctx: &TsCtx<'_>) -> bool {
                         m => m.static_property_name(),
                     }
                     .and_then(oxc::str::JSStr::as_str)
-                    .is_none_or(|key| {
-                        super::global_object(key) || matches!(key, "valueOf" | "__defineGetter__" | "__defineSetter__")
-                    })
+                    .is_none_or(other)
             }
+            Some(AstKind::VariableDeclarator(d)) => match &d.id {
+                // `const { setTimeout } = globalThis` reads named properties.
+                BindingPattern::ObjectPattern(p) => {
+                    p.rest.is_some()
+                        || !p.properties.iter().all(|p| {
+                            !p.computed && super::static_name(ctx, &p.key).is_some_and(|key| key.as_js_str().as_str().is_some_and(|key| !other(key)))
+                        })
+                }
+                // `const root = globalThis` is checked through its own uses when it stays a fixed alias.
+                BindingPattern::BindingIdentifier(b) => b.symbol_id.get().is_none_or(|symbol| {
+                    global_property(ctx, symbol)
+                        || !ctx.counted(ctx.semantic.scoping().get_resolved_references(symbol)).all(|r| {
+                        matches!(ctx.semantic.nodes().kind(r.node_id()), AstKind::IdentifierReference(r) if alias_of(ctx, r).is_some())
+                    })
+                }),
+                _ => true,
+            },
             _ => true,
         }
     })
