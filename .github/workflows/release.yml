@@ -156,7 +156,7 @@ jobs:
         env:
           NPM_DIST_TAG: ${{ needs.validate.outputs.npm-tag }}
         # npm provides the trusted-publishing OIDC exchange.
-        run: npm publish dist/*.tgz --tag "$NPM_DIST_TAG" --access public --provenance
+        run: npm publish "$PWD"/dist/*.tgz --tag "$NPM_DIST_TAG" --access public --provenance
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-auth
         if: steps.registries.outputs.crate == 'true'
