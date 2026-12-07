@@ -1,6 +1,8 @@
 import json
 import os
 import platform
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -96,3 +98,15 @@ class Distribution(unittest.TestCase):
         self.assertEqual(manifest["os"], ["linux"])
         self.assertEqual(manifest["cpu"], ["x64"])
         self.assertEqual(list((self.package / "native").iterdir()), [self.package / "native/linux-x64"])
+
+    def test_npm_and_pnpm_read_each_workflow_tarball_as_a_file(self) -> None:
+        # npm reads a bare `dist/name.tgz` as the GitHub repository dist/name and runs git ls-remote on it.
+        bare = []
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for number, line in enumerate(workflow.read_text().splitlines(), 1):
+                if not re.search(r"(^|[\s:])p?npm\s", line):
+                    continue
+                for word in shlex.split(line.partition("run:")[2] or line):
+                    if word.endswith(".tgz") and not word.startswith(("./", "/", "$PWD/", "${PWD}/")):
+                        bare.append(f"{workflow.name}:{number} {word}")
+        self.assertEqual(bare, [])
