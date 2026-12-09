@@ -105,6 +105,14 @@ fn exact_counts() {
 }
 
 #[test]
+fn a_rename_onto_a_larger_row_keeps_it() {
+    let base = entries(&[("a", 1), ("b", 2)]);
+    let moved = moved(&base, &[("a", "b")]);
+    assert!(excess(&entries(&[("b", 2)]), &moved).is_empty());
+    assert!(!excess(&entries(&[("b", 3)]), &moved).is_empty());
+}
+
+#[test]
 fn rename_allowances() {
     let base = entries(&[("a", 2), ("b", 1)]);
     for (renames, path, n, grows) in [

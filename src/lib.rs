@@ -242,6 +242,7 @@ fn check_paths(
     report_stale(
         &scan.stale,
         &scan.actual,
+        &policy.base,
         &BTreeMap::<&str, &str>::new(),
         output,
     )?;
@@ -251,6 +252,7 @@ fn check_paths(
 fn report_stale<S: std::borrow::Borrow<str> + Ord>(
     stale: &ledger::Counts,
     actual: &ledger::Counts,
+    ledger: &ledger::Counts,
     renames: &BTreeMap<S, S>,
     output: &mut impl Write,
 ) -> io::Result<()> {
@@ -259,6 +261,10 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
         let found = actual.get(key).copied().unwrap_or(0);
         // `blackhole ledger` cannot see a move once it is committed, so the author renames the row.
         let tail = match renames.get(path.as_str()) {
+            Some(dest) if ledger.contains_key(&(rule.clone(), dest.borrow().to_owned())) => {
+                let dest = diagnostic_text(dest.borrow());
+                format!(" for a file moved to {dest}; drop it, {dest} has its own row")
+            }
             Some(dest) => {
                 let dest = diagnostic_text(dest.borrow());
                 format!(" for a file moved to {dest}; name {dest} in its row")
