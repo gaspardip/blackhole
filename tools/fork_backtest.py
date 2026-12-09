@@ -100,7 +100,16 @@ class Replay:
     head: str
 
 
-def replays(project: Project, binary: Path, version: str) -> Iterator[tuple[Path, dict[str, str], Replay]]:
+def follow(clone: Path, env: dict[str, str], binary: Path, k: str) -> None:
+    """Stage the ledger an agent writes for the staged change, as `check` tells it to."""
+    ledger = run(clone, env, binary, "ledger", check=False)
+    # Exit 1 also means findings are over; only an error prints its own `blackhole:` line.
+    if ledger.returncode not in {0, 1} or any(line.startswith("blackhole: ") for line in ledger.stdout.splitlines()):
+        raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
+    git(clone, env, "add", "-f", "--", LEDGER)
+
+
+def replays(project: Project, binary: Path, version: str, *, follow_ledger: bool) -> Iterator[tuple[Path, dict[str, str], Replay]]:
     """Each selected change committed on its adopted parent in a scratch clone, oldest first."""
     with tempfile.TemporaryDirectory() as scratch:
         home = Path(scratch) / "home"
@@ -119,11 +128,8 @@ def replays(project: Project, binary: Path, version: str) -> Iterator[tuple[Path
             adopted = adopt(clone, env, binary, version)
             mainline = ("-m", "1") if merge else ()
             git(clone, env, "cherry-pick", "--no-commit", *mainline, commit)
-            # An agent moves the ledger rows of the files it moves, as `check` tells it to; 1 only means findings are over.
-            ledger = run(clone, env, binary, "ledger", check=False)
-            if ledger.returncode not in {0, 1}:
-                raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
-            git(clone, env, "add", "-f", "--", LEDGER)
+            if follow_ledger:
+                follow(clone, env, binary, k)
             git(clone, env, "commit", "-q", "--allow-empty", "-m", f"Replay change {k}")
             head = git(clone, env, "rev-parse", "HEAD").stdout.strip()
             yield clone, env, Replay(k, commit, base, number, adopted, head)
@@ -132,7 +138,8 @@ def replays(project: Project, binary: Path, version: str) -> Iterator[tuple[Path
 def open_project(project: Project, binary: Path, version: str, url: str, rows: Path) -> None:
     # Pushes and gh calls need the operator's credentials; only git's per-command overrides are dropped.
     operator = without_git_overrides()
-    for clone, _, replay in replays(project, binary, version):
+    # The published fork runs predate the ledger step, so they stay reproducible.
+    for clone, _, replay in replays(project, binary, version, follow_ledger=False):
         k = replay.k
         if k == "01":
             # pull_request_target runs the default branch's workflow file, never the pull request base's.
@@ -154,7 +161,7 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
 def local_project(project: Project, binary: Path, version: str, directory: Path) -> None:
     """Judges each replayed change with the binary itself: no fork, push or GitHub run."""
     verdicts, groups = [], []
-    for clone, env, replay in replays(project, binary, version):
+    for clone, env, replay in replays(project, binary, version, follow_ledger=True):
         state, line, gates, found = judge_locally(clone, env, binary, directory.name, replay.k, replay.adopted, replay.head)
         verdicts.append({"k": replay.k, "head": replay.head, "state": state, "verdict": line, "gates": gates})
         groups.extend(found)

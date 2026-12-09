@@ -35,6 +35,7 @@ elif sys.argv[1:] == ['ledger']:
     # The replay stages each change before it lets the ledger follow it.
     staged = subprocess.run(['git', 'diff', '--cached', '--name-only'], capture_output=True, text=True, check=True)
     Path('.blackhole/ledger').write_text(f'followed {staged.stdout.split()}\\n')
+    print(os.environ.get('LEDGER_SAYS', 'a.ts:1:1\\tts/no-comments'))
     sys.exit(int(os.environ.get('LEDGER_CODE', '0')))
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
@@ -209,6 +210,8 @@ class ForkBacktestTests(unittest.TestCase):
                              git(self.work, self.env, "show", f"{row['upstream_commit']}:code.ts").stdout)
             self.assertEqual(git(self.fork, self.env, "show",
                                  f"{head}:.github/workflows/blackhole.yml").stdout, "judge\n")
+            # The published runs predate the ledger step, so open replays them unchanged.
+            self.assertEqual(git(self.fork, self.env, "show", f"{head}:.blackhole/ledger").stdout, "")
         duplicate = self.open_prs()
         self.assertNotEqual(duplicate.returncode, 0)
         self.assertIn("prs.jsonl", duplicate.stderr)
@@ -381,6 +384,15 @@ class ForkBacktestTests(unittest.TestCase):
         result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("change 01", result.stderr)
+
+    def test_local_fails_when_the_ledger_reports_an_error_as_red(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({}))
+        self.env["LEDGER_CODE"] = "1"
+        self.env["LEDGER_SAYS"] = "blackhole: blackhole.toml: unquoted keys cannot be empty"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01", result.stderr)
+        self.assertIn("blackhole.toml: unquoted keys cannot be empty", result.stderr)
 
     def test_local_fails_on_a_judge_that_crashes(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({

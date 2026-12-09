@@ -7,7 +7,7 @@ The published `@gaspardip/blackhole@0.0.0` judge ran on GitHub for 40 real merge
 [benchmark/fork-backtest.json](../../benchmark/fork-backtest.json) pins each project's upstream tip. From that tip, `tools/fork_backtest.py open` walks first-parent history and takes the newest 10 commits whose subject ends in a pull request number and whose diff touches a `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs` or `.jsx` file. For each change it:
 
 1. checks out the first parent, runs `blackhole init` there and commits what init wrote (`chore: adopt blackhole 0.0.0`), which records in the ledger every existing finding it can allow (`core/unparseable` is never allowed);
-2. stages the upstream change, runs `blackhole ledger` so the ledger follows the files the change moves and drops what it fixed, as `check` tells an author to, and commits both as `Replay change <k>`. The 40-change run above predates this step;
+2. applies the upstream change on top as `Replay change <k>`;
 3. pushes `backtest/<k>-base` and `backtest/<k>-head` to the fork and opens a pull request between them.
 
 Every commit uses one fixed identity and date. Fork text names no upstream issue, pull request or person. `pull_request_target` runs the workflow file on the repository's default branch, never the one on the pull request's base, so `open` first puts init's judge workflow on each fork's default branch.
@@ -76,7 +76,7 @@ python3 -I tools/fork_backtest.py report --labels benchmark/fork-backtest-labels
 
 ## Before a rule merges
 
-A new rule has no published binary yet, so `local` measures it with a build of its branch. It replays the same changes the same way, then judges each one by running that binary's `ci` on the replay instead of reading a GitHub run. It pushes nothing and needs no fork, no `gh` and no network beyond cloning each upstream. It writes `verdicts.jsonl` and `groups.jsonl` in the shape `collect` does, so `report` and the labeling step stay the same. It refuses an `--out` that already exists, so a run never mixes with older results. It cannot show that GitHub would reach the same verdict: `collect` checks that once the binary is published.
+A new rule has no published binary yet, so `local` measures it with a build of its branch. It replays the same changes, with one step added: after staging each change it runs `blackhole ledger`, so the ledger follows the files the change moves and drops what it fixed, as `check` tells an author to, and commits it with the change. It then judges each one by running that binary's `ci` on the replay instead of reading a GitHub run. It pushes nothing and needs no fork, no `gh` and no network beyond cloning each upstream. It writes `verdicts.jsonl` and `groups.jsonl` in the shape `collect` does, so `report` and the labeling step stay the same. It refuses an `--out` that already exists, so a run never mixes with older results. It cannot show that GitHub would reach the same verdict: `collect` checks that once the binary is published.
 
 ```bash
 python3 -I tools/fork_backtest.py local --binary /path/to/branch/blackhole --manifest benchmark/fork-backtest.json --out /path/to/local-results
