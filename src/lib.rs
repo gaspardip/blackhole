@@ -76,7 +76,7 @@ pub mod verdict;
 mod advisory_tests;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -238,23 +238,35 @@ fn check_paths(
         let _ = writeln!(output, "{warning}");
     }
     let scan = scan(root, policy, listing, output)?;
-    report_stale(&scan.stale, &scan.actual, output)?;
+    // Locally a move counts as a new file, so no row is stale for a move.
+    report_stale(
+        &scan.stale,
+        &scan.actual,
+        &BTreeMap::<&str, &str>::new(),
+        output,
+    )?;
     Ok(scan.over || !scan.stale.is_empty())
 }
 
-fn report_stale(
+fn report_stale<S: std::borrow::Borrow<str> + Ord>(
     stale: &ledger::Counts,
     actual: &ledger::Counts,
+    renames: &BTreeMap<S, S>,
     output: &mut impl Write,
 ) -> io::Result<()> {
     for (key, allowed) in stale {
         let (rule, path) = key;
-        let path = diagnostic_text(path);
         let found = actual.get(key).copied().unwrap_or(0);
-        writeln!(
-            output,
-            "{path} {rule}: ledger allows {allowed}, found {found}; run blackhole ledger"
-        )?;
+        // `blackhole ledger` cannot see a move once it is committed, so the author renames the row.
+        let tail = match renames.get(path.as_str()) {
+            Some(dest) => {
+                let dest = diagnostic_text(dest.borrow());
+                format!(" for a file moved to {dest}; name {dest} in its row")
+            }
+            None => format!(", found {found}; run blackhole ledger"),
+        };
+        let path = diagnostic_text(path);
+        writeln!(output, "{path} {rule}: ledger allows {allowed}{tail}")?;
     }
     Ok(())
 }

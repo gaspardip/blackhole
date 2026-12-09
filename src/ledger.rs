@@ -114,8 +114,9 @@ pub(crate) fn moved_by(base: &Counts, renames: &BTreeMap<&str, &str>) -> Counts 
     let mut moved = Counts::new();
     for ((rule, path), &n) in base {
         let dest = renames.get(path.as_str()).copied().unwrap_or(path);
+        // A rename onto a row that was already there replaces that file, so the two allowances never add up.
         let allowance = moved.entry((rule.clone(), dest.to_owned())).or_default();
-        *allowance = allowance.saturating_add(n);
+        *allowance = (*allowance).max(n);
     }
     moved
 }

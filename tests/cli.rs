@@ -201,6 +201,33 @@ fn regenerate(dir: &Path, code: i32) -> Vec<u8> {
     run(dir, &["ledger"], code).stdout
 }
 
+fn head(root: &Path) -> String {
+    String::from_utf8(git_output(root, &["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn ci_names_a_move_the_ledger_did_not_follow() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\nx = 1\ny = 2\nz = 3\nw = 4\n").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let before = head(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    commit(root);
+    let out = run(root, &["ci", "--base", &before, "--head", "HEAD"], 1);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "a.py {RULE}: ledger allows 1 for a file moved to b.py; name b.py in its row\n"
+        )),
+        "{text}"
+    );
+}
+
 #[test]
 fn ledger_exact_and_over() {
     let dir = repo();
