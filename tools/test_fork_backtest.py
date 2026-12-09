@@ -1,6 +1,7 @@
 """Exercise the fork backtest CLI with local Git repositories and stub services."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,13 @@ elif sys.argv[1:] == ['ledger']:
     if os.environ.get('LEDGER_GONE'):
         # A change that deletes the ledger stages its deletion before the ledger runs.
         subprocess.run(['git', 'rm', '-q', '--', '.blackhole/ledger'], check=True)
+        if os.environ['LEDGER_GONE'] == 'link':
+            # A directory link in its place still shows a ledger file through it.
+            Path('elsewhere').mkdir()
+            Path('elsewhere/ledger').write_text('')
+            # git rm took the emptied directory with it.
+            assert not Path('.blackhole').exists()
+            Path('.blackhole').symlink_to('elsewhere')
         sys.exit(0)
     Path('.blackhole/ledger').write_text(f'followed {staged.stdout.split()}\\n')
     print(os.environ.get('LEDGER_SAYS', 'a.ts:1:1\\tts/no-comments'))
@@ -384,10 +392,14 @@ class ForkBacktestTests(unittest.TestCase):
 
     def test_local_judges_a_change_that_deletes_the_ledger(self) -> None:
         green = {"local": "blackhole ci: green", "code": 0, "records": []}
-        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
-        self.env["LEDGER_GONE"] = "1"
-        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for gone in ["file", "link"]:
+            with self.subTest(gone):
+                # A local run refuses an --out that already exists.
+                shutil.rmtree(self.out, ignore_errors=True)
+                (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+                self.env["LEDGER_GONE"] = gone
+                result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_fails_when_the_ledger_cannot_run(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({}))

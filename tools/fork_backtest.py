@@ -106,8 +106,8 @@ def follow(clone: Path, env: dict[str, str], binary: Path, k: str) -> None:
     # Exit 1 is an overage or an error alike; the judge's `ledger` gate says whether the ledger followed.
     if ledger.returncode not in {0, 1}:
         raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
-    # A change that deletes the ledger has already staged that deletion.
-    if (clone / LEDGER).exists():
+    # A change that deletes the ledger has already staged that deletion, even if a link now shows a file there.
+    if git(clone, env, "ls-files", "--", LEDGER).stdout:
         git(clone, env, "add", "-f", "--", LEDGER)
 
 
