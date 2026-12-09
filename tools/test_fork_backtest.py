@@ -394,6 +394,14 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertIn("change 01", result.stderr)
         self.assertIn("blackhole.toml: unquoted keys cannot be empty", result.stderr)
 
+    def test_local_keeps_going_when_an_overage_names_a_file_like_an_error(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+        self.env["LEDGER_CODE"] = "1"
+        self.env["LEDGER_SAYS"] = "blackhole: notes.ts:1:1 ts/no-comments"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_local_fails_on_a_judge_that_crashes(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({
             "Replay change 01": {"local": "blackhole ci: green", "code": 0, "records": []},

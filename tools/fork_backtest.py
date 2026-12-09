@@ -100,11 +100,16 @@ class Replay:
     head: str
 
 
+FINDING_ROW = re.compile(r".+:\d+:\d+ \S+")
+
+
 def follow(clone: Path, env: dict[str, str], binary: Path, k: str) -> None:
     """Stage the ledger an agent writes for the staged change, as `check` tells it to."""
     ledger = run(clone, env, binary, "ledger", check=False)
-    # Exit 1 also means findings are over; only an error prints its own `blackhole:` line.
-    if ledger.returncode not in {0, 1} or any(line.startswith("blackhole: ") for line in ledger.stdout.splitlines()):
+    # Exit 1 also means findings are over; an error is the one `blackhole:` line that is not a `path:line:column rule` row.
+    if ledger.returncode not in {0, 1} or any(
+        line.startswith("blackhole: ") and not FINDING_ROW.fullmatch(line) for line in ledger.stdout.splitlines()
+    ):
         raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
     git(clone, env, "add", "-f", "--", LEDGER)
 
