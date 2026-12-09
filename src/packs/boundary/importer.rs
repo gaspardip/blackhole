@@ -1,6 +1,6 @@
 use super::{
     Import, Kind, NON_LITERAL, Resolution,
-    resolver::{Charge, Conditions, TypeImportTarget},
+    resolver::{Charge, Conditions, NodeTarget, TypeImportTarget},
     specifier,
 };
 use oxc_resolver::PackageType;
@@ -134,6 +134,60 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
                 },
             ),
         )
+    }
+
+    /// The one repository file every runtime reading of `import` loads; none when readings disagree or one loads no file.
+    pub(super) fn agreed_target(
+        &self,
+        import: &Import,
+        charge: &Charge<'_>,
+    ) -> Result<Option<String>, String> {
+        let path = self.path()?;
+        let Resolution { tree, loaders } = self.resolution()?;
+        if import.verbatim_only && !self.verbatim()? {
+            return Ok(None);
+        }
+        // The compiler can lower `import()` in a file it may emit as CommonJS to `require`.
+        let lowered = (import.kind == Kind::Dynamic
+            && matches!(self.extension.as_deref(), Some("ts" | "tsx" | "cts")))
+        .then(|| import.as_require());
+        let mut agreed = None;
+        for import in std::iter::once(import).chain(&lowered) {
+            for reading in self.readings(import, ReadingMode::Folder { type_only: false })? {
+                charge()?;
+                let (name, mode) = reading?;
+                // Node reads a leading `/` from the machine's root.
+                if name.starts_with('/') {
+                    return Ok(None);
+                }
+                let run = match tree.node_target(loaders, path, &name, mode, charge)? {
+                    NodeTarget::Refused => return Ok(None),
+                    NodeTarget::File(file) => file,
+                };
+                // Plain JavaScript `require` loads what Node finds, whatever a bundler would.
+                let file = if self.javascript && mode == Conditions::Require {
+                    run.clone()
+                } else {
+                    self.package_target(&name, mode, charge, || {
+                        tree.source_target(loaders, path, &name, mode, self.javascript, charge)
+                    })?
+                    .file
+                };
+                let Some(file) = file else {
+                    return Ok(None);
+                };
+                // Run untranspiled, a file loads what Node finds; a compiler or bundler may still find a file Node misses.
+                if file.contains('%') || run.is_some_and(|run| run != file) {
+                    return Ok(None);
+                }
+                match &agreed {
+                    None => agreed = Some(file),
+                    Some(seen) if file == *seen => {}
+                    Some(_) => return Ok(None),
+                }
+            }
+        }
+        Ok(agreed)
     }
 
     pub(super) fn package_target(

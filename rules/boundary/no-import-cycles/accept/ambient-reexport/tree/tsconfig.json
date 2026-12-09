@@ -1,0 +1,1 @@
+{ "compilerOptions": { "paths": { "b-local": ["./b.ts"] } } }

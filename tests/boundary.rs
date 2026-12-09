@@ -1266,3 +1266,132 @@ fn unreadable_resolver_configuration_is_advisory_across_commands() {
 
 #[path = "boundary/folders.rs"]
 mod folders;
+
+#[test]
+fn an_import_cycle_is_reported_at_its_first_file_when_only_another_member_is_checked() {
+    let dir = repository(
+        &[
+            (
+                "a.ts",
+                "import { b } from './b';\n\nexport const a = () => b;\n",
+            ),
+            (
+                "b.ts",
+                "import { a } from './a';\n\nexport const b = () => a;\n",
+            ),
+        ],
+        &[],
+    );
+    for args in [&["b.ts"][..], &[]] {
+        let output = cli::check(dir.path(), args, 1);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            lines_for(&stdout, "a.ts:"),
+            [
+                "a.ts:1:19 boundary/no-import-cycles 2 modules import each other: a.ts -> b.ts -> a.ts"
+            ],
+            "{args:?}"
+        );
+        assert!(lines_for(&stdout, "b.ts:").is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn an_import_of_a_linked_runtime_file_is_no_cycle_edge() {
+    let out = judge(
+        &[
+            ("a.mts", "import './b.mjs';\n\nexport const a = 1;\n"),
+            ("b.mts", "import './a.mts';\n\nexport const b = 2;\n"),
+            ("leaf.mjs", "export const leaf = 3;\n"),
+        ],
+        &[("b.mjs", "leaf.mjs")],
+        0,
+    );
+    assert!(!out.contains("no-import-cycles"), "{out}");
+}
+
+#[test]
+fn an_escaped_package_import_target_behind_a_link_is_no_cycle_edge() {
+    let out = judge(
+        &[
+            ("package.json", "{\"imports\":{\"#b\":\"./%62.mjs\"}}\n"),
+            ("a.mjs", "import '#b';\n\nexport const a = 1;\n"),
+            ("b.mjs", "export const b = 3;\n"),
+            ("c.mjs", "import './a.mjs';\n\nexport const c = 2;\n"),
+        ],
+        &[("%62.mjs", "c.mjs")],
+        0,
+    );
+    assert!(!out.contains("no-import-cycles"), "{out}");
+}
+
+#[test]
+fn an_escaped_package_export_target_behind_a_link_is_no_cycle_edge() {
+    let out = judge(
+        &[
+            (
+                "package.json",
+                "{\"name\":\"example\",\"exports\":\"./%62.mjs\"}\n",
+            ),
+            ("a.mjs", "import 'example';\n\nexport const a = 1;\n"),
+            ("b.mjs", "export const b = 3;\n"),
+            ("c.mjs", "import './a.mjs';\n\nexport const c = 2;\n"),
+        ],
+        &[("%62.mjs", "c.mjs")],
+        0,
+    );
+    assert!(!out.contains("no-import-cycles"), "{out}");
+}
+
+#[test]
+fn an_escaped_package_export_behind_an_extension_alias_and_a_link_is_no_cycle_edge() {
+    let out = judge(
+        &[
+            (
+                "package.json",
+                "{\"name\":\"example\",\"exports\":\"./%62.js\"}\n",
+            ),
+            ("a.mts", "import 'example';\n\nexport const a = 1;\n"),
+            ("b.js", "export const b = 3;\n"),
+            ("c.ts", "import './a.mts';\n\nexport const c = 2;\n"),
+        ],
+        &[("%62.ts", "c.ts")],
+        0,
+    );
+    assert!(!out.contains("no-import-cycles"), "{out}");
+}
+
+#[test]
+fn an_unreadable_repository_inventory_stops_ci_instead_of_skipping_cycles() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = repository(
+        &[
+            (
+                "a.ts",
+                "import { b } from './b';\n\nexport const a = () => b;\n",
+            ),
+            (
+                "b.ts",
+                "import { a } from './a';\n\nexport const b = () => a;\n",
+            ),
+            ("blackhole.toml", "exclude = [\"vendor/**\"]\n"),
+            // An allowance for the cycle must not absorb the scan that could not run.
+            (
+                ".blackhole/ledger",
+                "blackhole-ledger 1\nboundary/no-import-cycles\t1\ta.ts\n",
+            ),
+        ],
+        &[],
+    );
+    let root = dir.path();
+    fs::create_dir_all(root.join("vendor")).unwrap();
+    symlink(OsStr::from_bytes(b"\xff"), root.join("vendor/link")).unwrap();
+    common::git(root, &["add", "-f", "."]).unwrap();
+    common::git(root, &["commit", "-qm", "link"]).unwrap();
+    let output = cli::run(root, &["ci", "--base", "HEAD", "--head", "HEAD"], 1);
+    let printed = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(
+        printed.contains("link target is not valid UTF-8"),
+        "{printed}"
+    );
+}

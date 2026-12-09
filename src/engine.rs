@@ -181,12 +181,40 @@ impl<'a> TsCtx<'a> {
 }
 
 #[derive(Default)]
-pub struct Findings(Vec<(usize, Option<String>)>);
+pub struct Findings {
+    hits: Vec<(usize, Option<String>, Option<Elsewhere>)>,
+    failure: Option<io::Error>,
+}
 
 impl Findings {
     pub fn report(&mut self, offset: usize, note: Option<&str>) {
-        self.0.push((offset, note.map(str::to_owned)));
+        self.hits.push((offset, note.map(str::to_owned), None));
     }
+
+    /// A repository rule's finding at `offset` of another file's parsed text.
+    pub(crate) fn report_in(
+        &mut self,
+        path: String,
+        bytes: Vec<u8>,
+        offset: usize,
+        note: Option<&str>,
+    ) {
+        self.hits.push((
+            offset,
+            note.map(str::to_owned),
+            Some(Elsewhere { path, bytes }),
+        ));
+    }
+
+    /// The rule could not judge this file; the scan stops with this error.
+    pub(crate) fn fail(&mut self, error: io::Error) {
+        self.failure.get_or_insert(error);
+    }
+}
+
+pub(crate) struct Elsewhere {
+    path: String,
+    bytes: Vec<u8>,
 }
 
 pub struct Finding {
@@ -416,7 +444,7 @@ pub(crate) fn source_type(path: &str) -> Option<SourceType> {
     Some(kind.with_jsx(kind.is_jsx() || kind.is_javascript()))
 }
 
-type Hit<'a> = (usize, &'a Rule, Option<String>);
+type Hit<'a> = (usize, &'a Rule, Option<String>, Option<Elsewhere>);
 
 fn collect<'r>(
     rules: &'r [Rule],
@@ -425,7 +453,7 @@ fn collect<'r>(
     settings: Settings,
     repository: Option<&RepoCtx<'_, '_>>,
     parsed: Result<Option<&mut TsCtx<'_>>, &(usize, String)>,
-) -> Vec<Hit<'r>> {
+) -> io::Result<Vec<Hit<'r>>> {
     let error = parsed.as_ref().err().copied();
     let mut ts = parsed.ok().flatten();
     let ctx = FileCtx {
@@ -470,9 +498,17 @@ fn collect<'r>(
             }
             Run::Diff(_) | Run::Structure(_) => (),
         }
-        hits.extend(findings.0.into_iter().map(|(at, note)| (at, rule, note)));
+        if let Some(error) = findings.failure {
+            return Err(error);
+        }
+        hits.extend(
+            findings
+                .hits
+                .into_iter()
+                .map(|(at, note, elsewhere)| (at, rule, note, elsewhere)),
+        );
     }
-    hits
+    Ok(hits)
 }
 
 pub(crate) fn parser_thread<T: Send>(
@@ -523,13 +559,23 @@ impl Source {
         Ok(())
     }
 
-    fn locate(&self, path: &str, mut hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
-        hits.sort_by_key(|(offset, _, _)| *offset);
+    fn locate(&self, path: &str, hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
+        let mut here: Vec<Hit<'_>> = Vec::with_capacity(hits.len());
+        for (offset, rule, note, elsewhere) in hits {
+            match elsewhere {
+                Some(Elsewhere { path, bytes }) => {
+                    Source::new(&bytes).locate(&path, vec![(offset, rule, note, None)], result);
+                }
+                None => here.push((offset, rule, note, None)),
+            }
+        }
+        let mut hits = here;
+        hits.sort_by_key(|(offset, _, _, _)| *offset);
         if self.nul.is_some() {
             // Text rules see stripped offsets. Line rules and encoding errors use decoded offsets.
             let mut nuls = self.decoded.match_indices('\0').peekable();
             let mut skipped = 0;
-            for (offset, rule, _) in &mut hits {
+            for (offset, rule, _, _) in &mut hits {
                 if !matches!(rule.run, Run::Lines(_) | Run::ParseError) {
                     while nuls.peek().is_some_and(|(at, _)| *at <= *offset + skipped) {
                         nuls.next();
@@ -538,11 +584,11 @@ impl Source {
                     *offset += skipped;
                 }
             }
-            hits.sort_by_key(|(offset, _, _)| *offset);
+            hits.sort_by_key(|(offset, _, _, _)| *offset);
         }
         let mut chars = self.decoded.chars().peekable();
         let (mut matched, mut line, mut col) = (0, 1, 1);
-        for (offset, rule, note) in hits {
+        for (offset, rule, note, _) in hits {
             while matched < offset {
                 let ch = chars.next().expect("finding offset exceeds decoded text");
                 matched += ch.len_utf8();
@@ -580,7 +626,11 @@ pub(crate) fn test_counts<T: Default>(
         Ok(ts) => (count(&ts), Vec::new()),
         Err((at, note)) => {
             let mut diagnostics = Vec::new();
-            source.locate(path, vec![(at, &UNPARSEABLE, Some(note))], &mut diagnostics);
+            source.locate(
+                path,
+                vec![(at, &UNPARSEABLE, Some(note), None)],
+                &mut diagnostics,
+            );
             (T::default(), diagnostics)
         }
     }
@@ -604,9 +654,12 @@ fn parsed_hits<'r>(
         let arena = Allocator::default();
         let mut ts = parse(&arena, path, source.text(), kind)?;
         let hits = collect(rules, path, source, settings, repository, Ok(Some(&mut ts)));
-        Ok((hits, ts.work.get()))
+        Ok(hits.map(|hits| (hits, ts.work.get())))
     })?;
-    Ok(parsed.unwrap_or_else(|_| Err((0, "Parser panicked".to_owned()))))
+    match parsed.unwrap_or_else(|_| Err((0, "Parser panicked".to_owned()))) {
+        Ok(hits) => hits.map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
 }
 
 pub(crate) fn sort_findings(result: &mut [Finding]) {
@@ -669,7 +722,8 @@ impl Scanner<'_, '_> {
             self.settings,
             self.repository.as_ref(),
             Err(&error),
-        );
+        )
+        .expect("repository rules need a parsed file");
         source.locate(path, hits, result);
     }
 }
@@ -678,7 +732,7 @@ pub(crate) fn scan<'source, S, T>(
     rules: &[Rule],
     settings: Settings,
     policy: ImportPolicy<'_>,
-    prepare: impl FnOnce(bool) -> (Option<Result<RepositoryPaths, String>>, Reader<'source>, S),
+    prepare: impl FnOnce(bool) -> (Option<io::Result<RepositoryPaths>>, Reader<'source>, S),
     check: impl FnOnce(Scanner<'_, 'source>, &Reader<'source>, S) -> T,
 ) -> T {
     let enabled = rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
@@ -795,15 +849,15 @@ fn run_file(
 ) -> std::io::Result<u64> {
     let source = Source::new(bytes);
     let (hits, work) = match source_type(path) {
-        Some(kind) => parsed_hits(rules, path, &source, kind, settings, repository)?
-            .unwrap_or_else(|error| {
-                (
-                    collect(rules, path, &source, settings, repository, Err(&error)),
-                    0,
-                )
-            }),
+        Some(kind) => match parsed_hits(rules, path, &source, kind, settings, repository)? {
+            Ok(parsed) => parsed,
+            Err(error) => (
+                collect(rules, path, &source, settings, repository, Err(&error))?,
+                0,
+            ),
+        },
         None => (
-            collect(rules, path, &source, settings, repository, Ok(None)),
+            collect(rules, path, &source, settings, repository, Ok(None))?,
             0,
         ),
     };
@@ -819,6 +873,204 @@ mod tests {
         assert_eq!(
             diagnostic(&OxcDiagnostic::error("failure")),
             (0, "failure".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_cycle_member_edited_during_the_scan_stops_the_scan() {
+        let files: [(&str, &[u8]); 3] = [
+            ("a.ts", b"import './c';\nimport './b';\n"),
+            ("b.ts", b"import './a';\n"),
+            ("c.ts", b""),
+        ];
+        let mut reads = 0;
+        let config = Config::default();
+        let result = scan(
+            registry(),
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: files
+                        .iter()
+                        .map(|(name, _)| Path::new("/").join(name))
+                        .collect(),
+                    ..RepositoryPaths::default()
+                };
+                // The second read of a.ts sees it truncated by a concurrent edit.
+                let reader = Reader::new(move |name| {
+                    let bytes = files.iter().find(|(n, _)| *n == name).map(|(_, b)| *b);
+                    if name == "a.ts" {
+                        reads += 1;
+                        if reads > 1 {
+                            return Ok(Some(Vec::new()));
+                        }
+                    }
+                    Ok(bytes.map(<[u8]>::to_vec))
+                });
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let mut findings = Vec::new();
+                scanner.file("b.ts", files[1].1, &BTreeSet::new(), &mut findings)
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_scanned_file_edited_after_it_was_read_stops_the_scan() {
+        let files: [(&str, &[u8]); 2] =
+            [("a.ts", b"import './b';\n"), ("b.ts", b"import './a';\n")];
+        let config = Config::default();
+        let result = scan(
+            registry(),
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: files
+                        .iter()
+                        .map(|(name, _)| Path::new("/").join(name))
+                        .collect(),
+                    ..RepositoryPaths::default()
+                };
+                // On disk b.ts was emptied after the scanner read the bytes it judges.
+                let reader = Reader::new(move |name| {
+                    Ok(files
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map(|(n, b)| if *n == "b.ts" { Vec::new() } else { b.to_vec() }))
+                });
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let mut findings = Vec::new();
+                scanner.file("b.ts", files[1].1, &BTreeSet::new(), &mut findings)
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_cycle_member_edited_before_its_own_scan_stops_the_scan() {
+        let files: [(&str, &[u8]); 3] = [
+            ("0.ts", b"import './a';\n"),
+            ("a.ts", b"import './c';\nimport './b';\n"),
+            ("b.ts", b"import './a';\n"),
+        ];
+        let config = Config::default();
+        let result = scan(
+            registry(),
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: files
+                        .iter()
+                        .map(|(name, _)| Path::new("/").join(name))
+                        .collect(),
+                    ..RepositoryPaths::default()
+                };
+                let reader = Reader::new(move |name| {
+                    Ok(files
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map(|(_, b)| b.to_vec()))
+                });
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let mut findings = Vec::new();
+                scanner.file("0.ts", files[0].1, &BTreeSet::new(), &mut findings)?;
+                // a.ts was truncated after 0.ts's scan read it into the graph.
+                scanner.file("a.ts", b"", &BTreeSet::new(), &mut findings)
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_cycle_member_other_than_the_first_edited_before_its_own_scan_stops_the_scan() {
+        let files: [(&str, &[u8]); 3] = [
+            ("0.ts", b"import './a';\n"),
+            ("a.ts", b"import './b';\n"),
+            ("b.ts", b"import './a';\n"),
+        ];
+        let config = Config::default();
+        let result = scan(
+            registry(),
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: files
+                        .iter()
+                        .map(|(name, _)| Path::new("/").join(name))
+                        .collect(),
+                    ..RepositoryPaths::default()
+                };
+                let reader = Reader::new(move |name| {
+                    Ok(files
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map(|(_, b)| b.to_vec()))
+                });
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let mut findings = Vec::new();
+                scanner.file("0.ts", files[0].1, &BTreeSet::new(), &mut findings)?;
+                // b.ts was emptied after 0.ts's scan read it into the graph.
+                scanner.file("b.ts", b"", &BTreeSet::new(), &mut findings)
+            },
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_failed_read_of_a_cycle_member_keeps_its_class() {
+        let files: [(&str, &[u8]); 2] =
+            [("a.ts", b"import './b';\n"), ("b.ts", b"import './a';\n")];
+        let mut reads = 0;
+        let config = Config::default();
+        let result = scan(
+            registry(),
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: files
+                        .iter()
+                        .map(|(name, _)| Path::new("/").join(name))
+                        .collect(),
+                    ..RepositoryPaths::default()
+                };
+                let reader = Reader::new(move |name| {
+                    if name == "a.ts" {
+                        reads += 1;
+                        if reads > 1 {
+                            return Err(crate::no_verdict("read interrupted"));
+                        }
+                    }
+                    Ok(files
+                        .iter()
+                        .find(|(n, _)| *n == name)
+                        .map(|(_, b)| b.to_vec()))
+                });
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let mut findings = Vec::new();
+                scanner.file("b.ts", files[1].1, &BTreeSet::new(), &mut findings)
+            },
+        );
+        let Err(error) = result else {
+            panic!("the scan stops");
+        };
+        assert!(
+            matches!(crate::fault(&error), crate::Fault::NoVerdict),
+            "{error}"
         );
     }
 }

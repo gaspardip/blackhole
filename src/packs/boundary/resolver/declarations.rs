@@ -4,7 +4,7 @@ use super::{Charge, Conditions, Manifest, Tree, repository_name};
 use oxc::span::SourceType;
 use oxc_resolver::PathUtil;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Lookup = Result<Option<String>, String>;
 type TargetLookup<T> = Result<Option<T>, TargetError>;
@@ -83,6 +83,81 @@ pub(super) fn import_target(
     }
 }
 
+/// Where a package map sends `name` as Node reads it.
+pub(super) enum Mapped {
+    /// No map applies, or the map hands the name on to a package.
+    Unmapped,
+    /// A `null` or invalid target: Node loads nothing.
+    Blocked,
+    /// The selected target exactly as written, before extensions, index files or links.
+    Path(PathBuf),
+}
+
+/// The target `name` selects in the importer's `imports` map or its own package's `exports`.
+pub(super) fn mapped_target(
+    tree: &Tree<'_, '_>,
+    importer: &Path,
+    name: &str,
+    mode: Conditions,
+    charge: &Charge<'_>,
+) -> Result<Mapped, String> {
+    let walked = if name.starts_with('#') {
+        walk_import(
+            tree,
+            importer,
+            name,
+            mode,
+            charge,
+            |root, target, capture| {
+                Ok(selected_target(target, capture)?
+                    .map(|target| target.strip_prefix("./").map(|target| root.join(target))))
+            },
+        )
+    } else {
+        let (package, subpath) = split_package(name);
+        let Some((dir, manifest)) = Tree::nearest_manifest(importer, |path| tree.manifest(path))?
+        else {
+            return Ok(Mapped::Unmapped);
+        };
+        let Some(exports) = exports_field(&manifest)
+            .filter(|_| manifest.get("name").and_then(Value::as_str) == Some(package))
+        else {
+            return Ok(Mapped::Unmapped);
+        };
+        let key = export_key(subpath);
+        let Some((target, capture)) = select_export(exports, &key, charge)? else {
+            return Ok(Mapped::Unmapped);
+        };
+        walk_target(target, mode, charge, &mut |target| {
+            let target = export_target(dir, target, capture)?;
+            Ok(target.map(|target| Some(dir.join(target))))
+        })
+    };
+    match walked {
+        Ok(Target::Matched(Some(path))) => Ok(Mapped::Path(path)),
+        Ok(Target::Matched(None) | Target::Unmatched) => Ok(Mapped::Unmapped),
+        Ok(Target::Blocked) | Err(TargetError::InvalidTarget(_)) => Ok(Mapped::Blocked),
+        Err(TargetError::Resolution(error)) => Err(error),
+    }
+}
+
+/// The imports target Node selects with `capture` substituted; invalid ones, URLs among them, fail so an array falls through to the next.
+fn selected_target(target: &str, capture: Capture<'_>) -> TargetLookup<String> {
+    let end = super::super::specifier::path_end(target);
+    let Some(target) = capture.apply(&target[..end]) else {
+        return Ok(None);
+    };
+    if target.is_empty()
+        || target.starts_with(['/', '\0'])
+        || target.starts_with("../")
+        || (target.starts_with("./") && Path::new(&target).is_invalid_exports_target())
+        || (!target.starts_with("./") && super::super::specifier::url(&target))
+    {
+        return Err(TargetError::InvalidTarget(target));
+    }
+    Ok(Some(target))
+}
+
 pub(super) fn package_target(
     tree: &Tree<'_, '_>,
     importer: &Path,
@@ -91,18 +166,8 @@ pub(super) fn package_target(
     charge: &Charge<'_>,
 ) -> Result<Option<String>, String> {
     match walk_import(tree, importer, name, mode, charge, |_, target, capture| {
-        let end = super::super::specifier::path_end(target);
-        let Some(target) = capture.apply(&target[..end]) else {
-            return Ok(None);
-        };
-        if target.is_empty()
-            || target.starts_with(['/', '\0'])
-            || target.starts_with("../")
-            || (target.starts_with("./") && Path::new(&target).is_invalid_exports_target())
-        {
-            return Err(TargetError::InvalidTarget(target));
-        }
-        Ok(Some((!target.starts_with("./")).then_some(target)))
+        selected_target(target, capture)
+            .map(|target| target.map(|target| (!target.starts_with("./")).then_some(target)))
     }) {
         Ok(Target::Matched(target)) => Ok(target),
         Ok(Target::Blocked | Target::Unmatched) | Err(TargetError::InvalidTarget(_)) => Ok(None),
@@ -146,12 +211,7 @@ pub(super) fn lookup(
     mode: Conditions,
     charge: &Charge<'_>,
 ) -> Result<Option<String>, TargetError> {
-    let package_end = name
-        .match_indices('/')
-        .nth(usize::from(name.starts_with('@')))
-        .map_or(name.len(), |(index, _)| index);
-    let (package, subpath) = name.split_at(package_end);
-    let subpath = subpath.strip_prefix('/').unwrap_or(subpath);
+    let (package, subpath) = split_package(name);
     let package_lookup = PackageLookup {
         tree,
         mode,
@@ -209,6 +269,60 @@ pub(super) fn lookup(
     invalid.map_or(Ok(None), Err)
 }
 
+/// A package name and the subpath after it.
+fn split_package(name: &str) -> (&str, &str) {
+    let package_end = name
+        .match_indices('/')
+        .nth(usize::from(name.starts_with('@')))
+        .map_or(name.len(), |(index, _)| index);
+    let (package, subpath) = name.split_at(package_end);
+    (package, subpath.strip_prefix('/').unwrap_or(subpath))
+}
+
+/// The `exports` key Node looks up for `subpath`.
+fn export_key(subpath: &str) -> String {
+    if subpath.is_empty() {
+        ".".to_owned()
+    } else {
+        format!("./{subpath}")
+    }
+}
+
+/// The `exports` entry for `key`, with what its pattern captured.
+fn select_export<'a, 'b>(
+    exports: &'a Value,
+    key: &'b str,
+    charge: &Charge<'_>,
+) -> Result<Option<(&'a Value, Capture<'b>)>, String> {
+    if let Some(map) = exports.as_object() {
+        for name in map.keys() {
+            charge()?;
+            if name.starts_with('.') {
+                return select_path(map, key, true, charge);
+            }
+        }
+    }
+    Ok((key == ".").then_some((exports, Capture::Exact)))
+}
+
+/// An `exports` target with `capture` substituted, relative to the package root.
+fn export_target(root: &Path, target: &str, capture: Capture<'_>) -> TargetLookup<String> {
+    let invalid = |target: &str| {
+        TargetError::InvalidTarget(format!(
+            "invalid package export target {target:?} in {}",
+            root.display()
+        ))
+    };
+    let target = target.strip_prefix("./").ok_or_else(|| invalid(target))?;
+    let Some(target) = capture.apply(target) else {
+        return Ok(None);
+    };
+    if invalid_relative(&target) {
+        return Err(invalid(&target));
+    }
+    Ok(Some(target))
+}
+
 fn exports_field(manifest: &Manifest) -> Option<&Value> {
     manifest.get("exports").filter(|value| !value.is_null())
 }
@@ -241,43 +355,16 @@ impl PackageLookup<'_, '_, '_> {
         exports: &Value,
         subpath: &str,
     ) -> Result<Option<String>, TargetError> {
-        let mut paths = None;
-        if let Some(map) = exports.as_object() {
-            for key in map.keys() {
-                (self.charge)().map_err(TargetError::Resolution)?;
-                if key.starts_with('.') {
-                    paths = Some(map);
-                    break;
-                }
-            }
-        }
-        let key = if subpath.is_empty() {
-            ".".to_owned()
-        } else {
-            format!("./{subpath}")
-        };
-        let selected = if let Some(paths) = paths {
-            select_path(paths, &key, true, self.charge).map_err(TargetError::Resolution)?
-        } else {
-            subpath.is_empty().then_some((exports, Capture::Exact))
-        };
-        let Some((target, capture)) = selected else {
+        let key = export_key(subpath);
+        let Some((target, capture)) =
+            select_export(exports, &key, self.charge).map_err(TargetError::Resolution)?
+        else {
             return Ok(None);
         };
         walk_target(target, self.mode, self.charge, &mut |target| {
-            let invalid = |target: &str| {
-                TargetError::InvalidTarget(format!(
-                    "invalid package export target {target:?} in {}",
-                    root.display()
-                ))
-            };
-            let target = target.strip_prefix("./").ok_or_else(|| invalid(target))?;
-            let Some(target) = capture.apply(target) else {
+            let Some(target) = export_target(root, target, capture)? else {
                 return Ok(None);
             };
-            if invalid_relative(&target) {
-                return Err(invalid(&target));
-            }
             self.file(&root.join(target), false)
                 .map_err(TargetError::Resolution)
         })

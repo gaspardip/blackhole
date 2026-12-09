@@ -73,6 +73,8 @@ struct Resolution<'a, 'source> {
 
 pub struct RepoCtx<'a, 'source> {
     resolution: Result<Resolution<'a, 'source>, String>,
+    /// The class of the inventory error, so a rule that stops the scan on it keeps that class.
+    inventory_fault: crate::Fault,
     policy: ImportPolicy<'a>,
     exports: folder::ExportCache,
     graph: std::sync::Mutex<cycles::Graph>,
@@ -80,17 +82,19 @@ pub struct RepoCtx<'a, 'source> {
 
 impl<'a, 'source> RepoCtx<'a, 'source> {
     pub(crate) fn new(
-        paths: Result<RepositoryPaths, String>,
+        paths: std::io::Result<RepositoryPaths>,
         reader: &'a Reader<'source>,
         policy: ImportPolicy<'a>,
     ) -> Self {
-        let resolution = paths.map(|paths| {
+        let inventory_fault = paths.as_ref().err().map_or(crate::Fault::Red, crate::fault);
+        let resolution = paths.map_err(|error| error.to_string()).map(|paths| {
             let tree = Tree::from_paths(paths, reader);
             let loaders = tree.loaders();
             Resolution { tree, loaders }
         });
         Self {
             resolution,
+            inventory_fault,
             policy,
             exports: folder::ExportCache::default(),
             graph: std::sync::Mutex::default(),

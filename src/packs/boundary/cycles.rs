@@ -1,5 +1,5 @@
 use super::{
-    Importer, RepoCtx, Resolution, collect_imports, imports::type_import,
+    Import, Importer, Kind, Reader, RepoCtx, collect_imports, imports::type_import,
     resolver::repository_name, work_budget,
 };
 use crate::{
@@ -7,9 +7,11 @@ use crate::{
     engine::{Family, Findings, Gate, Rule, Run, TsCtx, parse_dependency, source_type},
     packs::ts::values::type_reference,
 };
-use oxc::ast::{AstKind, ast::ImportDeclarationSpecifier};
+use oxc::ast::ast::{Declaration, Statement, TSImportEqualsDeclaration, TSModuleReference};
+use oxc::{ast::AstKind, semantic::SymbolId, syntax::node::NodeId};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    io,
     path::Path,
     sync::{Arc, PoisonError},
 };
@@ -23,14 +25,18 @@ pub const CYCLES: Rule = Rule {
     run: Run::Repo(cycles),
 };
 
-/// Runtime imports of one file, as (specifier offset, imported file), in source order.
-type Edges = Vec<(u32, String)>;
+/// One import of another repository file.
+struct Edge {
+    offset: u32,
+    to: String,
+}
 
 /// The repository's import graph, filled in as files ask for their component.
 #[derive(Default)]
 pub(super) struct Graph {
-    edges: BTreeMap<String, Edges>,
+    edges: BTreeMap<String, Vec<String>>,
     components: BTreeMap<String, Arc<[String]>>,
+    reported: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -49,14 +55,18 @@ impl Walk {
 
 impl Graph {
     /// Tarjan's algorithm from `start`. A component found by an earlier call is complete, so the walk stops at it.
-    fn component(&mut self, start: &str, mut edges_of: impl FnMut(&str) -> Edges) -> Arc<[String]> {
+    fn component(
+        &mut self,
+        start: &str,
+        mut parse: impl FnMut(&str) -> Vec<String>,
+    ) -> Arc<[String]> {
         if let Some(found) = self.components.get(start) {
             return Arc::clone(found);
         }
         let mut walk = Walk::default();
-        self.enter(&mut walk, start.to_owned(), &mut edges_of);
+        self.enter(&mut walk, start.to_owned(), &mut parse);
         while let Some((node, at)) = walk.work.last_mut() {
-            let next = self.edges[node.as_str()].get(*at).map(|(_, to)| to.clone());
+            let next = self.edges[node.as_str()].get(*at).cloned();
             *at += 1;
             let from = walk.index[node.as_str()];
             if let Some(to) = next {
@@ -64,7 +74,7 @@ impl Graph {
                 if !self.components.contains_key(&to) {
                     match walk.index.get(&to) {
                         Some(&index) => walk.lower(from, index),
-                        None => self.enter(&mut walk, to, &mut edges_of),
+                        None => self.enter(&mut walk, to, &mut parse),
                     }
                 }
                 continue;
@@ -94,10 +104,16 @@ impl Graph {
         Arc::clone(&self.components[start])
     }
 
-    fn enter(&mut self, walk: &mut Walk, node: String, edges_of: &mut impl FnMut(&str) -> Edges) {
-        self.edges
-            .entry(node.clone())
-            .or_insert_with(|| edges_of(&node));
+    fn enter(
+        &mut self,
+        walk: &mut Walk,
+        node: String,
+        parse: &mut impl FnMut(&str) -> Vec<String>,
+    ) {
+        if !self.edges.contains_key(&node) {
+            let edges = parse(&node);
+            self.edges.insert(node.clone(), edges);
+        }
         walk.index.insert(node.clone(), walk.low.len());
         walk.low.push(walk.low.len());
         walk.stack.push(node.clone());
@@ -119,10 +135,13 @@ impl Graph {
                 path.reverse();
                 return path;
             }
-            for (_, next) in self.edges.get(node).into_iter().flatten() {
-                if members.binary_search(next).is_ok()
+            for next in self.edges.get(node).into_iter().flatten() {
+                let next = next.as_str();
+                if members
+                    .binary_search_by(|member| member.as_str().cmp(next))
+                    .is_ok()
                     && next != from
-                    && !previous.contains_key(next.as_str())
+                    && !previous.contains_key(next)
                 {
                     previous.insert(next, node);
                     queue.push_back(next);
@@ -133,8 +152,11 @@ impl Graph {
     }
 }
 
-/// Imports the resolver cannot follow, and type-only or elided ones, are not edges.
-fn edges(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Edges {
+/// Imports that provably load another judged file when this one runs; anything less certain is no edge.
+fn parse_file(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Vec<Edge> {
+    if ts.program.source_type.is_typescript_definition() {
+        return Vec::new();
+    }
     let imports = ts.imports.get_or_init(|| collect_imports(ts));
     let rooted = Path::new("/").join(ts.path);
     let importer = Importer::new(
@@ -144,87 +166,176 @@ fn edges(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Edges {
         ts.program.source_type.is_javascript(),
     );
     let charge = work_budget(ts);
-    let elided = if importer.verbatim().unwrap_or(false) {
-        BTreeSet::new()
-    } else {
-        elided_declarations(ts)
-    };
-    let mut edges = Edges::new();
+    let elide = ts.program.source_type.is_typescript() && !importer.verbatim().unwrap_or(false);
+    let emitted = emitted(ts, !elide);
+    let mut edges = Vec::new();
     for import in imports {
         ts.take_work(1);
-        if elided.contains(&import.offset) {
+        if !loads(import, &emitted) {
             continue;
         }
-        let mut targets = Vec::new();
-        if importer
-            .read_folder(import, &|_| false, &mut targets, false, &charge, None)
-            .is_err()
+        if let Ok(Some(to)) = importer.agreed_target(import, &charge)
+            && judged(repo.policy.exclude, &to)
         {
-            continue;
+            edges.push(Edge {
+                offset: import.offset,
+                to,
+            });
         }
-        edges.extend(
-            targets
-                .into_iter()
-                .filter(|(target, type_only)| !type_only && judged(repo.policy.exclude, target))
-                .map(|(target, _)| (import.offset, target)),
-        );
     }
     edges
 }
 
-/// Import declarations TypeScript drops from its output because every binding is used only as a type.
-fn elided_declarations(ts: &TsCtx<'_>) -> BTreeSet<u32> {
-    let mut elided = BTreeSet::new();
-    if !ts.program.source_type.is_typescript() {
-        return elided;
-    }
-    let scoping = ts.semantic.scoping();
-    for node in ts.nodes() {
-        let AstKind::ImportDeclaration(declaration) = node.kind() else {
-            continue;
-        };
-        let Some(specifiers) = declaration.specifiers.as_ref().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let type_only = |specifier: &ImportDeclarationSpecifier<'_>| {
-            type_import(specifier)
-                || specifier.local().symbol_id.get().is_some_and(|symbol| {
-                    ts.counted(scoping.get_resolved_references(symbol))
-                        .all(type_reference)
-                })
-        };
-        if ts.counted(specifiers.iter()).all(type_only) {
-            elided.insert(declaration.source.span.start);
+/// Whether `import` names a module the file loads when it runs: a call always does, a declaration only when `emitted` holds it.
+fn loads(import: &Import, emitted: &BTreeSet<u32>) -> bool {
+    import.name.is_some()
+        && !import.builtin
+        && match import.kind {
+            Kind::Require | Kind::Dynamic => true,
+            Kind::Static | Kind::StaticRequire => emitted.contains(&import.offset),
+            Kind::TypeRequire | Kind::TypeImport | Kind::TypeDeclaration => false,
         }
-    }
-    elided
 }
 
-fn dependency_edges(
+/// Specifier offsets of top-level import declarations the compiler keeps; with `all`, every one not marked `type`.
+fn emitted(ts: &TsCtx<'_>, all: bool) -> BTreeSet<u32> {
+    let used = |symbol: Option<SymbolId>| symbol.is_some_and(|symbol| used(ts, symbol, &[]));
+    let import_equals = |declaration: &TSImportEqualsDeclaration<'_>, kept: bool| match &declaration
+        .module_reference
+    {
+        TSModuleReference::ExternalModuleReference(reference)
+            if kept && !declaration.import_kind.is_type() =>
+        {
+            Some(reference.expression.span.start)
+        }
+        _ => None,
+    };
+    let mut emitted = BTreeSet::new();
+    for statement in ts.counted(ts.program.body.iter()) {
+        let source = match statement {
+            Statement::ImportDeclaration(declaration) if !declaration.import_kind.is_type() => {
+                let kept = declaration.specifiers.as_ref().is_none_or(|specifiers| {
+                    all || ts.counted(specifiers.iter()).any(|specifier| {
+                        !type_import(specifier) && used(specifier.local().symbol_id.get())
+                    })
+                });
+                kept.then_some(declaration.source.span.start)
+            }
+            Statement::ExportAllDeclaration(declaration) if !declaration.export_kind.is_type() => {
+                Some(declaration.source.span.start)
+            }
+            Statement::ExportFromDeclaration(declaration)
+                if !declaration.export_kind.is_type()
+                    && (all
+                        || ts
+                            .counted(declaration.specifiers.iter())
+                            .any(|specifier| !specifier.export_kind.is_type())) =>
+            {
+                Some(declaration.source.span.start)
+            }
+            Statement::TSImportEqualsDeclaration(declaration) => {
+                import_equals(declaration, all || used(declaration.id.symbol_id.get()))
+            }
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::TSImportEqualsDeclaration(declaration) => {
+                    import_equals(declaration, true)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        emitted.extend(source);
+    }
+    emitted
+}
+
+/// Whether the compiler keeps a use of `symbol`: a value reference outside `declare` code, or one through an import alias it keeps.
+fn used(ts: &TsCtx<'_>, symbol: SymbolId, aliases: &[SymbolId]) -> bool {
+    ts.counted(ts.semantic.scoping().get_resolved_references(symbol))
+        .any(|reference| {
+            !type_reference(reference)
+                && !ambient(ts, reference.node_id())
+                && match alias(ts, reference.node_id()) {
+                    None => true,
+                    Some(declaration) => {
+                        matches!(
+                            ts.semantic.nodes().parent_kind(declaration.node_id()),
+                            AstKind::ExportDeclaration(_)
+                        ) || declaration.id.symbol_id.get().is_some_and(|alias| {
+                            !aliases.contains(&alias)
+                                && used(ts, alias, &[aliases, &[symbol]].concat())
+                        })
+                    }
+                }
+        })
+}
+
+/// The `import x = a.b` declaration whose name `id` belongs to.
+fn alias<'a>(ts: &TsCtx<'a>, id: NodeId) -> Option<&'a TSImportEqualsDeclaration<'a>> {
+    ts.ancestors(id)
+        .find(|node| !matches!(node.kind(), AstKind::TSQualifiedName(_)))
+        .and_then(|node| match node.kind() {
+            AstKind::TSImportEqualsDeclaration(declaration) => Some(declaration),
+            _ => None,
+        })
+}
+
+/// Whether `id` sits inside a `declare` declaration, which the compiler erases.
+fn ambient(ts: &TsCtx<'_>, id: NodeId) -> bool {
+    ts.ancestors(id).any(|node| match node.kind() {
+        AstKind::TSNamespaceDeclaration(declaration) => declaration.declare,
+        AstKind::TSExternalModuleDeclaration(declaration) => declaration.declare,
+        AstKind::TSGlobalDeclaration(declaration) => declaration.declare,
+        AstKind::Class(declaration) => declaration.declare,
+        AstKind::Function(declaration) => declaration.declare,
+        AstKind::VariableDeclaration(declaration) => declaration.declare,
+        AstKind::TSEnumDeclaration(declaration) => declaration.declare,
+        _ => false,
+    })
+}
+
+/// The edges of `path` as the repository holds it now, and those bytes; none when it is not a source file or does not parse.
+fn parse_dependency_file(
     ts: &TsCtx<'_>,
     repo: &RepoCtx<'_, '_>,
-    resolution: &Resolution<'_, '_>,
+    reader: &Reader<'_>,
     path: &str,
-) -> Edges {
+) -> io::Result<Option<(Vec<Edge>, Vec<u8>)>> {
     let Some(kind) = source_type(path) else {
-        return Edges::new();
+        return Ok(None);
     };
-    let reader = resolution
-        .tree
-        .reader
-        .expect("repository context has a reader");
-    // An unreadable or unparseable file has no edges here; its own scan reports it.
-    match reader.read(path) {
-        Ok(Some(bytes)) => {
-            parse_dependency(ts, path, &bytes, kind, |child| edges(child, repo)).unwrap_or_default()
-        }
-        Ok(None) | Err(_) => Edges::new(),
-    }
+    let Some(bytes) = reader.read(path)? else {
+        return Ok(None);
+    };
+    Ok(
+        parse_dependency(ts, path, &bytes, kind, |child| parse_file(child, repo))
+            .ok()
+            .map(|edges| (edges, bytes)),
+    )
+}
+
+/// The first edge in `edges` that stays inside `members` without returning to `from`.
+fn into_component<'e>(edges: &'e [Edge], from: &str, members: &[String]) -> Option<&'e Edge> {
+    edges
+        .iter()
+        .find(|edge| edge.to != from && members.binary_search(&edge.to).is_ok())
 }
 
 fn cycles(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
-    let Ok(resolution) = &repo.resolution else {
-        return;
+    let resolution = match &repo.resolution {
+        Ok(resolution) => resolution,
+        // Without the repository's file list no import resolves, and a cycle would go unreported.
+        Err(error) => {
+            let imports = ts.imports.get_or_init(|| collect_imports(ts));
+            // Without tsconfig, assume the compiler keeps every import not marked `type`.
+            let emitted = emitted(ts, true);
+            if !ts.program.source_type.is_typescript_definition()
+                && imports.iter().any(|import| loads(import, &emitted))
+            {
+                findings.fail(crate::classified(repo.inventory_fault, error));
+            }
+            return;
+        }
     };
     let rooted = Path::new("/").join(ts.path);
     // A linked file is reported at its target.
@@ -234,32 +345,83 @@ fn cycles(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     let Ok(name) = repository_name(&rooted) else {
         return;
     };
+    let reader = resolution
+        .tree
+        .reader
+        .expect("repository context has a reader");
     let mut graph = repo.graph.lock().unwrap_or_else(PoisonError::into_inner);
     let members = graph.component(name, |node| {
-        if node == name {
-            edges(ts, repo)
+        let edges = if node == name {
+            parse_file(ts, repo)
         } else {
-            dependency_edges(ts, repo, resolution, node)
-        }
+            // An unreadable or unparseable file has no edges here; its own scan reports it.
+            parse_dependency_file(ts, repo, reader, node)
+                .ok()
+                .flatten()
+                .map_or_else(Vec::new, |(edges, _)| edges)
+        };
+        edges.into_iter().map(|edge| edge.to).collect()
     });
-    // One finding per component, at its first path, so unrelated changes leave its ledger key alone.
-    if members.len() < 2 || members[0] != name {
+    // One finding per component, at the first import of its first path, whichever member a narrowed check scans.
+    let canonical = members[0].clone();
+    if members.len() < 2 || !graph.reported.insert(canonical.clone()) {
         return;
     }
-    let Some((offset, next)) = graph.edges[name]
+    let cached: Vec<Vec<String>> = members
         .iter()
-        .find(|(_, to)| to != name && members.binary_search(to).is_ok())
-    else {
+        .map(|member| graph.edges[member.as_str()].clone())
+        .collect();
+    let mut circle = vec![canonical.clone()];
+    if let Some(to) = cached[0]
+        .iter()
+        .find(|to| **to != canonical && members.binary_search(to).is_ok())
+    {
+        circle.extend(graph.path_back(to, &canonical, &members));
+    }
+    drop(graph);
+    // The graph may hold earlier reads, so every member, the scanned one too, must still import what the graph says.
+    let mut place = None;
+    for (member, cached) in members.iter().zip(&cached) {
+        let current = match parse_dependency_file(ts, repo, reader, member) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                findings.fail(error);
+                return;
+            }
+        };
+        let agrees = |edges: &[Edge]| edges.iter().map(|edge| &edge.to).eq(cached.iter());
+        // The scanned file's own bytes place its finding, and the file on disk must agree with them.
+        let Some((edges, bytes)) = current
+            .filter(|(edges, _)| agrees(edges))
+            .map(|(edges, bytes)| {
+                if member == name {
+                    (parse_file(ts, repo), None)
+                } else {
+                    (edges, Some(bytes))
+                }
+            })
+            .filter(|(edges, _)| agrees(edges))
+        else {
+            findings.fail(crate::red(format!(
+                "{member} changed during the scan; run the check again"
+            )));
+            return;
+        };
+        if *member == canonical {
+            place = into_component(&edges, &canonical, &members)
+                .map(|edge| (edge.offset as usize, bytes));
+        }
+    }
+    let Some((offset, bytes)) = place else {
         return;
     };
-    let mut circle = vec![name.to_owned()];
-    circle.extend(graph.path_back(next, name, &members));
-    findings.report(
-        *offset as usize,
-        Some(&format!(
-            "{} modules import each other: {}",
-            members.len(),
-            circle.join(" -> ")
-        )),
+    let note = format!(
+        "{} modules import each other: {}",
+        members.len(),
+        circle.join(" -> ")
     );
+    match bytes {
+        None => findings.report(offset, Some(&note)),
+        Some(bytes) => findings.report_in(canonical, bytes, offset, Some(&note)),
+    }
 }

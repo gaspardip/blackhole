@@ -1225,6 +1225,50 @@ fn git_killed_on(dir: &Path, subcommand: &str, signal: &str, once: bool) {
 
 #[cfg(unix)]
 #[test]
+fn a_stopped_inventory_listing_keeps_no_verdict_for_a_file_with_imports() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.ts"), "import './b';\n").unwrap();
+    fs::write(root.join("b.ts"), "export const b = 1;\n").unwrap();
+    let shims = tempdir().unwrap();
+    // Only the repository-wide listing that import cycles need is stopped.
+    git_shim(
+        shims.path(),
+        r#"case " $* " in *" -- . "*) kill -TERM $$;; esac"#,
+    );
+    let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+        .current_dir(root)
+        .env("PATH", shims.path())
+        .args(["check", "a.ts"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(75), "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_with_no_runtime_import_does_not_need_the_inventory() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.ts"), "export const loader = require;\n").unwrap();
+    fs::write(
+        root.join("b.ts"),
+        "import type { C } from './c';\n\nexport type B = C;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("c.ts"),
+        "declare module 'virtual' {\n  export * from './b';\n}\n",
+    )
+    .unwrap();
+    let expected = check(root, &["a.ts", "b.ts", "c.ts"], 0);
+    fs::write(root.join(OsStr::from_bytes(b"x\xff.ts")), "").unwrap();
+    assert_eq!(check(root, &["a.ts", "b.ts", "c.ts"], 0), expected);
+}
+
+#[cfg(unix)]
+#[test]
 fn check_keeps_no_verdict_for_a_stopped_machine() {
     let dir = repo();
     let root = dir.path();

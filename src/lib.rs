@@ -150,7 +150,7 @@ pub(crate) fn unresolvable(name: &str, error: &io::Error) -> io::Error {
     }
 }
 
-fn classified(fault: Fault, message: impl fmt::Display) -> io::Error {
+pub(crate) fn classified(fault: Fault, message: impl fmt::Display) -> io::Error {
     io::Error::other(Classified {
         fault,
         message: message.to_string(),
@@ -553,7 +553,7 @@ fn scan_files<'a, S: Send>(
         config.engine_settings(),
         config.import_policy(),
         |enabled| {
-            let paths = enabled.then(|| inventory(&mut source).map_err(|error| error.to_string()));
+            let paths = enabled.then(|| inventory(&mut source));
             let reader = packs::boundary::Reader::new(move |name| read(&mut source, name));
             (paths, reader, ())
         },
