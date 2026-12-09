@@ -312,10 +312,11 @@ def main() -> None:
         projects = [Project(**row) for row in json.loads(args.manifest.read_text())]
         version = run(Path.cwd(), environment(Path(os.devnull)), binary, "--version").stdout.split()[-1]
         if args.command == "local":
+            # report reads every project under --out as one run, so a local run never adds to an older one.
+            if out.exists():
+                raise RuntimeError(f"{out} exists; local results need a new --out")
             for project in projects:
-                if (fork_rows := out / project.name / "prs.jsonl").exists():
-                    raise RuntimeError(f"{fork_rows} exists; local results need their own --out")
-                (out / project.name).mkdir(parents=True, exist_ok=True)
+                (out / project.name).mkdir(parents=True)
                 local_project(project, binary, version, out / project.name)
             return
         urls = fork_urls(args.fork_url)

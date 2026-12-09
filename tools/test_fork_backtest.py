@@ -366,12 +366,13 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertIn("error: unexpected argument", result.stderr)
         self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
 
-    def test_local_refuses_a_directory_that_holds_fork_results(self) -> None:
-        self.assertEqual(self.open_prs().returncode, 0)
+    def test_local_refuses_an_out_that_already_exists(self) -> None:
+        (self.out / "other").mkdir(parents=True)
+        (self.out / "other" / "verdicts.jsonl").write_text("")
         result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("prs.jsonl", result.stderr)
-        self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
+        self.assertIn(str(self.out), result.stderr)
+        self.assertFalse((self.out / "example").exists())
 
 
 if __name__ == "__main__":
