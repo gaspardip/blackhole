@@ -315,6 +315,47 @@ fn ledger_never_grows_past_what_head_committed() {
 }
 
 #[test]
+fn ledger_stops_when_head_names_a_commit_git_cannot_read() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let head = head(root);
+    fs::remove_file(root.join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
+    let before = baseline(root, &[("a.py", 2)]);
+    let out = run(root, &["ledger"], 1);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&head),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_moves_a_row_past_a_staged_move_from_a_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "x\n").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    let out = command("git")
+        .arg("mv")
+        .arg(std::ffi::OsStr::from_bytes(b"\xff.txt"))
+        .arg("notes.txt")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
 fn ledger_does_not_follow_an_unstaged_move() {
     let dir = repo();
     let root = dir.path();

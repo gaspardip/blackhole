@@ -94,21 +94,30 @@ pub(crate) struct Head<'a> {
 impl<'a> Head<'a> {
     /// None before the first commit.
     pub(crate) fn resolve(root: &'a Path) -> io::Result<Option<Self>> {
-        let out = command()
-            .current_dir(root)
-            .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-            .output()
-            .map_err(|e| start(&e))?;
-        match out.status.code() {
-            Some(0) => {}
-            Some(1) if out.stdout.is_empty() => return Ok(None),
-            _ => return Err(failure(out.status, &out.stderr)),
-        }
-        let commit = String::from_utf8(out.stdout).map_err(io::Error::other)?;
-        Ok(Some(Self {
-            root,
-            commit: commit.trim_end().to_owned(),
-        }))
+        let verify = |name: &str| -> io::Result<Option<String>> {
+            let out = command()
+                .current_dir(root)
+                .args(["rev-parse", "--verify", "--quiet", name])
+                .output()
+                .map_err(|e| start(&e))?;
+            match out.status.code() {
+                Some(0) => String::from_utf8(out.stdout)
+                    .map(|id| Some(id.trim_end().to_owned()))
+                    .map_err(io::Error::other),
+                Some(1) if out.stdout.is_empty() => Ok(None),
+                _ => Err(failure(out.status, &out.stderr)),
+            }
+        };
+        // Unpeeled, HEAD fails only while its branch is unborn; peeling also fails on a commit git cannot read.
+        let Some(id) = verify("HEAD")? else {
+            return Ok(None);
+        };
+        let commit = verify(&format!("{id}^{{commit}}"))?.ok_or_else(|| {
+            io::Error::other(format!(
+                "HEAD names {id}, which is not a commit git can read"
+            ))
+        })?;
+        Ok(Some(Self { root, commit }))
     }
     fn git(&self, args: &[&str]) -> io::Result<Vec<u8>> {
         output(command().current_dir(self.root).args(args))
@@ -147,7 +156,24 @@ impl<'a> Head<'a> {
             &self.commit,
             "--",
         ])?;
-        parse_changes(&String::from_utf8(raw).map_err(io::Error::other)?)
+        let mut fields = raw.split(|&b| b == 0).filter(|field| !field.is_empty());
+        let mut changes = Vec::new();
+        while let Some(status) = fields.next() {
+            let (Some(from), Some(to)) = (fields.next(), fields.next()) else {
+                return Err(io::Error::other("incomplete git diff"));
+            };
+            if status.first() != Some(&b'R') {
+                return Err(io::Error::other("unexpected git diff status"));
+            }
+            // A path that is not UTF-8 is no ledger key, so its rename has no row to move.
+            if let (Ok(from), Ok(to)) = (std::str::from_utf8(from), std::str::from_utf8(to)) {
+                changes.push(Change {
+                    kind: Kind::Moved(from.to_owned()),
+                    path: to.to_owned(),
+                });
+            }
+        }
+        Ok(changes)
     }
 }
 
