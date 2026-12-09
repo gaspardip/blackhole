@@ -3,6 +3,7 @@ use std::{
     collections::BTreeMap,
     env,
     io::{self, BufRead, BufReader, Read, Write},
+    path::Path,
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
 };
 
@@ -85,24 +86,69 @@ pub(crate) fn ancestor(base: &str, head: &str) -> io::Result<bool> {
     }
 }
 
-/// The file HEAD committed at `path`, or none before the first commit.
-pub(crate) fn head_policy(path: &str) -> io::Result<Option<Vec<u8>>> {
-    let out = command()
-        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-        .output()
-        .map_err(|e| start(&e))?;
-    match out.status.code() {
-        Some(0) => {}
-        Some(1) if out.stdout.is_empty() => return Ok(None),
-        _ => return Err(failure(out.status, &out.stderr)),
+/// The commit HEAD named when it was resolved, read from the checkout root whatever directory the process is in.
+pub(crate) struct Head<'a> {
+    root: &'a Path,
+    commit: String,
+}
+impl<'a> Head<'a> {
+    /// None before the first commit.
+    pub(crate) fn resolve(root: &'a Path) -> io::Result<Option<Self>> {
+        let out = command()
+            .current_dir(root)
+            .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .output()
+            .map_err(|e| start(&e))?;
+        match out.status.code() {
+            Some(0) => {}
+            Some(1) if out.stdout.is_empty() => return Ok(None),
+            _ => return Err(failure(out.status, &out.stderr)),
+        }
+        let commit = String::from_utf8(out.stdout).map_err(io::Error::other)?;
+        Ok(Some(Self {
+            root,
+            commit: commit.trim_end().to_owned(),
+        }))
     }
-    let head = String::from_utf8(out.stdout).map_err(io::Error::other)?;
-    // Only the policy's own entries are read, so a path elsewhere in HEAD that is not UTF-8 cannot stop it.
-    let tree = Tree::listed(head.trim_end(), &[".blackhole"])?;
-    let mut batch = Batch::start()?;
-    let bytes = tree.policy(path, &mut batch)?;
-    batch.finish()?;
-    Ok(bytes)
+    fn git(&self, args: &[&str]) -> io::Result<Vec<u8>> {
+        output(command().current_dir(self.root).args(args))
+    }
+    /// The file this commit holds at `path`, reading only that path and the directories above it.
+    pub(crate) fn policy(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        let listing = self.git(&[
+            "ls-tree",
+            "--full-tree",
+            "-r",
+            "-t",
+            "-z",
+            &self.commit,
+            "--",
+            path,
+        ])?;
+        let tree = Tree::parse(listing, &self.commit)?;
+        tree.policy_blob(path)?
+            .map(|id| self.git(&["cat-file", "blob", id]))
+            .transpose()
+    }
+    /// The renames staged in the index since this commit.
+    // The index holds the staged blobs, so no clean filter the checkout names runs on the working tree.
+    pub(crate) fn staged_renames(&self) -> io::Result<Vec<Change>> {
+        let raw = self.git(&[
+            "diff",
+            "--cached",
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-status",
+            "-M",
+            // Only renames move an allowance, and a conflict's unmerged status has no rename to give.
+            "--diff-filter=R",
+            "-z",
+            &self.commit,
+            "--",
+        ])?;
+        parse_changes(&String::from_utf8(raw).map_err(io::Error::other)?)
+    }
 }
 
 enum Entry {
@@ -124,16 +170,15 @@ enum Blob<'a> {
 pub(crate) struct Tree(BTreeMap<String, Entry>);
 impl Tree {
     pub(crate) fn load(sha: &str) -> io::Result<Self> {
-        Self::listed(sha, &[])
+        Self::parse(
+            output(command().args(["ls-tree", "--full-tree", "-r", "-t", "-z", sha]))?,
+            sha,
+        )
     }
-    fn listed(sha: &str, paths: &[&str]) -> io::Result<Self> {
+    fn parse(listing: Vec<u8>, sha: &str) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
-        let listing = String::from_utf8(output(
-            command()
-                .args(["ls-tree", "--full-tree", "-r", "-t", "-z", sha, "--"])
-                .args(paths),
-        )?)
-        .map_err(|_| crate::red(format!("commit {sha} has a path that is not valid UTF-8")))?;
+        let listing = String::from_utf8(listing)
+            .map_err(|_| crate::red(format!("commit {sha} has a path that is not valid UTF-8")))?;
         for line in listing.split_terminator('\0') {
             let (header, path) = line
                 .split_once('\t')
@@ -155,6 +200,9 @@ impl Tree {
     }
     // Local check refuses a `.blackhole` that is not a directory, so a commit cannot hide its policy files behind one.
     pub(crate) fn policy(&self, path: &str, batch: &mut Batch) -> io::Result<Option<Vec<u8>>> {
+        self.policy_blob(path)?.map(|id| batch.read(id)).transpose()
+    }
+    fn policy_blob(&self, path: &str) -> io::Result<Option<&str>> {
         if path.starts_with(".blackhole/")
             && self
                 .0
@@ -167,7 +215,7 @@ impl Tree {
         }
         match self.0.get(path) {
             None => Ok(None),
-            Some(Entry::File(id)) => batch.read(id).map(Some),
+            Some(Entry::File(id)) => Ok(Some(id)),
             Some(_) => Err(crate::red(format!(
                 "{} must be a regular blob",
                 crate::diagnostic_text(path)
@@ -299,25 +347,6 @@ pub(crate) fn changes(base: &str, head: &str) -> io::Result<Vec<Change>> {
         head,
         "--",
     ])?)
-}
-
-/// The renames staged in the index since the last commit.
-// The index holds the staged blobs, so no clean filter the checkout names runs on the working tree.
-pub(crate) fn staged_renames(root: &std::path::Path) -> io::Result<Vec<Change>> {
-    let raw = output(command().current_dir(root).args([
-        "diff",
-        "--cached",
-        "--no-relative",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--name-status",
-        "-M",
-        // Only renames move an allowance, and a conflict's unmerged status has no rename to give.
-        "--diff-filter=R",
-        "-z",
-        "--",
-    ]))?;
-    parse_changes(&String::from_utf8(raw).map_err(io::Error::other)?)
 }
 
 fn parse_changes(raw: &str) -> io::Result<Vec<Change>> {

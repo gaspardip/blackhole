@@ -372,6 +372,59 @@ fn ledger_allows_nothing_once_the_working_ledger_is_gone() {
     assert!(!root.join(".blackhole/ledger").exists());
 }
 
+#[test]
+fn ledger_reads_no_committed_ledger_without_a_working_one() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    fs::create_dir_all(root.join(".blackhole")).unwrap();
+    fs::write(root.join(".blackhole/ledger"), "<<<<<<< ours\n").unwrap();
+    commit(root);
+    fs::remove_file(root.join(".blackhole/ledger")).unwrap();
+    regenerate(root, 0);
+    assert!(!root.join(".blackhole/ledger").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_past_a_deleted_policy_sibling_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    let sibling = root
+        .join(".blackhole")
+        .join(std::ffi::OsStr::from_bytes(b"\xff"));
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    fs::write(&sibling, "x").unwrap();
+    commit(root);
+    fs::remove_file(&sibling).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_reads_head_from_the_checkout_not_a_repository_inside_it() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let inner = root.join(".blackhole");
+    git(&inner, &["init", "-q", "--template="]);
+    fs::create_dir_all(inner.join(".blackhole")).unwrap();
+    fs::write(
+        inner.join(".blackhole/ledger"),
+        format!("{HEADER}{RULE}\t2\ta.py\n"),
+    )
+    .unwrap();
+    commit(&inner);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn ledger_reads_head_past_a_deleted_path_that_is_not_utf8() {
