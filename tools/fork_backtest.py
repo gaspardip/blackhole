@@ -69,9 +69,11 @@ def adopt(clone: Path, env: dict[str, str], binary: Path, version: str) -> str:
     return git(clone, env, "rev-parse", "HEAD").stdout.strip()
 
 
-def install_judge(clone: Path, env: dict[str, str], fork: str, version: str) -> None:
-    """Puts init's judge workflow on the fork's default branch, replacing any older copy."""
+def install_judge(clone: Path, env: dict[str, str], fork: str, version: str, adopted: str) -> None:
+    """Puts the adopted commit's judge workflow on the fork's default branch, replacing any older copy."""
     path = ".github/workflows/blackhole.yml"
+    # The replayed change may edit or delete the workflow, so it is read from the adoption alone.
+    content = git(clone, env, "show", f"{adopted}:{path}").stdout
     branch = run(clone, env, "gh", "api", f"repos/{fork}", "--jq", ".default_branch").stdout.strip()
     existing = run(clone, env, "gh", "api", f"repos/{fork}/contents/{path}?ref={branch}", "--jq", ".sha", check=False)
     if existing.returncode != 0 and "HTTP 404" not in existing.stdout:
@@ -79,7 +81,7 @@ def install_judge(clone: Path, env: dict[str, str], fork: str, version: str) -> 
     replace = ("-f", f"sha={existing.stdout.strip()}") if existing.returncode == 0 else ()
     run(clone, env, "gh", "api", "-X", "PUT", f"repos/{fork}/contents/{path}",
         "-f", f"message=chore: run the blackhole {version} judge",
-        "-f", f"content={base64.b64encode((clone / path).read_bytes()).decode()}", "-f", f"branch={branch}",
+        "-f", f"content={base64.b64encode(content.encode('utf-8', 'surrogateescape')).decode()}", "-f", f"branch={branch}",
         "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid", *replace)
 
 
@@ -124,7 +126,7 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
         k = replay.k
         if k == "01":
             # pull_request_target runs the default branch's workflow file, never the pull request base's.
-            install_judge(clone, operator, project.fork, version)
+            install_judge(clone, operator, project.fork, version, replay.adopted)
         git(clone, operator, "push", "-q", url,
             f"{replay.adopted}:refs/heads/backtest/{k}-base", f"{replay.head}:refs/heads/backtest/{k}-head")
         # Fork text names no upstream issue, pull request or person, so nothing reaches the upstream project.
@@ -160,6 +162,8 @@ def judge_locally(
         records.touch()
         result = run(repo, env, binary, "ci", "--base", base, "--head", head, "--findings", records, check=False)
         state, line, findings, gates = read_verdict(result, records.read_text(encoding="utf-8").splitlines())
+    if state == "error":
+        raise RuntimeError(f"change {k}: the judge exited {result.returncode}: {result.stdout.strip()}")
     lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
     for finding in findings:
         lines[finding.path, finding.rule].append(finding.line)
@@ -309,6 +313,8 @@ def main() -> None:
         version = run(Path.cwd(), environment(Path(os.devnull)), binary, "--version").stdout.split()[-1]
         if args.command == "local":
             for project in projects:
+                if (fork_rows := out / project.name / "prs.jsonl").exists():
+                    raise RuntimeError(f"{fork_rows} exists; local results need their own --out")
                 (out / project.name).mkdir(parents=True, exist_ok=True)
                 local_project(project, binary, version, out / project.name)
             return

@@ -76,8 +76,8 @@ python3 -I tools/fork_backtest.py report --labels benchmark/fork-backtest-labels
 
 ## Before a rule merges
 
-A new rule has no published binary yet, so `local` measures it with a build of its branch. It replays the same changes the same way, then judges each one by running that binary's `ci` on the replay instead of reading a GitHub run. It pushes nothing and needs no fork, no `gh` and no network beyond cloning each upstream. It writes `verdicts.jsonl` and `groups.jsonl` in the shape `collect` does, so `report` and the labeling step stay the same. It cannot show that GitHub would reach the same verdict: `collect` checks that once the binary is published.
+A new rule has no published binary yet, so `local` measures it with a build of its branch. It replays the same changes the same way, then judges each one by running that binary's `ci` on the replay instead of reading a GitHub run. It pushes nothing and needs no fork, no `gh` and no network beyond cloning each upstream. It writes `verdicts.jsonl` and `groups.jsonl` in the shape `collect` does, so `report` and the labeling step stay the same. It refuses a directory that holds `open` results, so give it its own `--out`. It cannot show that GitHub would reach the same verdict: `collect` checks that once the binary is published.
 
 ```bash
-python3 -I tools/fork_backtest.py local --binary /path/to/branch/blackhole --manifest benchmark/fork-backtest.json --out /path/to/results
+python3 -I tools/fork_backtest.py local --binary /path/to/branch/blackhole --manifest benchmark/fork-backtest.json --out /path/to/local-results
 ```

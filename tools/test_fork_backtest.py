@@ -25,7 +25,9 @@ if sys.argv[1:] == ['--version']:
 elif sys.argv[1:] == ['init']:
     assert 'remote "origin"' not in Path('.git/config').read_text()
     workflow = Path('.github/workflows/blackhole.yml')
-    workflow.parent.mkdir(parents=True)
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    Path('.blackhole').mkdir(exist_ok=True)
+    Path('.blackhole/ledger').write_text('')
     workflow.write_text('judge\\n')
     print('not guarded: no GitHub origin')
     sys.exit(1)
@@ -339,6 +341,38 @@ class ForkBacktestTests(unittest.TestCase):
         report = self.cli("report", "--labels", labels)
         self.assertEqual(report.returncode, 0, report.stderr)
         self.assertIn("| ts/no-comments | 1 | 0 | 0% |", (self.out / "report.md").read_text())
+
+    def test_open_installs_the_adopted_judge_when_the_first_change_deletes_it(self) -> None:
+        (self.work / ".github" / "workflows").mkdir(parents=True)
+        self.commit(".github/workflows/blackhole.yml", "judge\n", "Adopt (#5)")
+        git(self.work, self.env, "rm", "-q", ".github/workflows/blackhole.yml")
+        tip = self.commit("code.ts", "export const code = 5;\n", "Drop the judge (#6)")
+        git(self.work, self.env, "push", self.upstream, "main")
+        self.manifest.write_text(json.dumps([{
+            "name": "example", "upstream": str(self.upstream), "fork": "owner/example", "tip": tip, "limit": 1,
+        }]))
+        result = self.open_prs()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests()[0], self.workflow_request())
+
+    def test_local_fails_on_a_judge_that_crashes(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "blackhole ci: green", "code": 0, "records": []},
+            "Replay change 02": {"local": "error: unexpected argument", "code": 2, "records": None},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 02", result.stderr)
+        self.assertIn("error: unexpected argument", result.stderr)
+        self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
+
+    def test_local_refuses_a_directory_that_holds_fork_results(self) -> None:
+        self.assertEqual(self.open_prs().returncode, 0)
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("prs.jsonl", result.stderr)
+        self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
