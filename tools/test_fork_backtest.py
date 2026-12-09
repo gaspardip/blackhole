@@ -39,7 +39,9 @@ elif sys.argv[1] == 'ci':
     case = cases.get(head) or cases[subprocess.run(
         ['git', 'log', '-1', '--format=%s', head], capture_output=True, text=True, check=True).stdout.strip()]
     # Without a verdict, ci exits before it writes the findings file.
-    if case['records'] is not None:
+    if 'raw' in case:
+        Path(args[args.index('--findings') + 1]).write_bytes(bytes.fromhex(case['raw']))
+    elif case['records'] is not None:
         Path(args[args.index('--findings') + 1]).write_text(
             ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
     print('ts/no-comments fix the comment')
@@ -365,6 +367,31 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertIn("change 02", result.stderr)
         self.assertIn("error: unexpected argument", result.stderr)
         self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
+
+    def test_local_names_the_change_when_a_crashed_judge_leaves_partial_findings(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "error: crashed", "code": 2, "records": None, "raw": "ff"},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01", result.stderr)
+
+    def test_local_refuses_a_dangling_link_as_out(self) -> None:
+        self.out.symlink_to(self.root / "missing")
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "missing").exists())
+
+    def test_local_refuses_a_project_name_that_is_not_one_directory(self) -> None:
+        for name in ("../outside", "org/repo", ".."):
+            self.manifest.write_text(json.dumps([{
+                "name": name, "upstream": str(self.upstream), "fork": "owner/example", "tip": self.tip, "limit": 2,
+            }]))
+            result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+            self.assertNotEqual(result.returncode, 0, name)
+            self.assertIn(repr(name), result.stderr)
+            self.assertFalse(self.out.exists(), name)
+            self.assertFalse((self.root / "outside").exists())
 
     def test_local_refuses_an_out_that_already_exists(self) -> None:
         (self.out / "other").mkdir(parents=True)

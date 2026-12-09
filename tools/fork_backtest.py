@@ -14,7 +14,7 @@ from pathlib import Path
 # python3 -I leaves the script's directory off the path; only this repository's tools directory is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backtest import (
-    JUDGED, CommandError, adopt_without_origin, environment, git, read_verdict, run, without_git_overrides,
+    JUDGED, STATES, CommandError, adopt_without_origin, environment, git, read_verdict, run, without_git_overrides,
 )
 
 PULL = re.compile(r"\(#(\d+)\)$")
@@ -30,6 +30,11 @@ class Project:
     fork: str
     tip: str
     limit: int
+
+    def __post_init__(self) -> None:
+        # report reads exactly one directory level under --out, and nothing may land outside it.
+        if self.name in {"", ".", ".."} or Path(self.name).name != self.name:
+            raise ValueError(f"project name {self.name!r} must be a single directory name")
 
 
 @dataclass(frozen=True)
@@ -161,9 +166,9 @@ def judge_locally(
         # A run without a verdict exits before writing findings; read_verdict reads them only for judged runs.
         records.touch()
         result = run(repo, env, binary, "ci", "--base", base, "--head", head, "--findings", records, check=False)
+        if result.returncode not in STATES:
+            raise RuntimeError(f"change {k}: the judge exited {result.returncode}: {result.stdout.strip()}")
         state, line, findings, gates = read_verdict(result, records.read_text(encoding="utf-8").splitlines())
-    if state == "error":
-        raise RuntimeError(f"change {k}: the judge exited {result.returncode}: {result.stdout.strip()}")
     lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
     for finding in findings:
         lines[finding.path, finding.rule].append(finding.line)
@@ -312,9 +317,8 @@ def main() -> None:
         projects = [Project(**row) for row in json.loads(args.manifest.read_text())]
         version = run(Path.cwd(), environment(Path(os.devnull)), binary, "--version").stdout.split()[-1]
         if args.command == "local":
-            # report reads every project under --out as one run, so a local run never adds to an older one.
-            if out.exists():
-                raise RuntimeError(f"{out} exists; local results need a new --out")
+            # report reads every project under --out as one run, so a local run claims a new one or stops.
+            args.out.mkdir(parents=True)
             for project in projects:
                 (out / project.name).mkdir(parents=True)
                 local_project(project, binary, version, out / project.name)
