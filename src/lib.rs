@@ -286,18 +286,22 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
 pub fn regenerate(output: &mut impl Write) -> io::Result<bool> {
     let root = files::root()?;
     let _lock = files::lock(&root)?;
-    let mut policy = Policy::load(&root)?;
     // Rows start from the ledger HEAD committed, so a second run or a second move starts from the same rows; before the first commit only the working ledger exists.
-    if let Some(committed) = git::head_policy(files::LEDGER_PATH)? {
-        let committed = ledger::load(Some(&committed)).map_err(red)?;
-        let staged = git::staged_renames(&root)?;
-        // A file the ledger cannot name keeps no allowance, so its findings count as new.
-        let renames = verdict::renames(&staged)
-            .into_iter()
-            .filter(|(_, dest)| !ledger::invalid_path(dest))
-            .collect();
-        policy.base = ledger::moved_by(&committed, &renames);
-    }
+    // HEAD is read before the process enters `.blackhole`, so it is the checkout's own.
+    let committed = match git::head_policy(files::LEDGER_PATH)? {
+        Some(bytes) => {
+            let committed = ledger::load(Some(&bytes)).map_err(red)?;
+            let staged = git::staged_renames(&root)?;
+            // A file the ledger cannot name keeps no allowance, so its findings count as new.
+            let renames = verdict::renames(&staged)
+                .into_iter()
+                .filter(|(_, dest)| !ledger::invalid_path(dest))
+                .collect();
+            Some(ledger::moved_by(&committed, &renames))
+        }
+        None => None,
+    };
+    let policy = Policy::load_with(&root, committed)?;
     let scan = scan_all(&root, &policy, output)?;
     // Rows only move or shrink, so a finding that is over never stops the rest of the ledger from following the tree.
     if let Some(bytes) = policy.ledger_bytes {
@@ -393,12 +397,22 @@ struct Policy {
 
 impl Policy {
     fn load(root: &Path) -> io::Result<Self> {
+        Self::load_with(root, None)
+    }
+
+    /// `committed` stands in for the working ledger's rows, which are then never parsed.
+    fn load_with(root: &Path, committed: Option<ledger::Counts>) -> io::Result<Self> {
         let config =
             config::parse(&files::policy(&root.join("blackhole.toml"))?.unwrap_or_default())
                 .map_err(red)?;
         let entered = enter(root, ".blackhole", false)?;
         let ledger_bytes = policy(entered, "ledger")?;
-        let base = ledger::load(ledger_bytes.as_deref()).map_err(red)?;
+        // Without a working ledger nothing is allowed, whatever HEAD committed.
+        let base = match (&ledger_bytes, committed) {
+            (None, _) => ledger::Counts::new(),
+            (Some(_), Some(committed)) => committed,
+            (Some(bytes), None) => ledger::load(Some(bytes)).map_err(red)?,
+        };
         Ok(Self {
             config,
             entered,

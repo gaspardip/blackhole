@@ -346,6 +346,49 @@ fn ledger_runs_beside_an_unrelated_merge_conflict() {
     assert_eq!(ledger_text(root), HEADER);
 }
 
+#[test]
+fn ledger_rewrites_a_malformed_working_ledger_from_head() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    fs::write(root.join(".blackhole/ledger"), "<<<<<<< ours\n").unwrap();
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_allows_nothing_once_the_working_ledger_is_gone() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::remove_file(root.join(".blackhole/ledger")).unwrap();
+    check(root, &[], 1);
+    regenerate(root, 1);
+    assert!(!root.join(".blackhole/ledger").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_past_a_deleted_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "x").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::remove_file(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt"))).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn ledger_counts_a_move_to_an_unwritable_key_as_a_new_file() {

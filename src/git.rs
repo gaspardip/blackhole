@@ -97,7 +97,8 @@ pub(crate) fn head_policy(path: &str) -> io::Result<Option<Vec<u8>>> {
         _ => return Err(failure(out.status, &out.stderr)),
     }
     let head = String::from_utf8(out.stdout).map_err(io::Error::other)?;
-    let tree = Tree::load(head.trim_end())?;
+    // Only the policy's own entries are read, so a path elsewhere in HEAD that is not UTF-8 cannot stop it.
+    let tree = Tree::listed(head.trim_end(), &[".blackhole"])?;
     let mut batch = Batch::start()?;
     let bytes = tree.policy(path, &mut batch)?;
     batch.finish()?;
@@ -123,15 +124,15 @@ enum Blob<'a> {
 pub(crate) struct Tree(BTreeMap<String, Entry>);
 impl Tree {
     pub(crate) fn load(sha: &str) -> io::Result<Self> {
+        Self::listed(sha, &[])
+    }
+    fn listed(sha: &str, paths: &[&str]) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
-        let listing = String::from_utf8(output(command().args([
-            "ls-tree",
-            "--full-tree",
-            "-r",
-            "-t",
-            "-z",
-            sha,
-        ]))?)
+        let listing = String::from_utf8(output(
+            command()
+                .args(["ls-tree", "--full-tree", "-r", "-t", "-z", sha, "--"])
+                .args(paths),
+        )?)
         .map_err(|_| crate::red(format!("commit {sha} has a path that is not valid UTF-8")))?;
         for line in listing.split_terminator('\0') {
             let (header, path) = line
