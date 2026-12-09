@@ -111,7 +111,7 @@ impl Import {
     }
 }
 
-fn type_import(specifier: &ImportDeclarationSpecifier<'_>) -> bool {
+pub(super) fn type_import(specifier: &ImportDeclarationSpecifier<'_>) -> bool {
     matches!(specifier,ImportDeclarationSpecifier::ImportSpecifier(i) if i.import_kind.is_type())
 }
 

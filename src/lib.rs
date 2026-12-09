@@ -456,7 +456,7 @@ fn scan(
     let names = listing.names.iter().map(String::as_str);
     let script_dirs: BTreeSet<_> = names
         .clone()
-        .filter(|name| !rules.config.exclude.is_match(name) && engine::source_type(name).is_some())
+        .filter(|name| config::judged(&rules.config.exclude, name))
         .flat_map(|name| Path::new(name).ancestors().skip(1))
         .collect();
     // A narrowed listing leaves out the manifests above it, so git lists only the candidates, and a candidate that is a directory lists its descendants, which are not manifests.

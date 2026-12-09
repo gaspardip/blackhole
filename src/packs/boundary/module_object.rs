@@ -205,10 +205,10 @@ impl<'ctx, 'a> Kinds<'ctx, 'a> {
     }
     fn identifier(&self, i: &'a IdentifierReference<'a>) -> Option<Value> {
         let scope = self.ctx.semantic.scoping();
-        if i.reference_id.get().is_some_and(|r| {
-            let flags = scope.get_reference(r).flags();
-            flags.is_type_only() || flags.is_value_as_type()
-        }) {
+        if i.reference_id
+            .get()
+            .is_some_and(|r| values::type_reference(scope.get_reference(r)))
+        {
             return None;
         }
         if self.runtime_global(i) {

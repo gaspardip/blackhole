@@ -76,7 +76,7 @@ impl RepoCtx<'_, '_> {
 }
 
 impl Importer<'_, '_, '_> {
-    fn read_folder(
+    pub(super) fn read_folder(
         &self,
         import: &Import,
         matches: &impl Fn(&str) -> bool,

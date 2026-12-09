@@ -219,6 +219,7 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::boundary::BANNED,
         crate::packs::boundary::SIZE,
         crate::packs::boundary::FOLDER,
+        crate::packs::boundary::CYCLES,
         crate::packs::core::no_suppression::RULE,
         UNPARSEABLE,
         #[cfg(test)]
@@ -680,8 +681,7 @@ pub(crate) fn scan<'source, S, T>(
     prepare: impl FnOnce(bool) -> (Option<Result<RepositoryPaths, String>>, Reader<'source>, S),
     check: impl FnOnce(Scanner<'_, 'source>, &Reader<'source>, S) -> T,
 ) -> T {
-    let enabled = (!policy.bans.is_empty() || !policy.folder_denies.is_empty())
-        && rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
+    let enabled = rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
     let (paths, reader, state) = prepare(enabled);
     let repository = paths.map(|paths| RepoCtx::new(paths, &reader, policy));
     check(

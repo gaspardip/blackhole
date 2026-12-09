@@ -24,6 +24,7 @@ fn check(path: &str, text: &str, limit: usize, findings: &mut Findings) {
 }
 
 mod bases;
+mod cycles;
 mod folder;
 mod importer;
 mod imports;
@@ -34,6 +35,7 @@ mod specifier;
 mod values;
 
 use crate::{config::ImportPolicy, engine::TsCtx};
+pub use cycles::CYCLES;
 pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
@@ -73,6 +75,7 @@ pub struct RepoCtx<'a, 'source> {
     resolution: Result<Resolution<'a, 'source>, String>,
     policy: ImportPolicy<'a>,
     exports: folder::ExportCache,
+    graph: std::sync::Mutex<cycles::Graph>,
 }
 
 impl<'a, 'source> RepoCtx<'a, 'source> {
@@ -90,6 +93,7 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
             resolution,
             policy,
             exports: folder::ExportCache::default(),
+            graph: std::sync::Mutex::default(),
         }
     }
 }
