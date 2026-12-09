@@ -34,6 +34,10 @@ elif sys.argv[1:] == ['init']:
 elif sys.argv[1:] == ['ledger']:
     # The replay stages each change before it lets the ledger follow it.
     staged = subprocess.run(['git', 'diff', '--cached', '--name-only'], capture_output=True, text=True, check=True)
+    if os.environ.get('LEDGER_GONE'):
+        # A change that deletes the ledger stages its deletion before the ledger runs.
+        subprocess.run(['git', 'rm', '-q', '--', '.blackhole/ledger'], check=True)
+        sys.exit(0)
     Path('.blackhole/ledger').write_text(f'followed {staged.stdout.split()}\\n')
     print(os.environ.get('LEDGER_SAYS', 'a.ts:1:1\\tts/no-comments'))
     sys.exit(int(os.environ.get('LEDGER_CODE', '0')))
@@ -52,7 +56,7 @@ elif sys.argv[1] == 'ci':
             ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
     with Path(JUDGE).with_name('ledgers').open('a') as log:
         log.write(subprocess.run(['git', 'show', f'{head}:.blackhole/ledger'],
-                                 capture_output=True, text=True, check=True).stdout)
+                                 capture_output=True, text=True).stdout)
     print('ts/no-comments fix the comment')
     print(case['local'])
     sys.exit(case['code'])
@@ -377,6 +381,13 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "ledgers").read_text().splitlines(),
                          ["followed ['code.ts']", "followed ['code.ts']"])
+
+    def test_local_judges_a_change_that_deletes_the_ledger(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+        self.env["LEDGER_GONE"] = "1"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_fails_when_the_ledger_cannot_run(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({}))
