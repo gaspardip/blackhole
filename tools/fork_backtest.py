@@ -1,4 +1,4 @@
-"""Replay merged upstream changes as pull requests in forks, collect the judge's verdicts and report labels."""
+"""Replay merged upstream changes as pull requests in forks or locally, collect the judge's verdicts and report labels."""
 import argparse
 import base64
 import json
@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -82,9 +83,18 @@ def install_judge(clone: Path, env: dict[str, str], fork: str, version: str) -> 
         "-f", "committer[name]=Blackhole Backtest", "-f", "committer[email]=backtest@example.invalid", *replace)
 
 
-def open_project(project: Project, binary: Path, version: str, url: str, rows: Path) -> None:
-    # Pushes and gh calls need the operator's credentials; only git's per-command overrides are dropped.
-    operator = without_git_overrides()
+@dataclass(frozen=True)
+class Replay:
+    k: str
+    commit: str
+    base: str
+    number: int
+    adopted: str
+    head: str
+
+
+def replays(project: Project, binary: Path, version: str) -> Iterator[tuple[Path, dict[str, str], Replay]]:
+    """Each selected change committed on its adopted parent in a scratch clone, oldest first."""
     with tempfile.TemporaryDirectory() as scratch:
         home = Path(scratch) / "home"
         home.mkdir()
@@ -100,25 +110,66 @@ def open_project(project: Project, binary: Path, version: str, url: str, rows: P
             git(clone, env, "checkout", "-q", "--force", "--detach", base)
             git(clone, env, "clean", "-q", "-ffdx")
             adopted = adopt(clone, env, binary, version)
-            if n == 1:
-                # pull_request_target runs the default branch's workflow file, never the pull request base's.
-                install_judge(clone, operator, project.fork, version)
             mainline = ("-m", "1") if merge else ()
             git(clone, env, "cherry-pick", "--no-commit", *mainline, commit)
             git(clone, env, "commit", "-q", "--allow-empty", "-m", f"Replay change {k}")
             head = git(clone, env, "rev-parse", "HEAD").stdout.strip()
-            git(clone, operator, "push", "-q", url,
-                f"{adopted}:refs/heads/backtest/{k}-base", f"{head}:refs/heads/backtest/{k}-head")
-            # Fork text names no upstream issue, pull request or person, so nothing reaches the upstream project.
-            created = run(clone, operator, "gh", "pr", "create", "--repo", project.fork,
-                          "--base", f"backtest/{k}-base", "--head", f"backtest/{k}-head",
-                          "--title", f"Backtest {project.name} {k}",
-                          "--body", f"Replays an upstream change on its parent after adopting blackhole {version}. "
-                          f"Upstream commit {commit}, parent {base}.")
-            fork_pr = int(created.stdout.strip().splitlines()[-1].rsplit("/pull/", 1)[1])
-            pull = Pull(k, project.fork, commit, number, base, adopted, head, fork_pr)
-            with rows.open("a", encoding="utf-8") as file:
-                file.write(json.dumps(asdict(pull)) + "\n")
+            yield clone, env, Replay(k, commit, base, number, adopted, head)
+
+
+def open_project(project: Project, binary: Path, version: str, url: str, rows: Path) -> None:
+    # Pushes and gh calls need the operator's credentials; only git's per-command overrides are dropped.
+    operator = without_git_overrides()
+    for clone, _, replay in replays(project, binary, version):
+        k = replay.k
+        if k == "01":
+            # pull_request_target runs the default branch's workflow file, never the pull request base's.
+            install_judge(clone, operator, project.fork, version)
+        git(clone, operator, "push", "-q", url,
+            f"{replay.adopted}:refs/heads/backtest/{k}-base", f"{replay.head}:refs/heads/backtest/{k}-head")
+        # Fork text names no upstream issue, pull request or person, so nothing reaches the upstream project.
+        created = run(clone, operator, "gh", "pr", "create", "--repo", project.fork,
+                      "--base", f"backtest/{k}-base", "--head", f"backtest/{k}-head",
+                      "--title", f"Backtest {project.name} {k}",
+                      "--body", f"Replays an upstream change on its parent after adopting blackhole {version}. "
+                      f"Upstream commit {replay.commit}, parent {replay.base}.")
+        fork_pr = int(created.stdout.strip().splitlines()[-1].rsplit("/pull/", 1)[1])
+        pull = Pull(k, project.fork, replay.commit, replay.number, replay.base, replay.adopted, replay.head, fork_pr)
+        with rows.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(asdict(pull)) + "\n")
+
+
+def local_project(project: Project, binary: Path, version: str, directory: Path) -> None:
+    """Judges each replayed change with the binary itself: no fork, push or GitHub run."""
+    verdicts, groups = [], []
+    for clone, env, replay in replays(project, binary, version):
+        state, line, gates, found = judge_locally(clone, env, binary, directory.name, replay.k, replay.adopted, replay.head)
+        verdicts.append({"k": replay.k, "head": replay.head, "state": state, "verdict": line, "gates": gates})
+        groups.extend(found)
+    write_rows(directory / "verdicts.jsonl", verdicts)
+    write_rows(directory / "groups.jsonl", groups)
+
+
+def judge_locally(
+    repo: Path, env: dict[str, str], binary: Path, name: str, k: str, base: str, head: str,
+) -> tuple[str, str | None, list[str], list[dict]]:
+    """The state, verdict line and gates of `ci` on one change, and its findings grouped by (path, rule)."""
+    with tempfile.TemporaryDirectory() as scratch:
+        records = Path(scratch) / "findings.tsv"
+        # A run without a verdict exits before writing findings; read_verdict reads them only for judged runs.
+        records.touch()
+        result = run(repo, env, binary, "ci", "--base", base, "--head", head, "--findings", records, check=False)
+        state, line, findings, gates = read_verdict(result, records.read_text(encoding="utf-8").splitlines())
+    lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
+    for finding in findings:
+        lines[finding.path, finding.rule].append(finding.line)
+    groups = []
+    for (path, rule), numbers in sorted(lines.items()):
+        diff = git(repo, env, "diff", base, head, "--", path).stdout
+        # The head commits to the replayed change and the adopted version, so a label never moves runs.
+        groups.append({"id": f"{name}-{k}-{head[:12]}-{rule}-{path}", "k": k, "path": path, "rule": rule,
+                       "lines": sorted(numbers), "diff": diff})
+    return state, line, gates, groups
 
 
 def judged_on_github(pull: Pull) -> tuple[str, str]:
@@ -154,24 +205,12 @@ def collect_project(directory: Path, binary: Path, url: str) -> None:
                 if git(repo, env, "rev-parse", f"refs/heads/backtest/{pull.k}-{side}").stdout.strip() != sha:
                     raise RuntimeError(f"change {pull.k}: backtest/{pull.k}-{side} moved since it was opened")
             conclusion, remote = judged_on_github(pull)
-            records = Path(scratch) / f"{pull.k}.tsv"
-            # A run without a verdict exits before writing findings; read_verdict reads them only for judged runs.
-            records.touch()
-            local = run(repo, env, binary, "ci", "--base", pull.adopted_base, "--head", pull.head,
-                        "--findings", records, check=False)
-            state, line, findings, gates = read_verdict(local, records.read_text(encoding="utf-8").splitlines())
+            state, line, gates, found = judge_locally(repo, env, binary, directory.name, pull.k, pull.adopted_base, pull.head)
             if line != remote or (conclusion == "success") != (state == "green"):
                 raise RuntimeError(f"change {pull.k}: GitHub judged {conclusion} with {remote!r}, the local run {line!r}")
             verdicts.append({"k": pull.k, "head": pull.head, "fork_pr": pull.fork_pr, "state": state,
                              "verdict": line, "gates": gates})
-            lines: defaultdict[tuple[str, str], list[int]] = defaultdict(list)
-            for finding in findings:
-                lines[finding.path, finding.rule].append(finding.line)
-            for (path, rule), numbers in sorted(lines.items()):
-                diff = git(repo, env, "diff", pull.adopted_base, pull.head, "--", path).stdout
-                # The head commits to the replayed change and the adopted version, so a label never moves runs.
-                groups.append({"id": f"{directory.name}-{pull.k}-{pull.head[:12]}-{rule}-{path}", "k": pull.k, "path": path, "rule": rule,
-                               "lines": sorted(numbers), "diff": diff})
+            groups.extend(found)
     write_rows(directory / "verdicts.jsonl", verdicts)
     write_rows(directory / "groups.jsonl", groups)
 
@@ -240,15 +279,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     opening = commands.add_parser("open", help="push replay branches to each fork and open its pull requests")
-    opening.add_argument("--manifest", required=True, type=Path)
     collecting = commands.add_parser("collect", help="read each judge verdict and group its findings")
-    for command in (opening, collecting):
+    local = commands.add_parser("local", help="replay each change and judge it with the binary, without forks")
+    for command in (opening, local):
+        command.add_argument("--manifest", required=True, type=Path)
+    for command in (opening, collecting, local):
         command.add_argument("--binary", required=True, type=Path)
+    for command in (opening, collecting):
         command.add_argument("--fork-url", action="append", default=[],
                              help="name=url to reach a fork instead of https://github.com/<fork>.git")
     reporting = commands.add_parser("report", help="turn labeled groups into per-rule false-positive rates")
     reporting.add_argument("--labels", required=True, type=Path)
-    for command in (opening, collecting, reporting):
+    for command in (opening, collecting, local, reporting):
         command.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
@@ -256,15 +298,21 @@ def main() -> None:
         if args.command == "report":
             report(out, args.labels)
             return
-        urls = fork_urls(args.fork_url)
         binary = args.binary.resolve()
         if args.command == "collect":
+            urls = fork_urls(args.fork_url)
             for rows in sorted(out.glob("*/prs.jsonl")):
                 fork = read_rows(rows)[0]["fork"]
                 collect_project(rows.parent, binary, urls.get(rows.parent.name, f"https://github.com/{fork}.git"))
             return
         projects = [Project(**row) for row in json.loads(args.manifest.read_text())]
         version = run(Path.cwd(), environment(Path(os.devnull)), binary, "--version").stdout.split()[-1]
+        if args.command == "local":
+            for project in projects:
+                (out / project.name).mkdir(parents=True, exist_ok=True)
+                local_project(project, binary, version, out / project.name)
+            return
+        urls = fork_urls(args.fork_url)
         for project in projects:
             directory = out / project.name
             rows = directory / "prs.jsonl"

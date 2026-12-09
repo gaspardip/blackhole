@@ -15,6 +15,7 @@ SCRIPT = Path(__file__).with_name("fork_backtest.py").resolve()
 BLACKHOLE = """
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,7 +31,11 @@ elif sys.argv[1:] == ['init']:
     sys.exit(1)
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
-    case = json.loads(Path(JUDGE).read_text())[args[args.index('--head') + 1]]
+    cases = json.loads(Path(JUDGE).read_text())
+    head = args[args.index('--head') + 1]
+    # A local run knows its heads only after replaying, so its cases are keyed by the replay subject.
+    case = cases.get(head) or cases[subprocess.run(
+        ['git', 'log', '-1', '--format=%s', head], capture_output=True, text=True, check=True).stdout.strip()]
     # Without a verdict, ci exits before it writes the findings file.
     if case['records'] is not None:
         Path(args[args.index('--findings') + 1]).write_text(
@@ -308,6 +313,32 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertEqual(summary["gates"], {"protected": 1})
         self.assertIn("| ts/no-comments | 2 | 1 | 50% |", (self.out / "report.md").read_text())
 
+
+    def test_local_replays_and_judges_each_change_without_a_fork(self) -> None:
+        red = "blackhole ci: red (findings)"
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "blackhole ci: green", "code": 0, "records": []},
+            "Replay change 02": {"local": red, "code": 1, "records": [
+                ["ts/no-comments", "code.ts", 3], ["ts/no-comments", "code.ts", 1]]},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "requests.jsonl").exists())
+        self.assertEqual(git(self.fork, self.env, "for-each-ref").stdout, "")
+        verdicts = self.rows("verdicts.jsonl")
+        self.assertEqual([(row["k"], row["state"], row["verdict"], row["gates"]) for row in verdicts],
+                         [("01", "green", "blackhole ci: green", []), ("02", "red", red, ["findings"])])
+        groups = self.rows("groups.jsonl")
+        head = verdicts[1]["head"][:12]
+        self.assertEqual([(group["id"], group["path"], group["rule"], group["lines"]) for group in groups],
+                         [(f"example-02-{head}-ts/no-comments-code.ts", "code.ts", "ts/no-comments", [1, 3])])
+        self.assertIn("+export const code = 2;", groups[0]["diff"])
+        self.assertNotIn("blackhole.yml", groups[0]["diff"])
+        labels = self.root / "labels.json"
+        labels.write_text(json.dumps({groups[0]["id"]: {"label": "true-positive", "reason": "adds comments"}}))
+        report = self.cli("report", "--labels", labels)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("| ts/no-comments | 1 | 0 | 0% |", (self.out / "report.md").read_text())
 
 if __name__ == "__main__":
     unittest.main()
