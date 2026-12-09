@@ -14,7 +14,7 @@ from pathlib import Path
 # python3 -I leaves the script's directory off the path; only this repository's tools directory is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backtest import (
-    JUDGED, STATES, CommandError, adopt_without_origin, environment, git, read_verdict, run, without_git_overrides,
+    JUDGED, LEDGER, STATES, CommandError, adopt_without_origin, environment, git, read_verdict, run, without_git_overrides,
 )
 
 PULL = re.compile(r"\(#(\d+)\)$")
@@ -119,6 +119,11 @@ def replays(project: Project, binary: Path, version: str) -> Iterator[tuple[Path
             adopted = adopt(clone, env, binary, version)
             mainline = ("-m", "1") if merge else ()
             git(clone, env, "cherry-pick", "--no-commit", *mainline, commit)
+            # An agent moves the ledger rows of the files it moves, as `check` tells it to; 1 only means findings are over.
+            ledger = run(clone, env, binary, "ledger", check=False)
+            if ledger.returncode not in {0, 1}:
+                raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
+            git(clone, env, "add", "-f", "--", LEDGER)
             git(clone, env, "commit", "-q", "--allow-empty", "-m", f"Replay change {k}")
             head = git(clone, env, "rev-parse", "HEAD").stdout.strip()
             yield clone, env, Replay(k, commit, base, number, adopted, head)

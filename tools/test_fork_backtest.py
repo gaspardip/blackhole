@@ -31,6 +31,11 @@ elif sys.argv[1:] == ['init']:
     workflow.write_text('judge\\n')
     print('not guarded: no GitHub origin')
     sys.exit(1)
+elif sys.argv[1:] == ['ledger']:
+    # The replay stages each change before it lets the ledger follow it.
+    staged = subprocess.run(['git', 'diff', '--cached', '--name-only'], capture_output=True, text=True, check=True)
+    Path('.blackhole/ledger').write_text(f'followed {staged.stdout.split()}\\n')
+    sys.exit(int(os.environ.get('LEDGER_CODE', '0')))
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
     cases = json.loads(Path(JUDGE).read_text())
@@ -44,6 +49,9 @@ elif sys.argv[1] == 'ci':
     elif case['records'] is not None:
         Path(args[args.index('--findings') + 1]).write_text(
             ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
+    with Path(JUDGE).with_name('ledgers').open('a') as log:
+        log.write(subprocess.run(['git', 'show', f'{head}:.blackhole/ledger'],
+                                 capture_output=True, text=True, check=True).stdout)
     print('ts/no-comments fix the comment')
     print(case['local'])
     sys.exit(case['code'])
@@ -356,6 +364,23 @@ class ForkBacktestTests(unittest.TestCase):
         result = self.open_prs()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests()[0], self.workflow_request())
+
+    def test_local_lets_the_ledger_follow_each_change_before_committing_it(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+        # A ledger that refuses to shrink because the change adds findings still leaves the change to the judge.
+        self.env["LEDGER_CODE"] = "1"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "ledgers").read_text().splitlines(),
+                         ["followed ['code.ts']", "followed ['code.ts']"])
+
+    def test_local_fails_when_the_ledger_cannot_run(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({}))
+        self.env["LEDGER_CODE"] = "2"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01", result.stderr)
 
     def test_local_fails_on_a_judge_that_crashes(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({

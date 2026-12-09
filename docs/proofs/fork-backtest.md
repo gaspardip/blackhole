@@ -7,7 +7,7 @@ The published `@gaspardip/blackhole@0.0.0` judge ran on GitHub for 40 real merge
 [benchmark/fork-backtest.json](../../benchmark/fork-backtest.json) pins each project's upstream tip. From that tip, `tools/fork_backtest.py open` walks first-parent history and takes the newest 10 commits whose subject ends in a pull request number and whose diff touches a `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs` or `.jsx` file. For each change it:
 
 1. checks out the first parent, runs `blackhole init` there and commits what init wrote (`chore: adopt blackhole 0.0.0`), which records in the ledger every existing finding it can allow (`core/unparseable` is never allowed);
-2. applies the upstream change on top as `Replay change <k>`;
+2. stages the upstream change, runs `blackhole ledger` so the ledger follows the files the change moves and drops what it fixed, as `check` tells an author to, and commits both as `Replay change <k>`. The 40-change run above predates this step;
 3. pushes `backtest/<k>-base` and `backtest/<k>-head` to the fork and opens a pull request between them.
 
 Every commit uses one fixed identity and date. Fork text names no upstream issue, pull request or person. `pull_request_target` runs the workflow file on the repository's default branch, never the one on the pull request's base, so `open` first puts init's judge workflow on each fork's default branch.
