@@ -204,7 +204,7 @@ impl Finding {
     }
 }
 
-const UNPARSEABLE: Rule = Rule {
+pub(crate) const UNPARSEABLE: Rule = Rule {
     id: "core/unparseable",
     family: Family::Judge,
     gate: Gate::Blocking,
