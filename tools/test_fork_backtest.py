@@ -385,14 +385,15 @@ class ForkBacktestTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("change 01", result.stderr)
 
-    def test_local_fails_when_the_ledger_reports_an_error_as_red(self) -> None:
-        (self.root / "judge.json").write_text(json.dumps({}))
+    def test_local_fails_when_the_ledger_did_not_follow_the_change(self) -> None:
+        stale = {"local": "blackhole ci: red (findings, ledger)", "code": 1, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": stale}))
         self.env["LEDGER_CODE"] = "1"
         self.env["LEDGER_SAYS"] = "blackhole: blackhole.toml: unquoted keys cannot be empty"
         result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("change 01", result.stderr)
-        self.assertIn("blackhole.toml: unquoted keys cannot be empty", result.stderr)
+        self.assertIn("change 01: the ledger did not follow the change: blackhole ci: red (findings, ledger)",
+                      result.stderr)
 
     def test_local_keeps_going_when_an_overage_names_a_file_like_an_error(self) -> None:
         green = {"local": "blackhole ci: green", "code": 0, "records": []}

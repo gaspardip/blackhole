@@ -100,16 +100,11 @@ class Replay:
     head: str
 
 
-FINDING_ROW = re.compile(r".+:\d+:\d+ \S+")
-
-
 def follow(clone: Path, env: dict[str, str], binary: Path, k: str) -> None:
     """Stage the ledger an agent writes for the staged change, as `check` tells it to."""
     ledger = run(clone, env, binary, "ledger", check=False)
-    # Exit 1 also means findings are over; an error is the one `blackhole:` line that is not a `path:line:column rule` row.
-    if ledger.returncode not in {0, 1} or any(
-        line.startswith("blackhole: ") and not FINDING_ROW.fullmatch(line) for line in ledger.stdout.splitlines()
-    ):
+    # Exit 1 is an overage or an error alike; the judge's `ledger` gate says whether the ledger followed.
+    if ledger.returncode not in {0, 1}:
         raise RuntimeError(f"change {k}: blackhole ledger exited {ledger.returncode}: {ledger.stdout}")
     git(clone, env, "add", "-f", "--", LEDGER)
 
@@ -168,6 +163,8 @@ def local_project(project: Project, binary: Path, version: str, directory: Path)
     verdicts, groups = [], []
     for clone, env, replay in replays(project, binary, version, follow_ledger=True):
         state, line, gates, found = judge_locally(clone, env, binary, directory.name, replay.k, replay.adopted, replay.head)
+        if "ledger" in gates:
+            raise RuntimeError(f"change {replay.k}: the ledger did not follow the change: {line}")
         verdicts.append({"k": replay.k, "head": replay.head, "state": state, "verdict": line, "gates": gates})
         groups.extend(found)
     write_rows(directory / "verdicts.jsonl", verdicts)
