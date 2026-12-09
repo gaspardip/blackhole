@@ -94,30 +94,45 @@ pub(crate) struct Head<'a> {
 impl<'a> Head<'a> {
     /// None before the first commit.
     pub(crate) fn resolve(root: &'a Path) -> io::Result<Option<Self>> {
-        let verify = |name: &str| -> io::Result<Option<String>> {
+        let git = |args: &[&str]| -> io::Result<(Option<i32>, String)> {
             let out = command()
                 .current_dir(root)
-                .args(["rev-parse", "--verify", "--quiet", name])
+                .args(args)
                 .output()
                 .map_err(|e| start(&e))?;
-            match out.status.code() {
-                Some(0) => String::from_utf8(out.stdout)
-                    .map(|id| Some(id.trim_end().to_owned()))
+            let code = out.status.code();
+            match code {
+                Some(0..=2) => String::from_utf8(out.stdout)
+                    .map(|text| (code, text.trim_end().to_owned()))
                     .map_err(io::Error::other),
-                Some(1) if out.stdout.is_empty() => Ok(None),
                 _ => Err(failure(out.status, &out.stderr)),
             }
         };
-        // Unpeeled, HEAD fails only while its branch is unborn; peeling also fails on a commit git cannot read.
-        let Some(id) = verify("HEAD")? else {
-            return Ok(None);
+        // HEAD names its branch exactly, so neither a ref spelled HEAD nor an unreadable branch passes for an unborn one.
+        let name = match git(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])? {
+            (Some(0), branch) => match git(&["show-ref", "--exists", &branch])?.0 {
+                Some(0) => branch,
+                Some(2) => return Ok(None),
+                _ => {
+                    return Err(io::Error::other(format!(
+                        "git cannot read {branch}, the branch HEAD names"
+                    )));
+                }
+            },
+            (Some(1), _) => "HEAD".to_owned(),
+            _ => return Err(io::Error::other("git cannot read HEAD")),
         };
-        let commit = verify(&format!("{id}^{{commit}}"))?.ok_or_else(|| {
-            io::Error::other(format!(
-                "HEAD names {id}, which is not a commit git can read"
-            ))
-        })?;
-        Ok(Some(Self { root, commit }))
+        let verify =
+            |rev: &str| git(&["rev-parse", "--verify", "--quiet", "--end-of-options", rev]);
+        let (Some(0), id) = verify(&name)? else {
+            return Err(io::Error::other(format!("git cannot read {name}")));
+        };
+        match verify(&format!("{id}^{{commit}}"))? {
+            (Some(0), commit) => Ok(Some(Self { root, commit })),
+            _ => Err(io::Error::other(format!(
+                "{name} names {id}, which is not a commit git can read"
+            ))),
+        }
     }
     fn git(&self, args: &[&str]) -> io::Result<Vec<u8>> {
         output(command().current_dir(self.root).args(args))

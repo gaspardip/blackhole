@@ -201,20 +201,13 @@ fn regenerate(dir: &Path, code: i32) -> Vec<u8> {
     run(dir, &["ledger"], code).stdout
 }
 
-fn head(root: &Path) -> String {
-    String::from_utf8(git_output(root, &["rev-parse", "HEAD"]).stdout)
-        .unwrap()
-        .trim()
-        .to_owned()
-}
-
 fn ci_after_a_move(rows: &[(&str, usize)]) -> String {
     let dir = repo();
     let root = dir.path();
     fs::write(root.join("a.py"), MOVED).unwrap();
     baseline(root, rows);
     commit(root);
-    let before = head(root);
+    let before = rev(root);
     git(root, &["mv", "a.py", "b.py"]);
     commit(root);
     String::from_utf8(run(root, &["ci", "--base", &before, "--head", "HEAD"], 1).stdout).unwrap()
@@ -256,7 +249,7 @@ fn ledger_moves_an_allowance_with_a_staged_move() {
     fs::write(root.join("a.py"), MOVED).unwrap();
     baseline(root, &[("a.py", 1)]);
     commit(root);
-    let before = head(root);
+    let before = rev(root);
     git(root, &["mv", "a.py", "b.py"]);
     let text = String::from_utf8(check(root, &[], 1).stdout).unwrap();
     assert!(
@@ -321,12 +314,45 @@ fn ledger_stops_when_head_names_a_commit_git_cannot_read() {
     fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
     baseline(root, &[("a.py", 1)]);
     commit(root);
-    let head = head(root);
+    let head = rev(root);
     fs::remove_file(root.join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
     let before = baseline(root, &[("a.py", 2)]);
     let out = run(root, &["ledger"], 1);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains(&head),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[test]
+fn ledger_reads_the_working_ledger_on_an_unborn_branch_beside_a_tag_named_head() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let tagged = rev(root);
+    git(root, &["checkout", "-q", "--orphan", "fresh"]);
+    git(root, &["update-ref", "refs/tags/HEAD", &tagged]);
+    let before = baseline(root, &[("a.py", 2)]);
+    regenerate(root, 0);
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[test]
+fn ledger_stops_when_the_branch_ref_is_malformed() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let branch = String::from_utf8(git_output(root, &["symbolic-ref", "HEAD"]).stdout).unwrap();
+    fs::write(root.join(".git").join(branch.trim_end()), "garbage\n").unwrap();
+    let before = baseline(root, &[("a.py", 2)]);
+    let out = run(root, &["ledger"], 1);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(branch.trim_end()),
         "{out:?}"
     );
     assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
