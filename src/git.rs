@@ -85,6 +85,25 @@ pub(crate) fn ancestor(base: &str, head: &str) -> io::Result<bool> {
     }
 }
 
+/// The file HEAD committed at `path`, or none before the first commit.
+pub(crate) fn head_policy(path: &str) -> io::Result<Option<Vec<u8>>> {
+    let out = command()
+        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .output()
+        .map_err(|e| start(&e))?;
+    match out.status.code() {
+        Some(0) => {}
+        Some(1) if out.stdout.is_empty() => return Ok(None),
+        _ => return Err(failure(out.status, &out.stderr)),
+    }
+    let head = String::from_utf8(out.stdout).map_err(io::Error::other)?;
+    let tree = Tree::load(head.trim_end())?;
+    let mut batch = Batch::start()?;
+    let bytes = tree.policy(path, &mut batch)?;
+    batch.finish()?;
+    Ok(bytes)
+}
+
 enum Entry {
     File(String),
     Link(String),
@@ -265,7 +284,7 @@ impl Tree {
 }
 
 pub(crate) fn changes(base: &str, head: &str) -> io::Result<Vec<Change>> {
-    let raw = run(&[
+    parse_changes(&run(&[
         // A rename is scored by the attributes of its files, and the working tree's are not part of either commit.
         &format!("--attr-source={base}"),
         "diff",
@@ -278,7 +297,29 @@ pub(crate) fn changes(base: &str, head: &str) -> io::Result<Vec<Change>> {
         base,
         head,
         "--",
-    ])?;
+    ])?)
+}
+
+/// The renames staged in the index since the last commit.
+// The index holds the staged blobs, so no clean filter the checkout names runs on the working tree.
+pub(crate) fn staged_renames(root: &std::path::Path) -> io::Result<Vec<Change>> {
+    let raw = output(command().current_dir(root).args([
+        "diff",
+        "--cached",
+        "--no-relative",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-status",
+        "-M",
+        // Only renames move an allowance, and a conflict's unmerged status has no rename to give.
+        "--diff-filter=R",
+        "-z",
+        "--",
+    ]))?;
+    parse_changes(&String::from_utf8(raw).map_err(io::Error::other)?)
+}
+
+fn parse_changes(raw: &str) -> io::Result<Vec<Change>> {
     let mut fields = raw.split_terminator('\0');
     let mut changes = Vec::new();
     while let Some(status) = fields.next() {

@@ -277,7 +277,7 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
     Ok(())
 }
 
-/// Regenerates the repository ledger within its existing allowances, even while findings are over.
+/// Regenerates the repository ledger within the allowances HEAD committed, moved with staged renames, even while findings are over.
 ///
 /// Leaves the process inside the repository's `.blackhole` directory when there is one.
 ///
@@ -286,7 +286,18 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
 pub fn regenerate(output: &mut impl Write) -> io::Result<bool> {
     let root = files::root()?;
     let _lock = files::lock(&root)?;
-    let policy = Policy::load(&root)?;
+    let mut policy = Policy::load(&root)?;
+    // Rows start from the ledger HEAD committed, so a second run or a second move starts from the same rows; before the first commit only the working ledger exists.
+    if let Some(committed) = git::head_policy(files::LEDGER_PATH)? {
+        let committed = ledger::load(Some(&committed)).map_err(red)?;
+        let staged = git::staged_renames(&root)?;
+        // A file the ledger cannot name keeps no allowance, so its findings count as new.
+        let renames = verdict::renames(&staged)
+            .into_iter()
+            .filter(|(_, dest)| !ledger::invalid_path(dest))
+            .collect();
+        policy.base = ledger::moved_by(&committed, &renames);
+    }
     let scan = scan_all(&root, &policy, output)?;
     // Rows only move or shrink, so a finding that is over never stops the rest of the ledger from following the tree.
     if let Some(bytes) = policy.ledger_bytes {

@@ -14,7 +14,7 @@ Git 2.45 or newer: every git call the tool makes passes `--no-lazy-fetch`, and a
 
 ## What the local commands promise
 
-`check`, `ledger` and `object` write only inside the checkout, take policy only from `blackhole.toml`, `.blackhole/ledger` and `.blackhole/objections` inside it, and run no program the checkout's git configuration names. They refuse to run when the root git reports is not the directory that holds the nearest `.git`.
+`check`, `ledger` and `object` write only inside the checkout, take policy only from `blackhole.toml`, `.blackhole/ledger` and `.blackhole/objections` inside it (and `ledger` from the ledger HEAD committed), and run no program the checkout's git configuration names. They refuse to run when the root git reports is not the directory that holds the nearest `.git`.
 
 Which untracked files they look at is git's answer: its standard ignore rules apply wherever git keeps them (`.gitignore`, the git directory's `info/exclude`, the user's `core.excludesFile`). An ignore rule never hides a tracked file, and `ci` reads commits, where no ignore rule applies.
 
@@ -46,7 +46,7 @@ Explain any changed line in `tests/corpus/*.snapshot` in the pull request.
 
 The ledger at `.blackhole/ledger` records existing findings by rule and path.
 A moved file keeps its allowance only when the change's ledger names the new path; `ci` names a row its change moved without it, and a move onto a path that already has a row keeps the larger allowance.
-`blackhole init` creates the first ledger and the judge workflow, and its last line says whether GitHub guards the repository; `blackhole canary` proves it with a draft pull request. `blackhole ledger` can only shrink existing allowances, and it does so even while a finding is over; a file that does not parse keeps its rows.
+`blackhole init` creates the first ledger and the judge workflow, and its last line says whether GitHub guards the repository; `blackhole canary` proves it with a draft pull request. `blackhole ledger` rewrites the ledger from the one HEAD committed: a row moves with its file when git sees the rename in the index, and it can only shrink, even while a finding is over; a file that does not parse keeps its rows.
 
 Only the root `blackhole.toml` sets repository-relative `exclude` globs.
 File an overage with `blackhole object <rule> <path> <reason>`. Objections last through day 30 and accept one renewal with `--renew`.

@@ -211,7 +211,7 @@ fn head(root: &Path) -> String {
 fn ci_after_a_move(rows: &[(&str, usize)]) -> String {
     let dir = repo();
     let root = dir.path();
-    fs::write(root.join("a.py"), "#noqa\nx = 1\ny = 2\nz = 3\nw = 4\n").unwrap();
+    fs::write(root.join("a.py"), MOVED).unwrap();
     baseline(root, rows);
     commit(root);
     let before = head(root);
@@ -240,6 +240,124 @@ fn ci_drops_a_moved_row_when_the_destination_has_its_own() {
         )),
         "{text}"
     );
+}
+
+fn ledger_text(root: &Path) -> String {
+    fs::read_to_string(root.join(".blackhole/ledger")).unwrap()
+}
+
+// Five lines keep the file above git's rename threshold after the comment is gone.
+const MOVED: &str = "#noqa\nx = 1\ny = 2\nz = 3\nw = 4\n";
+
+#[test]
+fn ledger_moves_an_allowance_with_a_staged_move() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let before = head(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    let text = String::from_utf8(check(root, &[], 1).stdout).unwrap();
+    assert!(
+        text.ends_with(&format!(
+            "a.py {RULE}: ledger allows 1, found 0; run blackhole ledger\n"
+        )),
+        "{text}"
+    );
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+    check(root, &[], 0);
+    commit(root);
+    assert_eq!(ci_line(root, &before, 0), "blackhole ci: green");
+}
+
+#[test]
+fn ledger_follows_a_file_moved_twice_before_the_commit() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    git(root, &["mv", "b.py", "c.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tc.py\n"));
+}
+
+#[test]
+fn ledger_moves_and_shrinks_rows_while_another_file_is_over() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join("fixed.py"), "#noqa").unwrap();
+    baseline(root, &[("a.py", 1), ("fixed.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    fs::write(root.join("fixed.py"), "pass").unwrap();
+    fs::write(root.join("new.py"), "#noqa").unwrap();
+    let text = String::from_utf8(regenerate(root, 1)).unwrap();
+    assert!(text.starts_with("new.py:1:1 "), "{text}");
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_never_grows_past_what_head_committed() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[test]
+fn ledger_does_not_follow_an_unstaged_move() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::rename(root.join("a.py"), root.join("b.py")).unwrap();
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), HEADER);
+}
+
+#[test]
+fn ledger_runs_beside_an_unrelated_merge_conflict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n").unwrap();
+    fs::write(root.join("notes.txt"), "base\n").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["checkout", "-qb", "other"]);
+    fs::write(root.join("notes.txt"), "other\n").unwrap();
+    commit(root);
+    git(root, &["checkout", "-q", "-"]);
+    fs::write(root.join("notes.txt"), "main\n").unwrap();
+    commit(root);
+    assert!(!git_output(root, &["merge", "-q", "other"]).status.success());
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), HEADER);
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_counts_a_move_to_an_unwritable_key_as_a_new_file() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "a\tb.py"]);
+    let text = String::from_utf8(regenerate(root, 1)).unwrap();
+    assert!(text.starts_with(r"a\tb.py:1:1 "), "{text}");
+    assert_eq!(ledger_text(root), HEADER);
 }
 
 #[test]
