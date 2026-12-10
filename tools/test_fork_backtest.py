@@ -15,6 +15,7 @@ SCRIPT = Path(__file__).with_name("fork_backtest.py").resolve()
 BLACKHOLE = """
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -24,15 +25,23 @@ if sys.argv[1:] == ['--version']:
 elif sys.argv[1:] == ['init']:
     assert 'remote "origin"' not in Path('.git/config').read_text()
     workflow = Path('.github/workflows/blackhole.yml')
-    workflow.parent.mkdir(parents=True)
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    Path('.blackhole').mkdir(exist_ok=True)
+    Path('.blackhole/ledger').write_text('')
     workflow.write_text('judge\\n')
     print('not guarded: no GitHub origin')
     sys.exit(1)
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
-    case = json.loads(Path(JUDGE).read_text())[args[args.index('--head') + 1]]
+    cases = json.loads(Path(JUDGE).read_text())
+    head = args[args.index('--head') + 1]
+    # A local run knows its heads only after replaying, so its cases are keyed by the replay subject.
+    case = cases.get(head) or cases[subprocess.run(
+        ['git', 'log', '-1', '--format=%s', head], capture_output=True, text=True, check=True).stdout.strip()]
     # Without a verdict, ci exits before it writes the findings file.
-    if case['records'] is not None:
+    if 'raw' in case:
+        Path(args[args.index('--findings') + 1]).write_bytes(bytes.fromhex(case['raw']))
+    elif case['records'] is not None:
         Path(args[args.index('--findings') + 1]).write_text(
             ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
     print('ts/no-comments fix the comment')
@@ -307,6 +316,90 @@ class ForkBacktestTests(unittest.TestCase):
         })
         self.assertEqual(summary["gates"], {"protected": 1})
         self.assertIn("| ts/no-comments | 2 | 1 | 50% |", (self.out / "report.md").read_text())
+
+
+    def test_local_replays_and_judges_each_change_without_a_fork(self) -> None:
+        red = "blackhole ci: red (findings)"
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "blackhole ci: green", "code": 0, "records": []},
+            "Replay change 02": {"local": red, "code": 1, "records": [
+                ["ts/no-comments", "code.ts", 3], ["ts/no-comments", "code.ts", 1]]},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "requests.jsonl").exists())
+        self.assertEqual(git(self.fork, self.env, "for-each-ref").stdout, "")
+        verdicts = self.rows("verdicts.jsonl")
+        self.assertEqual([(row["k"], row["state"], row["verdict"], row["gates"]) for row in verdicts],
+                         [("01", "green", "blackhole ci: green", []), ("02", "red", red, ["findings"])])
+        groups = self.rows("groups.jsonl")
+        head = verdicts[1]["head"][:12]
+        self.assertEqual([(group["id"], group["path"], group["rule"], group["lines"]) for group in groups],
+                         [(f"example-02-{head}-ts/no-comments-code.ts", "code.ts", "ts/no-comments", [1, 3])])
+        self.assertIn("+export const code = 2;", groups[0]["diff"])
+        self.assertNotIn("blackhole.yml", groups[0]["diff"])
+        labels = self.root / "labels.json"
+        labels.write_text(json.dumps({groups[0]["id"]: {"label": "true-positive", "reason": "adds comments"}}))
+        report = self.cli("report", "--labels", labels)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("| ts/no-comments | 1 | 0 | 0% |", (self.out / "report.md").read_text())
+
+    def test_open_installs_the_adopted_judge_when_the_first_change_deletes_it(self) -> None:
+        (self.work / ".github" / "workflows").mkdir(parents=True)
+        self.commit(".github/workflows/blackhole.yml", "judge\n", "Adopt (#5)")
+        git(self.work, self.env, "rm", "-q", ".github/workflows/blackhole.yml")
+        tip = self.commit("code.ts", "export const code = 5;\n", "Drop the judge (#6)")
+        git(self.work, self.env, "push", self.upstream, "main")
+        self.manifest.write_text(json.dumps([{
+            "name": "example", "upstream": str(self.upstream), "fork": "owner/example", "tip": tip, "limit": 1,
+        }]))
+        result = self.open_prs()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.requests()[0], self.workflow_request())
+
+    def test_local_fails_on_a_judge_that_crashes(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "blackhole ci: green", "code": 0, "records": []},
+            "Replay change 02": {"local": "error: unexpected argument", "code": 2, "records": None},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 02", result.stderr)
+        self.assertIn("error: unexpected argument", result.stderr)
+        self.assertFalse((self.out / "example" / "verdicts.jsonl").exists())
+
+    def test_local_names_the_change_when_a_crashed_judge_leaves_partial_findings(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({
+            "Replay change 01": {"local": "error: crashed", "code": 2, "records": None, "raw": "ff"},
+        }))
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01", result.stderr)
+
+    def test_local_refuses_a_dangling_link_as_out(self) -> None:
+        self.out.symlink_to(self.root / "missing")
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "missing").exists())
+
+    def test_local_refuses_a_project_name_that_is_not_one_directory(self) -> None:
+        for name in ("../outside", "org/repo", ".."):
+            self.manifest.write_text(json.dumps([{
+                "name": name, "upstream": str(self.upstream), "fork": "owner/example", "tip": self.tip, "limit": 2,
+            }]))
+            result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+            self.assertNotEqual(result.returncode, 0, name)
+            self.assertIn(repr(name), result.stderr)
+            self.assertFalse(self.out.exists(), name)
+            self.assertFalse((self.root / "outside").exists())
+
+    def test_local_refuses_an_out_that_already_exists(self) -> None:
+        (self.out / "other").mkdir(parents=True)
+        (self.out / "other" / "verdicts.jsonl").write_text("")
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(self.out), result.stderr)
+        self.assertFalse((self.out / "example").exists())
 
 
 if __name__ == "__main__":
