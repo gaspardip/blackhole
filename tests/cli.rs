@@ -341,6 +341,36 @@ fn ledger_reads_the_working_ledger_on_an_unborn_branch_beside_a_tag_named_head()
 }
 
 #[test]
+fn ledger_reads_the_working_ledger_when_head_ends_at_a_missing_branch() {
+    for shadow in [true, false] {
+        let dir = repo();
+        let root = dir.path();
+        fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+        baseline(root, &[("a.py", 1)]);
+        commit(root);
+        let committed = rev(root);
+        git(
+            root,
+            &["symbolic-ref", "refs/heads/alias", "refs/heads/gone"],
+        );
+        git(root, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+        if shadow {
+            git(
+                root,
+                &["update-ref", "refs/heads/refs/heads/alias", &committed],
+            );
+        }
+        let before = baseline(root, &[("a.py", 2)]);
+        regenerate(root, 0);
+        assert_eq!(
+            fs::read(root.join(".blackhole/ledger")).unwrap(),
+            before,
+            "shadow {shadow}"
+        );
+    }
+}
+
+#[test]
 fn ledger_stops_when_the_branch_ref_is_malformed() {
     let dir = repo();
     let root = dir.path();

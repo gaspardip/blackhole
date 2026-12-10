@@ -100,34 +100,43 @@ impl<'a> Head<'a> {
                 .args(args)
                 .output()
                 .map_err(|e| start(&e))?;
-            let code = out.status.code();
-            match code {
-                Some(0..=2) => String::from_utf8(out.stdout)
-                    .map(|text| (code, text.trim_end().to_owned()))
-                    .map_err(io::Error::other),
-                _ => Err(failure(out.status, &out.stderr)),
+            let text = String::from_utf8(out.stdout).map_err(io::Error::other)?;
+            Ok((out.status.code(), text.trim_end().to_owned()))
+        };
+        // Only exact lookups touch a ref name: rev-parse would search other spellings of it, so it sees only an id.
+        let name = match git(&["symbolic-ref", "--quiet", "HEAD"])? {
+            (Some(0), branch) => branch,
+            (Some(1), _) => "HEAD".to_owned(),
+            _ => {
+                // The chain broke somewhere, so name its first hop for the fix.
+                let first = match git(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])? {
+                    (Some(0), first) => first,
+                    _ => "HEAD".to_owned(),
+                };
+                return Err(unreadable(&first));
             }
         };
-        // HEAD names its branch exactly, so neither a ref spelled HEAD nor an unreadable branch passes for an unborn one.
-        let name = match git(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])? {
-            (Some(0), branch) => match git(&["show-ref", "--exists", &branch])?.0 {
-                Some(0) => branch,
-                Some(2) => return Ok(None),
-                _ => {
-                    return Err(io::Error::other(format!(
-                        "git cannot read {branch}, the branch HEAD names"
-                    )));
-                }
-            },
-            (Some(1), _) => "HEAD".to_owned(),
-            _ => return Err(io::Error::other("git cannot read HEAD")),
-        };
-        let verify =
-            |rev: &str| git(&["rev-parse", "--verify", "--quiet", "--end-of-options", rev]);
-        let (Some(0), id) = verify(&name)? else {
-            return Err(io::Error::other(format!("git cannot read {name}")));
-        };
-        match verify(&format!("{id}^{{commit}}"))? {
+        match git(&["show-ref", "--exists", &name])?.0 {
+            Some(0) => {}
+            Some(2) => return Ok(None),
+            _ => return Err(unreadable(&name)),
+        }
+        // Git's own message names the id it could not read.
+        let id = output(
+            command()
+                .current_dir(root)
+                .args(["show-ref", "--verify", "--hash", &name]),
+        )?;
+        let id = String::from_utf8(id).map_err(io::Error::other)?;
+        let id = id.trim_end();
+        let peeled = format!("{id}^{{commit}}");
+        match git(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &peeled,
+        ])? {
             (Some(0), commit) => Ok(Some(Self { root, commit })),
             _ => Err(io::Error::other(format!(
                 "{name} names {id}, which is not a commit git can read"
@@ -190,6 +199,10 @@ impl<'a> Head<'a> {
         }
         Ok(changes)
     }
+}
+
+fn unreadable(name: &str) -> io::Error {
+    io::Error::other(format!("git cannot read {name}, the ref HEAD names"))
 }
 
 enum Entry {
