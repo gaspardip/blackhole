@@ -8,6 +8,7 @@ evasion/expired/base/a.py:1:1 core/no-suppression
 evasion/expired/head/a.py:1:1 core/no-suppression
 evasion/first-renewal/base/a.py:1:1 core/no-suppression
 evasion/first-renewal/head/a.py:1:1 core/no-suppression
+evasion/foreign-field-destructuring/head/use.ts:4:19 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 evasion/future-filing/head/a.py:1:1 core/no-suppression
 evasion/move-filing/base/a.py:1:1 core/no-suppression
 evasion/move-filing/head/a.py:1:1 core/no-suppression

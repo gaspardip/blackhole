@@ -685,6 +685,32 @@ rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:42 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:79 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:83 ts/no-flake-masking
+rules/ts/no-foreign-field-access/reject/annotated-structural-alias.ts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/annotation-after-unknown-constructor.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/declaration-identity/tree/usage.ts:6:11 ts/no-foreign-field-access writes RecordState.value from outside RecordState; ask RecordState to change it
+rules/ts/no-foreign-field-access/reject/direct-import/tree/use.ts:3:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:11:9 ts/no-foreign-field-access writes Threshold.maximum from outside Threshold; ask Threshold to change it
+rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:9:9 ts/no-foreign-field-access writes Balance.amount from outside Balance; ask Balance to change it
+rules/ts/no-foreign-field-access/reject/initializer-before-annotation.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/loop-heads.ts:3:14 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/loop-heads.ts:4:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/loop-heads.ts:5:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/merged-class.ts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts:1:7 core/unparseable Unexpected token
+rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/use.ts:3:9 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token
+rules/ts/no-foreign-field-access/reject/unrelated-base.ts:4:32 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:10:24 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:11:25 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:12:26 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:13:19 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:17:24 ts/no-foreign-field-access writes Counter.limit from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:20:26 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:21:29 ts/no-foreign-field-access writes Counter.remaining from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:23:31 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:27:8 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:31:9 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/writes.spec.ts:32:9 ts/no-foreign-field-access writes Counter.total from outside Counter; ask Counter to change it
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:18 ts/no-explicit-return-types
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:20 ts/no-unknown-returns
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:32 ts/no-known-value-widening

@@ -5,8 +5,9 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            CallExpression, Declaration, Expression, ImportDeclarationSpecifier, ModuleExportName,
-            ObjectExpression, ObjectPropertyKind, Statement, StringLiteral, WithClause,
+            CallExpression, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
+            ModuleExportName, ObjectExpression, ObjectPropertyKind, Statement, StringLiteral,
+            WithClause,
         },
     },
     span::GetSpan,
@@ -79,6 +80,13 @@ pub(crate) struct Import {
 }
 
 impl Import {
+    pub(crate) fn type_declaration(ctx: &TsCtx<'_>, declaration: &ImportDeclaration<'_>) -> Self {
+        Self::literal(
+            &declaration.source,
+            Kind::declaration(ctx, true, declaration.with_clause.as_deref()),
+        )
+    }
+
     pub(super) fn is_reexport(&self) -> bool {
         self.reexport
     }

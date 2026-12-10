@@ -15,9 +15,10 @@ use oxc::{
         AstKind,
         ast::{
             Argument, BindingPattern, CallExpression, Expression, IdentifierReference,
-            MemberExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
+            ImportDeclaration, MemberExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
         },
     },
+    semantic::AstNode,
     span::GetSpan,
 };
 use std::collections::HashSet;
@@ -128,6 +129,14 @@ pub(crate) fn import_of<'a>(
     id: &IdentifierReference<'_>,
 ) -> Option<(&'a str, Imported<'a>)> {
     let decl = ctx.semantic.symbol_declaration(symbol(ctx, id)?);
+    let (import, name) = import_binding(ctx, decl)?;
+    Some((import.source.value.as_str()?, name))
+}
+
+pub(super) fn import_binding<'a>(
+    ctx: &TsCtx<'a>,
+    decl: &AstNode<'a>,
+) -> Option<(&'a ImportDeclaration<'a>, Imported<'a>)> {
     let AstKind::ImportDeclaration(import) = ctx.semantic.nodes().parent_kind(decl.id()) else {
         return None;
     };
@@ -137,7 +146,7 @@ pub(crate) fn import_of<'a>(
         AstKind::ImportNamespaceSpecifier(_) => Imported::Namespace,
         _ => return None,
     };
-    Some((import.source.value.as_str()?, name))
+    Some((import, name))
 }
 pub(super) fn destructured<'a>(
     ctx: &TsCtx<'a>,
@@ -456,24 +465,30 @@ pub(super) fn any_assigned_path<'a>(
 
 pub(crate) fn unwrapped<'a>(ctx: &TsCtx<'_>, mut expr: &'a Expression<'a>) -> &'a Expression<'a> {
     loop {
-        if !ctx.take_work(1) {
-            return expr;
+        match unwrap_chain(ctx, expr) {
+            Ok(Expression::SequenceExpression(seq)) if let Some(last) = seq.expressions.last() => {
+                expr = last;
+            }
+            Ok(expr) | Err(expr) => return expr,
         }
+    }
+}
+
+pub(super) fn unwrap_chain<'a>(
+    ctx: &TsCtx<'_>,
+    mut expr: &'a Expression<'a>,
+) -> Result<&'a Expression<'a>, &'a Expression<'a>> {
+    while ctx.take_work(1) {
         expr = inner(ctx, expr);
         if let Expression::ChainExpression(chain) = expr
             && let oxc::ast::ast::ChainElement::TSNonNullExpression(n) = &chain.expression
         {
             expr = &n.expression;
-            continue;
+        } else {
+            return Ok(expr);
         }
-        if let Expression::SequenceExpression(seq) = expr
-            && let Some(last) = seq.expressions.last()
-        {
-            expr = last;
-            continue;
-        }
-        return expr;
     }
+    Err(expr)
 }
 
 pub(crate) fn inner<'a>(ctx: &TsCtx<'_>, mut expr: &'a Expression<'a>) -> &'a Expression<'a> {

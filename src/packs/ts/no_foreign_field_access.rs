@@ -1,0 +1,251 @@
+mod bindings;
+mod classes;
+
+use self::{
+    bindings::{instance_candidates, typed_this},
+    classes::{ClassAt, class_declaration, unwritten_identifier},
+};
+use super::{
+    double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
+    values::{Imported, import_binding, inner, is_written, symbol, unwrap_chain},
+};
+use crate::{
+    engine::{Family, Findings, Gate, ModuleSource, RepoCtx, Rule, Run, TsCtx},
+    packs::boundary::Import,
+};
+pub(crate) use classes::ClassSource;
+use oxc::{
+    ast::{
+        AstKind,
+        ast::{Expression, MemberExpression, SimpleAssignmentTarget},
+    },
+    syntax::symbol::SymbolId,
+};
+use std::{cell::OnceCell, ops::ControlFlow, sync::Arc};
+
+pub(crate) const RULE: Rule = Rule {
+    id: "ts/no-foreign-field-access",
+    family: Family::Types,
+    gate: Gate::Blocking,
+    provenance: "Information hiding in A Philosophy of Software Design and deslop-please (MIT).",
+    fix: "Ask the class to change its own field through a method.",
+    run: Run::Repo(check),
+};
+
+struct Check<'check, 'ast, 'tree, 'source> {
+    ts: &'check TsCtx<'ast>,
+    repo: &'check RepoCtx<'tree, 'source>,
+    charge: &'check dyn Fn() -> Result<(), String>,
+    module: ModuleSource,
+    local: OnceCell<Arc<ClassSource>>,
+}
+
+impl Check<'_, '_, '_, '_> {
+    fn resolve(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
+        let ts = self.ts;
+        if let Some(offset) = class_declaration(ts, binding) {
+            let source = self
+                .local
+                .get_or_init(|| Arc::new(ClassSource::new(ts, Arc::clone(&self.module.path))));
+            return Ok(Some(ClassAt {
+                source: Arc::clone(source),
+                offset,
+            }));
+        }
+        let decl = ts.semantic.symbol_declaration(binding);
+        let Some((import, kind)) = import_binding(ts, decl) else {
+            return Ok(None);
+        };
+        let export = match kind {
+            Imported::Named(name) => name,
+            Imported::Default => "default",
+            Imported::Namespace => return Ok(None),
+        };
+        let import = Import::type_declaration(ts, import);
+        let Ok(Some(path)) = self
+            .repo
+            .boundary
+            .type_target(&self.module, &import, self.charge)
+        else {
+            return Ok(None);
+        };
+        self.repo.imported_class(ts, &path, export)
+    }
+
+    fn receiver(&self, member: &MemberExpression<'_>) -> Result<Option<(ClassAt, bool)>, String> {
+        let ts = self.ts;
+        match inner(ts, member.object()) {
+            Expression::Identifier(id) => {
+                let Some(binding) = symbol(ts, id) else {
+                    return Ok(None);
+                };
+                if !is_written(ts, binding)
+                    && let Some(class) = self.resolve(binding)?
+                {
+                    return Ok(Some((class, true)));
+                }
+                for candidate in instance_candidates(ts, binding) {
+                    if let Some(class) = self.resolve(candidate)? {
+                        return Ok(Some((class, false)));
+                    }
+                }
+                Ok(None)
+            }
+            Expression::ThisExpression(this) => {
+                let Some(binding) = typed_this(ts, this.node_id.get()) else {
+                    return Ok(None);
+                };
+                Ok(self.resolve(binding)?.map(|class| (class, false)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn judged(&self, member: &MemberExpression<'_>, owner: &ClassAt) -> Result<bool, String> {
+        let ts = self.ts;
+        let nodes = ts.semantic.nodes();
+        for node in ts.bounded_ancestors(member.node_id()) {
+            let AstKind::ClassBody(_) = node.kind() else {
+                continue;
+            };
+            let AstKind::Class(class) = nodes.parent_kind(node.id()) else {
+                continue;
+            };
+            if owner.is(ts.path, class.span.start) {
+                return Ok(false);
+            }
+            let Some(base) = class.heritage_expression() else {
+                continue;
+            };
+            let Some(binding) = unwritten_identifier(ts, base) else {
+                return Ok(false);
+            };
+            let Some(base) = self.resolve(binding)? else {
+                return Ok(false);
+            };
+            if base.same_declaration(owner) || base.summary().has_extends {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn foreign_owner(
+        &self,
+        member: &MemberExpression<'_>,
+        name: &str,
+    ) -> Result<Option<ClassAt>, String> {
+        let Some((owner, is_static)) = self.receiver(member)? else {
+            return Ok(None);
+        };
+        if owner.summary().owns_field(name, is_static) && self.judged(member, &owner)? {
+            Ok(Some(owner))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn inspect(&self, member: &MemberExpression<'_>, findings: &mut Findings) {
+        let property = match member {
+            MemberExpression::StaticMemberExpression(m) => {
+                Some((m.property.span.start, m.property.name.as_str()))
+            }
+            MemberExpression::ComputedMemberExpression(m) => match inner(self.ts, &m.expression) {
+                Expression::StringLiteral(literal) => literal
+                    .value
+                    .as_str()
+                    .map(|name| (literal.span.start, name)),
+                _ => None,
+            },
+            MemberExpression::PrivateFieldExpression(_) => None,
+        };
+        let Some((at, name)) = property else {
+            return;
+        };
+        match self.foreign_owner(member, name) {
+            Ok(Some(owner)) => {
+                let class = &owner.summary().name;
+                findings.report(
+                    at as usize,
+                    Some(&format!(
+                        "writes {class}.{name} from outside {class}; ask {class} to change it"
+                    )),
+                );
+            }
+            Ok(None) => {}
+            Err(note) => findings.report(at as usize, Some(&note)),
+        }
+    }
+}
+
+fn expression_member<'a>(
+    ts: &TsCtx<'_>,
+    expression: &'a Expression<'a>,
+) -> Option<&'a MemberExpression<'a>> {
+    match unwrap_chain(ts, expression).unwrap_or_else(|expr| expr) {
+        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+        expr => expr.as_member_expression(),
+    }
+}
+
+fn assignment_member<'a>(
+    ts: &TsCtx<'_>,
+    target: &'a SimpleAssignmentTarget<'a>,
+) -> Option<&'a MemberExpression<'a>> {
+    target.as_member_expression().or_else(|| {
+        target
+            .get_expression()
+            .and_then(|expr| expression_member(ts, expr))
+    })
+}
+
+fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
+    if ts.program.source_type.is_typescript_definition() {
+        return;
+    }
+    let charge = ts.work_budget();
+    let check = Check {
+        ts,
+        repo,
+        charge: &charge,
+        module: ModuleSource::new(Arc::from(ts.path), ts),
+        local: OnceCell::new(),
+    };
+    for node in ts.nodes() {
+        let kind = node.kind();
+        let write = match kind {
+            AstKind::ForInStatement(statement) => statement
+                .left
+                .as_assignment_target()
+                .map(WriteTarget::Assignment),
+            AstKind::ForOfStatement(statement) => statement
+                .left
+                .as_assignment_target()
+                .map(WriteTarget::Assignment),
+            _ => write_target(kind),
+        };
+        let member = match write {
+            Some(WriteTarget::Assignment(target)) => {
+                let _ = for_each_assignment_leaf(target, |leaf| {
+                    if let Leaf::Target(target) = leaf {
+                        ts.record_work(1);
+                        if let Some(member) = target
+                            .as_simple_assignment_target()
+                            .and_then(|target| assignment_member(ts, target))
+                        {
+                            check.inspect(member, findings);
+                        }
+                    }
+                    ControlFlow::Continue(())
+                });
+                None
+            }
+            Some(WriteTarget::Update(target)) => assignment_member(ts, target),
+            Some(WriteTarget::Delete(expression)) => expression_member(ts, expression),
+            None => None,
+        };
+        if let Some(member) = member {
+            check.inspect(member, findings);
+        }
+    }
+}

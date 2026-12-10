@@ -151,16 +151,16 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
         let lowered = (import.kind == Kind::Dynamic
             && matches!(self.extension.as_deref(), Some("ts" | "tsx" | "cts")))
         .then(|| import.as_require());
-        let mut agreed = None;
-        for import in std::iter::once(import).chain(&lowered) {
-            for reading in self.readings(import, ReadingMode::Folder { type_only: false })? {
-                charge()?;
-                let (name, mode) = reading?;
+        self.agree_readings(
+            std::iter::once(import).chain(&lowered),
+            false,
+            charge,
+            |name, mode| {
                 // Node reads a leading `/` from the machine's root.
                 if name.starts_with('/') {
                     return Ok(None);
                 }
-                let run = match tree.node_target(loaders, path, &name, mode, charge)? {
+                let run = match tree.node_target(loaders, path, name, mode, charge)? {
                     NodeTarget::Refused => return Ok(None),
                     NodeTarget::File(file) => file,
                 };
@@ -168,23 +168,51 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
                 let file = if self.javascript && mode == Conditions::Require {
                     run.clone()
                 } else {
-                    self.package_target(&name, mode, charge, || {
-                        tree.source_target(loaders, path, &name, mode, self.javascript, charge)
+                    self.package_target(name, mode, charge, || {
+                        tree.source_target(loaders, path, name, mode, self.javascript, charge)
                     })?
                     .file
                 };
-                let Some(file) = file else {
+                // Run untranspiled, a file loads what Node finds; a compiler or bundler may still find a file Node misses.
+                Ok(file.filter(|file| !file.contains('%') && run.is_none_or(|run| run == *file)))
+            },
+        )
+    }
+
+    pub(super) fn agreed_type_target(
+        &self,
+        import: &Import,
+        charge: &Charge<'_>,
+    ) -> Result<Option<String>, String> {
+        let path = self.path()?;
+        let Resolution { tree, loaders } = self.resolution()?;
+        self.agree_readings([import], true, charge, |name, mode| {
+            let target = self.package_target(name, mode, charge, || {
+                tree.source_target(loaders, path, name, mode, self.javascript, charge)
+            })?;
+            Ok(target.file)
+        })
+    }
+
+    fn agree_readings<'i>(
+        &self,
+        imports: impl IntoIterator<Item = &'i Import>,
+        type_only: bool,
+        charge: &Charge<'_>,
+        mut resolve: impl FnMut(&str, Conditions) -> Result<Option<String>, String>,
+    ) -> Result<Option<String>, String> {
+        let mut agreed = None;
+        for import in imports {
+            for reading in self.readings(import, ReadingMode::Folder { type_only })? {
+                charge()?;
+                let (name, mode) = reading?;
+                let Some(file) = resolve(&name, mode)? else {
                     return Ok(None);
                 };
-                // Run untranspiled, a file loads what Node finds; a compiler or bundler may still find a file Node misses.
-                if file.contains('%') || run.is_some_and(|run| run != file) {
+                if agreed.as_ref().is_some_and(|previous| *previous != file) {
                     return Ok(None);
                 }
-                match &agreed {
-                    None => agreed = Some(file),
-                    Some(seen) if file == *seen => {}
-                    Some(_) => return Ok(None),
-                }
+                agreed = Some(file);
             }
         }
         Ok(agreed)

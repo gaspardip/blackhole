@@ -7,7 +7,7 @@ use oxc::ast::{
     AstKind,
     ast::{
         AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty, Expression,
-        IdentifierReference, MemberExpression,
+        IdentifierReference, MemberExpression, SimpleAssignmentTarget,
     },
 };
 
@@ -68,9 +68,28 @@ pub(super) fn for_each_assignment_leaf<'a>(
     ControlFlow::Continue(())
 }
 
+pub(super) enum WriteTarget<'a> {
+    Assignment(&'a AssignmentTarget<'a>),
+    Update(&'a SimpleAssignmentTarget<'a>),
+    Delete(&'a Expression<'a>),
+}
+
+pub(super) fn write_target(kind: AstKind<'_>) -> Option<WriteTarget<'_>> {
+    match kind {
+        AstKind::AssignmentExpression(assignment) => {
+            Some(WriteTarget::Assignment(&assignment.left))
+        }
+        AstKind::UpdateExpression(update) => Some(WriteTarget::Update(&update.argument)),
+        AstKind::UnaryExpression(unary) if unary.operator.is_delete() => {
+            Some(WriteTarget::Delete(&unary.argument))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn writes<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> bool {
-    match node {
-        AstKind::AssignmentExpression(a) => for_each_assignment_leaf(&a.left, |leaf| {
+    match write_target(node) {
+        Some(WriteTarget::Assignment(target)) => for_each_assignment_leaf(target, |leaf| {
             let protected = match leaf {
                 Leaf::Identifier(id) => protected_identifier(ctx, id),
                 Leaf::Target(target) => target
@@ -84,11 +103,10 @@ pub(super) fn writes<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> bool {
             }
         })
         .is_break(),
-        AstKind::UnaryExpression(u) if u.operator.is_delete() => u
-            .argument
+        Some(WriteTarget::Delete(expression)) => expression
             .get_member_expr()
             .is_some_and(|m| protected_member(ctx, m)),
-        _ => false,
+        Some(WriteTarget::Update(_)) | None => false,
     }
 }
 

@@ -1,7 +1,10 @@
 use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
+    packs::{
+        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
+        ts::no_foreign_field_access::ClassSource,
+    },
     verdict::Change,
 };
 use globset::GlobSet;
@@ -148,7 +151,8 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
         let source = Arc::new(Dependency {
             path: Arc::clone(&path),
             kind,
-            summary: OnceLock::new(),
+            exports: OnceLock::new(),
+            classes: OnceLock::new(),
         });
         cached.insert(path, Arc::clone(&source));
         Ok(Some(source))
@@ -174,31 +178,50 @@ impl ModuleSource {
 pub(crate) struct Dependency {
     path: Arc<str>,
     kind: SourceType,
-    summary: OnceLock<Result<DependencySummary, String>>,
-}
-
-pub(crate) struct DependencySummary {
-    pub exports: ExportSource,
+    exports: OnceLock<Result<ExportSource, String>>,
+    classes: OnceLock<Result<Arc<ClassSource>, String>>,
 }
 
 impl Dependency {
-    pub(crate) fn summary(
+    pub(crate) fn exports(
         &self,
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
-    ) -> Result<&DependencySummary, String> {
-        self.summary
+    ) -> Result<&ExportSource, String> {
+        self.exports
             .get_or_init(|| {
-                let bytes = repo.boundary.read_dependency(&self.path)?;
-                parse_dependency(parent, &self.path, &bytes, self.kind, |ts| {
+                self.inspect(repo, parent, |ts| {
                     let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
-                    DependencySummary {
-                        exports: ExportSource::new(ts, module),
-                    }
+                    ExportSource::new(ts, module)
                 })
             })
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    pub(crate) fn classes(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+    ) -> Result<&Arc<ClassSource>, String> {
+        self.classes
+            .get_or_init(|| {
+                self.inspect(repo, parent, |ts| {
+                    Arc::new(ClassSource::new(ts, Arc::clone(&self.path)))
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn inspect<T>(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+        inspect: impl FnOnce(&TsCtx<'_>) -> T,
+    ) -> Result<T, String> {
+        let bytes = repo.boundary.read_dependency(&self.path)?;
+        parse_dependency(parent, &self.path, &bytes, self.kind, inspect)
     }
 }
 
@@ -365,6 +388,7 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_explicit_return_types::RULE,
         crate::packs::ts::no_fixed_sleep::RULE,
         crate::packs::ts::no_flake_masking::RULE,
+        crate::packs::ts::no_foreign_field_access::RULE,
         crate::packs::ts::no_known_value_widening::RULE,
         crate::packs::ts::no_non_null_assertion::RULE,
         crate::packs::ts::no_object_parameters::RULE,

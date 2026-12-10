@@ -135,7 +135,7 @@ fn crossing(
         let Some(dependency) = repo.dependency(&path)? else {
             continue;
         };
-        let source = &dependency.summary(repo, ts)?.exports;
+        let source = dependency.exports(repo, ts)?;
         if source.imports.is_empty() {
             continue;
         }

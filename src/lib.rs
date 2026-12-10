@@ -32,6 +32,7 @@ mod packs {
         pub(crate) mod no_explicit_return_types;
         pub(crate) mod no_fixed_sleep;
         pub(crate) mod no_flake_masking;
+        pub(crate) mod no_foreign_field_access;
         pub(crate) mod no_known_value_widening;
         pub(crate) mod no_non_null_assertion;
         pub(crate) mod no_object_parameters;

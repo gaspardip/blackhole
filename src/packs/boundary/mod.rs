@@ -36,7 +36,7 @@ mod values;
 
 use crate::{
     config::ImportPolicy,
-    engine::{RepoCtx, TsCtx},
+    engine::{ModuleSource, RepoCtx, TsCtx},
 };
 pub use cycles::CYCLES;
 pub(crate) use folder::ExportSource;
@@ -100,6 +100,22 @@ impl<'a, 'source> Boundary<'a, 'source> {
             policy,
             graph: std::sync::Mutex::default(),
         }
+    }
+
+    pub(crate) fn type_target(
+        &self,
+        source: &ModuleSource,
+        import: &Import,
+        charge: &Charge<'_>,
+    ) -> Result<Option<String>, String> {
+        let rooted = Path::new("/").join(source.path.as_ref());
+        Importer::new(
+            &self.resolution,
+            &rooted,
+            source.has_module_syntax,
+            source.javascript,
+        )
+        .agreed_type_target(import, charge)
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
