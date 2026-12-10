@@ -1,6 +1,7 @@
 """Exercise the fork backtest CLI with local Git repositories and stub services."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,23 @@ elif sys.argv[1:] == ['init']:
     workflow.write_text('judge\\n')
     print('not guarded: no GitHub origin')
     sys.exit(1)
+elif sys.argv[1:] == ['ledger']:
+    # The replay stages each change before it lets the ledger follow it.
+    staged = subprocess.run(['git', 'diff', '--cached', '--name-only'], capture_output=True, text=True, check=True)
+    if os.environ.get('LEDGER_GONE'):
+        # A change that deletes the ledger stages its deletion before the ledger runs.
+        subprocess.run(['git', 'rm', '-q', '--', '.blackhole/ledger'], check=True)
+        if os.environ['LEDGER_GONE'] == 'link':
+            # A directory link in its place still shows a ledger file through it.
+            Path('elsewhere').mkdir()
+            Path('elsewhere/ledger').write_text('')
+            # git rm took the emptied directory with it.
+            assert not Path('.blackhole').exists()
+            Path('.blackhole').symlink_to('elsewhere')
+        sys.exit(0)
+    Path('.blackhole/ledger').write_text(f'followed {staged.stdout.split()}\\n')
+    print(os.environ.get('LEDGER_SAYS', 'a.ts:1:1\\tts/no-comments'))
+    sys.exit(int(os.environ.get('LEDGER_CODE', '0')))
 elif sys.argv[1] == 'ci':
     args = sys.argv[2:]
     cases = json.loads(Path(JUDGE).read_text())
@@ -44,6 +62,9 @@ elif sys.argv[1] == 'ci':
     elif case['records'] is not None:
         Path(args[args.index('--findings') + 1]).write_text(
             ''.join(f'{rule}\\t{path}\\t{line}\\n' for rule, path, line in case['records']))
+    with Path(JUDGE).with_name('ledgers').open('a') as log:
+        log.write(subprocess.run(['git', 'show', f'{head}:.blackhole/ledger'],
+                                 capture_output=True, text=True).stdout)
     print('ts/no-comments fix the comment')
     print(case['local'])
     sys.exit(case['code'])
@@ -201,6 +222,8 @@ class ForkBacktestTests(unittest.TestCase):
                              git(self.work, self.env, "show", f"{row['upstream_commit']}:code.ts").stdout)
             self.assertEqual(git(self.fork, self.env, "show",
                                  f"{head}:.github/workflows/blackhole.yml").stdout, "judge\n")
+            # The published runs predate the ledger step, so open replays them unchanged.
+            self.assertEqual(git(self.fork, self.env, "show", f"{head}:.blackhole/ledger").stdout, "")
         duplicate = self.open_prs()
         self.assertNotEqual(duplicate.returncode, 0)
         self.assertIn("prs.jsonl", duplicate.stderr)
@@ -356,6 +379,52 @@ class ForkBacktestTests(unittest.TestCase):
         result = self.open_prs()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests()[0], self.workflow_request())
+
+    def test_local_lets_the_ledger_follow_each_change_before_committing_it(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+        # A ledger that refuses to shrink because the change adds findings still leaves the change to the judge.
+        self.env["LEDGER_CODE"] = "1"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "ledgers").read_text().splitlines(),
+                         ["followed ['code.ts']", "followed ['code.ts']"])
+
+    def test_local_judges_a_change_that_deletes_the_ledger(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        for gone in ["file", "link"]:
+            with self.subTest(gone):
+                # A local run refuses an --out that already exists.
+                shutil.rmtree(self.out, ignore_errors=True)
+                (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+                self.env["LEDGER_GONE"] = gone
+                result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_local_fails_when_the_ledger_cannot_run(self) -> None:
+        (self.root / "judge.json").write_text(json.dumps({}))
+        self.env["LEDGER_CODE"] = "2"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01", result.stderr)
+
+    def test_local_fails_when_the_ledger_did_not_follow_the_change(self) -> None:
+        stale = {"local": "blackhole ci: red (findings, ledger)", "code": 1, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": stale}))
+        self.env["LEDGER_CODE"] = "1"
+        self.env["LEDGER_SAYS"] = "blackhole: blackhole.toml: unquoted keys cannot be empty"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("change 01: the ledger did not follow the change: blackhole ci: red (findings, ledger)",
+                      result.stderr)
+
+    def test_local_keeps_going_when_an_overage_names_a_file_like_an_error(self) -> None:
+        green = {"local": "blackhole ci: green", "code": 0, "records": []}
+        (self.root / "judge.json").write_text(json.dumps({"Replay change 01": green, "Replay change 02": green}))
+        self.env["LEDGER_CODE"] = "1"
+        self.env["LEDGER_SAYS"] = "blackhole: notes.ts:1:1 ts/no-comments"
+        result = self.cli("local", "--binary", self.bin / "blackhole", "--manifest", self.manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_fails_on_a_judge_that_crashes(self) -> None:
         (self.root / "judge.json").write_text(json.dumps({
