@@ -1,6 +1,6 @@
 use super::{
     Import, Importer, Kind, Reader, RepoCtx, collect_imports, imports::type_import,
-    resolver::repository_name, work_budget,
+    resolver::repository_name,
 };
 use crate::{
     config::judged,
@@ -160,12 +160,12 @@ fn parse_file(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Vec<Edge> {
     let imports = ts.imports.get_or_init(|| collect_imports(ts));
     let rooted = Path::new("/").join(ts.path);
     let importer = Importer::new(
-        &repo.resolution,
+        &repo.boundary.resolution,
         &rooted,
         ts.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
-    let charge = work_budget(ts);
+    let charge = ts.work_budget();
     let elide = ts.program.source_type.is_typescript() && !importer.verbatim().unwrap_or(false);
     let emitted = emitted(ts, !elide);
     let mut edges = Vec::new();
@@ -175,7 +175,7 @@ fn parse_file(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Vec<Edge> {
             continue;
         }
         if let Ok(Some(to)) = importer.agreed_target(import, &charge)
-            && judged(repo.policy.exclude, &to)
+            && judged(repo.boundary.policy.exclude, &to)
         {
             edges.push(Edge {
                 offset: import.offset,
@@ -322,7 +322,7 @@ fn into_component<'e>(edges: &'e [Edge], from: &str, members: &[String]) -> Opti
 }
 
 fn cycles(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
-    let resolution = match &repo.resolution {
+    let resolution = match &repo.boundary.resolution {
         Ok(resolution) => resolution,
         // Without the repository's file list no import resolves, and a cycle would go unreported.
         Err(error) => {
@@ -332,7 +332,7 @@ fn cycles(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
             if !ts.program.source_type.is_typescript_definition()
                 && imports.iter().any(|import| loads(import, &emitted))
             {
-                findings.fail(crate::classified(repo.inventory_fault, error));
+                findings.fail(crate::classified(repo.boundary.inventory_fault, error));
             }
             return;
         }
@@ -349,7 +349,11 @@ fn cycles(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         .tree
         .reader
         .expect("repository context has a reader");
-    let mut graph = repo.graph.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut graph = repo
+        .boundary
+        .graph
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let members = graph.component(name, |node| {
         let edges = if node == name {
             parse_file(ts, repo)

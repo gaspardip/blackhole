@@ -2,14 +2,14 @@ use super::{
     Import, Importer, ReadingMode, RepoCtx, Resolution, collect_imports,
     importer::Target,
     resolver::{Charge, Conditions, repository_name},
-    specifier, work_budget,
+    specifier,
 };
-use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx, parse_dependency, source_type};
+use crate::engine::{Family, Findings, Gate, ModuleSource, Rule, Run, TsCtx};
 use globset::Candidate;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 pub const FOLDER: Rule = Rule {
@@ -21,57 +21,23 @@ pub const FOLDER: Rule = Rule {
     run: Run::Repo(folders),
 };
 
-type CachedExport = Arc<OnceLock<Result<Arc<ExportSource>, String>>>;
-pub(super) type ExportCache = Mutex<BTreeMap<String, CachedExport>>;
 type Targets = Mutex<BTreeMap<Conditions, BTreeMap<String, Target>>>;
 
-pub(super) struct ExportSource {
-    has_module_syntax: bool,
-    javascript: bool,
+pub(crate) struct ExportSource {
+    module: Arc<ModuleSource>,
     imports: Vec<Import>,
     targets: Targets,
 }
 
-impl RepoCtx<'_, '_> {
-    fn exported_imports(
-        &self,
-        ts: &TsCtx<'_>,
-        path: &str,
-    ) -> Result<Option<Arc<ExportSource>>, String> {
-        let Some(kind) = source_type(path) else {
-            return Ok(None);
-        };
-        let cached = Arc::clone(
-            self.exports
-                .lock()
-                .map_err(|_| "re-export cache lock poisoned")?
-                .entry(path.to_owned())
-                .or_default(),
-        );
-        cached
-            .get_or_init(|| {
-                let resolution = self.resolution.as_ref().map_err(Clone::clone)?;
-                let reader = resolution
-                    .tree
-                    .reader
-                    .expect("repository context has a reader");
-                let bytes = reader
-                    .read(path)
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(|| format!("{path:?}: listed dependency is unavailable"))?;
-                parse_dependency(ts, path, &bytes, kind, |child| {
-                    let mut imports = collect_imports(child);
-                    imports.retain(Import::is_reexport);
-                    Arc::new(ExportSource {
-                        has_module_syntax: child.has_module_syntax,
-                        javascript: kind.is_javascript(),
-                        imports,
-                        targets: Mutex::default(),
-                    })
-                })
-            })
-            .clone()
-            .map(Some)
+impl ExportSource {
+    pub(crate) fn new(ts: &TsCtx<'_>, module: Arc<ModuleSource>) -> Self {
+        let mut imports = collect_imports(ts);
+        imports.retain(Import::is_reexport);
+        Self {
+            module,
+            imports,
+            targets: Mutex::default(),
+        }
     }
 }
 
@@ -166,18 +132,19 @@ fn crossing(
         if !seen.insert((path.clone(), type_only)) {
             continue;
         }
-        let Some(source) = repo.exported_imports(ts, &path)? else {
+        let Some(dependency) = repo.dependency(&path)? else {
             continue;
         };
+        let source = &dependency.summary(repo, ts)?.exports;
         if source.imports.is_empty() {
             continue;
         }
-        let root = Path::new("/").join(&path);
+        let root = Path::new("/").join(source.module.path.as_ref());
         let site = Importer::new(
-            &repo.resolution,
+            &repo.boundary.resolution,
             &root,
-            source.has_module_syntax,
-            source.javascript,
+            source.module.has_module_syntax,
+            source.module.javascript,
         );
         site.path()?;
         let prior = pending.len();
@@ -200,11 +167,11 @@ fn crossing(
 }
 
 fn folders(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
-    if repo.policy.folder_denies.is_empty() {
+    let policy = &repo.boundary.policy;
+    if policy.folder_denies.is_empty() {
         return;
     }
-    let origins = repo
-        .policy
+    let origins = policy
         .folder_origins
         .matches_candidate(&Candidate::new(ts.path));
     if origins.is_empty() {
@@ -213,7 +180,7 @@ fn folders(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     let matches = |name: &str| {
         let candidate = Candidate::new(name);
         ts.counted(origins.iter())
-            .any(|&origin| repo.policy.folder_denies[origin].is_match_candidate(&candidate))
+            .any(|&origin| policy.folder_denies[origin].is_match_candidate(&candidate))
     };
     let imports = ts.imports.get_or_init(|| collect_imports(ts));
     if imports.is_empty() {
@@ -221,12 +188,12 @@ fn folders(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     }
     let root = Path::new("/").join(ts.path);
     let importer = Importer::new(
-        &repo.resolution,
+        &repo.boundary.resolution,
         &root,
         ts.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
-    let charge = work_budget(ts);
+    let charge = ts.work_budget();
     let mut last = None;
     for import in imports {
         ts.take_work(1);
