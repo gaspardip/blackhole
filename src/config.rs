@@ -76,6 +76,7 @@ impl Config {
             bans: self.banned_imports(),
             folder_origins: &self.folder_origins,
             folder_denies: &self.folder_denies,
+            exclude: &self.exclude,
         }
     }
 }
@@ -85,6 +86,12 @@ pub(crate) struct ImportPolicy<'a> {
     pub bans: &'a [String],
     pub folder_origins: &'a GlobSet,
     pub folder_denies: &'a [GlobSet],
+    pub exclude: &'a GlobSet,
+}
+
+/// A file the scan judges: a script the root `exclude` patterns leave in.
+pub(crate) fn judged(exclude: &GlobSet, name: &str) -> bool {
+    !exclude.is_match(name) && engine::source_type(name).is_some()
 }
 
 fn globs(patterns: impl IntoIterator<Item = Result<Glob, globset::Error>>) -> io::Result<GlobSet> {

@@ -214,6 +214,12 @@ fn mutation_index(ctx: &TsCtx<'_>) -> HashSet<SymbolId> {
         .collect()
 }
 
+/// A reference TypeScript erases, so it never runs.
+pub(crate) fn type_reference(reference: &Reference) -> bool {
+    let flags = reference.flags();
+    flags.is_type_only() || flags.is_value_as_type()
+}
+
 pub(crate) fn is_written(ctx: &TsCtx<'_>, symbol: SymbolId) -> bool {
     ctx.resolution
         .written

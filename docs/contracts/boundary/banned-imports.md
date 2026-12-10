@@ -68,8 +68,6 @@ Advisory until the resolution cases under Does not catch are addressed. Findings
 - A wildcard `imports` key with an empty capture (such as `#x*end`
   against `#xend`) can select a different target from Node. The rule may
   also select legacy folder keys that Node skips.
-- In an alias target array, an entry Node rejects as invalid (such as a
-  `node:` URL target) is taken instead of falling through to the next entry.
 - The rule gives `package.json` imports precedence over a TypeScript
   `paths` entry for a full alias with a `?` suffix.
 - When several `extends` entries disagree on `verbatimModuleSyntax`,

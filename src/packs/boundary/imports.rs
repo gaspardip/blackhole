@@ -73,6 +73,8 @@ pub(crate) struct Import {
     pub(super) kind: Kind,
     pub(super) filename_base: Option<PackageType>,
     pub(super) verbatim_only: bool,
+    /// `process.getBuiltinModule()`, which never loads a repository file.
+    pub(super) builtin: bool,
     reexport: bool,
 }
 
@@ -87,6 +89,14 @@ impl Import {
                 && self.kind.implicit_mode()
                 && self.name.as_deref().is_some_and(super::specifier::bare))
     }
+    /// The same specifier read as a `require` call.
+    pub(super) fn as_require(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            kind: Kind::Require,
+            ..*self
+        }
+    }
     fn new(offset: u32, name: Option<&str>, kind: Kind) -> Self {
         Self {
             offset,
@@ -94,6 +104,7 @@ impl Import {
             kind,
             filename_base: None,
             verbatim_only: false,
+            builtin: false,
             reexport: false,
         }
     }
@@ -111,7 +122,7 @@ impl Import {
     }
 }
 
-fn type_import(specifier: &ImportDeclarationSpecifier<'_>) -> bool {
+pub(super) fn type_import(specifier: &ImportDeclarationSpecifier<'_>) -> bool {
     matches!(specifier,ImportDeclarationSpecifier::ImportSpecifier(i) if i.import_kind.is_type())
 }
 
@@ -229,9 +240,10 @@ fn call_use<'a>(kinds: &Kinds<'_, 'a>, c: &'a CallExpression<'a>) -> Option<Impo
     };
     match value {
         Value::Loader(LoaderBase::Unknown) => Some(unknown()),
-        Value::Builtin => {
-            Some(expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require)))
-        }
+        Value::Builtin => Some(Import {
+            builtin: true,
+            ..expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require))
+        }),
         Value::Loader(base) => {
             let mut specifier =
                 expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require));

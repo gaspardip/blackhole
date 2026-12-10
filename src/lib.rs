@@ -150,7 +150,7 @@ pub(crate) fn unresolvable(name: &str, error: &io::Error) -> io::Error {
     }
 }
 
-fn classified(fault: Fault, message: impl fmt::Display) -> io::Error {
+pub(crate) fn classified(fault: Fault, message: impl fmt::Display) -> io::Error {
     io::Error::other(Classified {
         fault,
         message: message.to_string(),
@@ -260,16 +260,23 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
         let (rule, path) = key;
         let found = actual.get(key).copied().unwrap_or(0);
         // `blackhole ledger` cannot see a move once it is committed, so the author renames the row.
-        let tail = match renames.get(path.as_str()) {
-            Some(dest) if ledger.contains_key(&(rule.clone(), dest.borrow().to_owned())) => {
-                let dest = diagnostic_text(dest.borrow());
+        let moved = renames
+            .get(path.as_str())
+            .map(|dest| (rule.clone(), dest.borrow().to_owned()));
+        let tail = match moved
+            .as_ref()
+            .map(|key| (&key.1, ledger.contains_key(key), actual.contains_key(key)))
+        {
+            Some((dest, true, _)) => {
+                let dest = diagnostic_text(dest);
                 format!(" for a file moved to {dest}; drop it, {dest} has its own row")
             }
-            Some(dest) => {
-                let dest = diagnostic_text(dest.borrow());
+            Some((dest, false, true)) => {
+                let dest = diagnostic_text(dest);
                 format!(" for a file moved to {dest}; name {dest} in its row")
             }
-            None => format!(", found {found}; run blackhole ledger"),
+            // A finding anchored elsewhere, like a cycle that now starts at another member, did not move with the file.
+            _ => format!(", found {found}; run blackhole ledger"),
         };
         let path = diagnostic_text(path);
         writeln!(output, "{path} {rule}: ledger allows {allowed}{tail}")?;
@@ -456,7 +463,7 @@ fn scan(
     let names = listing.names.iter().map(String::as_str);
     let script_dirs: BTreeSet<_> = names
         .clone()
-        .filter(|name| !rules.config.exclude.is_match(name) && engine::source_type(name).is_some())
+        .filter(|name| config::judged(&rules.config.exclude, name))
         .flat_map(|name| Path::new(name).ancestors().skip(1))
         .collect();
     // A narrowed listing leaves out the manifests above it, so git lists only the candidates, and a candidate that is a directory lists its descendants, which are not manifests.
@@ -553,7 +560,7 @@ fn scan_files<'a, S: Send>(
         config.engine_settings(),
         config.import_policy(),
         |enabled| {
-            let paths = enabled.then(|| inventory(&mut source).map_err(|error| error.to_string()));
+            let paths = enabled.then(|| inventory(&mut source));
             let reader = packs::boundary::Reader::new(move |name| read(&mut source, name));
             (paths, reader, ())
         },

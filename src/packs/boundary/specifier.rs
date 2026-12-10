@@ -21,6 +21,19 @@ pub(super) fn external_url(name: &str) -> bool {
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("node") || external_scheme(scheme))
 }
 
+/// Whether `name` starts with a URL scheme, so Node parses it as a URL.
+pub(super) fn url(name: &str) -> bool {
+    name.split_once(':').is_some_and(|(scheme, _)| {
+        scheme
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
+    })
+}
+
 pub(super) fn readings(name: &str, kind: super::Kind) -> Vec<Result<String, &'static str>> {
     if name.is_empty() {
         return vec![Err(EMPTY)];
@@ -44,15 +57,7 @@ pub(super) fn readings(name: &str, kind: super::Kind) -> Vec<Result<String, &'st
             readings.insert(0, Ok(name.to_owned()));
             return readings;
         }
-        if scheme
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphabetic())
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
-            && scheme != "node"
-        {
+        if url(name) && scheme != "node" {
             return vec![Ok(name.to_owned())];
         }
     }

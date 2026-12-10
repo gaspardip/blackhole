@@ -251,6 +251,7 @@ impl<'a, 'source> Tree<'a, 'source> {
             root: resolver,
             types,
             runtime: OnceLock::new(),
+            node: OnceLock::new(),
         }
     }
     pub(super) fn source_target(
@@ -281,6 +282,47 @@ impl<'a, 'source> Tree<'a, 'source> {
         })
     }
 
+    /// What Node itself loads for `name`: no tsconfig, its own extension order, package maps read exactly, and the path before links are followed.
+    pub(super) fn node_target(
+        &self,
+        loaders: &Loaders<'_, 'source>,
+        file: &Path,
+        name: &str,
+        mode: Conditions,
+        charge: &Charge<'_>,
+    ) -> Result<NodeTarget, String> {
+        let reader = self.reader.expect("repository context has a reader");
+        reader.bounded(|| {
+            // `require` reads `?` as part of the file name.
+            if matches!(mode, Conditions::Require) && name.contains('?') && !name.starts_with('#') {
+                return exact_target(self, file, name, charge).map(NodeTarget::File);
+            }
+            let path = match declarations::mapped_target(self, file, name, mode, charge)? {
+                declarations::Mapped::Blocked => return Ok(NodeTarget::Refused),
+                declarations::Mapped::Path(path) => path,
+                declarations::Mapped::Unmapped => match lookup(loaders.node(mode), file, name)? {
+                    Lookup::Builtin => return Ok(NodeTarget::Refused),
+                    Lookup::Found(path) => path,
+                    Lookup::Missing => return Ok(NodeTarget::File(None)),
+                },
+            };
+            // Node decodes `%` escapes, so the file it loads is not the one this name spells.
+            if path.to_string_lossy().contains('%') {
+                return Ok(NodeTarget::Refused);
+            }
+            self.repository_file(&path).map(NodeTarget::File)
+        })
+    }
+
+    /// The repository file `path` names once links are followed.
+    fn repository_file(&self, path: &Path) -> Result<Option<String>, String> {
+        let real = self.follow(path)?;
+        self.files
+            .contains(real.as_ref())
+            .then(|| repository_name(&real).map(str::to_owned))
+            .transpose()
+    }
+
     fn resolver(&self) -> ResolverGeneric<Self> {
         ResolverGeneric::new_with_file_system(
             self.clone(),
@@ -295,6 +337,12 @@ impl<'a, 'source> Tree<'a, 'source> {
 }
 
 type Loader<'tree, 'source> = ResolverGeneric<Tree<'tree, 'source>>;
+
+pub(super) enum NodeTarget {
+    /// A builtin, a blocked package map entry, or a `%` escape: no repository file this name spells.
+    Refused,
+    File(Option<String>),
+}
 
 pub(super) struct SourceLoader<'tree, 'source> {
     resolver: Loader<'tree, 'source>,
@@ -311,6 +359,7 @@ pub(super) struct Loaders<'tree, 'source> {
     types: [SourceLoader<'tree, 'source>; 2],
     root: Loader<'tree, 'source>,
     runtime: OnceLock<[Loader<'tree, 'source>; 4]>,
+    node: OnceLock<[Loader<'tree, 'source>; 2]>,
 }
 
 impl<'tree, 'source> Loaders<'tree, 'source> {
@@ -331,6 +380,26 @@ impl<'tree, 'source> Loaders<'tree, 'source> {
                 (Conditions::Require, true),
             ]
             .map(|(mode, javascript)| mode.resolver(&self.root, javascript))
+        })[index]
+    }
+    fn node(&self, mode: Conditions) -> &Loader<'tree, 'source> {
+        let index = usize::from(matches!(
+            mode,
+            Conditions::Require | Conditions::TypeRequire
+        ));
+        &self.node.get_or_init(|| {
+            [Conditions::Import, Conditions::Require].map(|mode| {
+                let mut options = mode.resolver(&self.root, true).options().clone();
+                options.tsconfig = None;
+                options.builtin_modules = true;
+                // `import` takes the file named; `require` adds only what Node's own loader tries.
+                if mode == Conditions::Import {
+                    options.fully_specified = true;
+                } else {
+                    options.extensions = [".js", ".json", ".node"].map(str::to_owned).to_vec();
+                }
+                self.root.clone_with_options(options)
+            })
         })[index]
     }
 }
@@ -496,13 +565,7 @@ fn exact_target(
     let Some(parent) = file.parent() else {
         return Ok(None);
     };
-    let target = |candidate: &Path| {
-        let real = tree.follow(candidate)?;
-        tree.files
-            .contains(real.as_ref())
-            .then(|| repository_name(&real).map(str::to_owned))
-            .transpose()
-    };
+    let target = |candidate: &Path| tree.repository_file(candidate);
     if name.starts_with('/') {
         charge()?;
         return target(Path::new(name));
@@ -527,6 +590,23 @@ fn resolve(
     file: &Path,
     name: &str,
 ) -> Result<Option<String>, String> {
+    match lookup(resolver, file, name)? {
+        Lookup::Found(path) => Ok(Some(repository_name(&tree.follow(&path)?)?.to_owned())),
+        Lookup::Builtin | Lookup::Missing => Ok(None),
+    }
+}
+
+enum Lookup {
+    Found(PathBuf),
+    Builtin,
+    Missing,
+}
+
+fn lookup(
+    resolver: &ResolverGeneric<Tree<'_, '_>>,
+    file: &Path,
+    name: &str,
+) -> Result<Lookup, String> {
     let end = super::specifier::path_end(name);
     // This resolver removes escaped hashes by byte offset, which is only a character offset for ASCII.
     let escaped = if end < name.len() && name.is_ascii() {
@@ -535,18 +615,16 @@ fn resolve(
         std::borrow::Cow::Borrowed(name)
     };
     match resolver.resolve_file(file, &escaped) {
-        Ok(module) if end < name.len() && module.fragment().is_some() => Ok(None),
-        Ok(module) => Ok(Some(
-            repository_name(&tree.follow(module.path())?)?.to_owned(),
-        )),
+        Ok(module) if end < name.len() && module.fragment().is_some() => Ok(Lookup::Missing),
+        Ok(module) => Ok(Lookup::Found(module.path().to_path_buf())),
+        Err(ResolveError::Builtin { .. }) => Ok(Lookup::Builtin),
         Err(
-            ResolveError::Builtin { .. }
-            | ResolveError::NotFound(_)
+            ResolveError::NotFound(_)
             | ResolveError::ExtensionAlias(..)
             | ResolveError::MatchedAliasNotFound(..)
             | ResolveError::PackageImportNotDefined(..)
             | ResolveError::PackagePathNotExported { .. },
-        ) => Ok(None),
+        ) => Ok(Lookup::Missing),
         Err(e) => Err(e.to_string()),
     }
 }

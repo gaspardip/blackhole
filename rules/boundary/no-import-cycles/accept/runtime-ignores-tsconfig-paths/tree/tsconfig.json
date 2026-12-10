@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"nodenext","allowJs":true,"paths":{"example":["./b.js"]}}}

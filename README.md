@@ -430,6 +430,13 @@ package names and any subpaths in `deny` to cover dependencies imported by
 name. See the [folder-imports contract](docs/contracts/boundary/folder-imports.md)
 for the supported import forms and resolution limits.
 
+`boundary/no-import-cycles` reports files whose runtime imports form a
+circle. It needs no configuration and blocks the verdict like any other
+rule, so existing cycles go into the ledger. Each cycle or larger tangle is
+one finding, at the first import of its alphabetically first file. Type-only
+imports do not count. See the
+[no-import-cycles contract](docs/contracts/boundary/no-import-cycles.md).
+
 ## GitHub judge
 
 Release one publishes the `blackhole judge` check from the `blackhole-judge` App
