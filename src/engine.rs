@@ -1,8 +1,7 @@
-pub use crate::packs::boundary::RepoCtx;
 use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::boundary::{Import, Reader, RepositoryPaths},
+    packs::boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
     verdict::Change,
 };
 use globset::GlobSet;
@@ -21,6 +20,7 @@ use std::{
     io,
     num::NonZeroUsize,
     path::Path,
+    sync::{Arc, Mutex, OnceLock},
 };
 
 pub enum Family {
@@ -116,6 +116,92 @@ pub(crate) fn package_dir(path: &str) -> Option<&Path> {
         .filter(|_| path.file_name().is_some_and(|name| name == "package.json"))
 }
 
+pub struct RepoCtx<'a, 'source> {
+    pub(crate) boundary: Boundary<'a, 'source>,
+    dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
+}
+
+impl<'a, 'source> RepoCtx<'a, 'source> {
+    pub(crate) fn new(
+        paths: io::Result<RepositoryPaths>,
+        reader: &'a Reader<'source>,
+        policy: ImportPolicy<'a>,
+    ) -> Self {
+        Self {
+            boundary: Boundary::new(paths, reader, policy),
+            dependencies: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn dependency(&self, path: &str) -> Result<Option<Arc<Dependency>>, String> {
+        let Some(kind) = source_type(path) else {
+            return Ok(None);
+        };
+        let mut cached = self
+            .dependencies
+            .lock()
+            .map_err(|_| "re-export cache lock poisoned")?;
+        if let Some(source) = cached.get(path) {
+            return Ok(Some(Arc::clone(source)));
+        }
+        let path: Arc<str> = Arc::from(path);
+        let source = Arc::new(Dependency {
+            path: Arc::clone(&path),
+            kind,
+            summary: OnceLock::new(),
+        });
+        cached.insert(path, Arc::clone(&source));
+        Ok(Some(source))
+    }
+}
+
+pub(crate) struct ModuleSource {
+    pub path: Arc<str>,
+    pub has_module_syntax: bool,
+    pub javascript: bool,
+}
+
+impl ModuleSource {
+    pub(crate) fn new(path: Arc<str>, ts: &TsCtx<'_>) -> Self {
+        Self {
+            path,
+            has_module_syntax: ts.has_module_syntax,
+            javascript: ts.program.source_type.is_javascript(),
+        }
+    }
+}
+
+pub(crate) struct Dependency {
+    path: Arc<str>,
+    kind: SourceType,
+    summary: OnceLock<Result<DependencySummary, String>>,
+}
+
+pub(crate) struct DependencySummary {
+    pub exports: ExportSource,
+}
+
+impl Dependency {
+    pub(crate) fn summary(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+    ) -> Result<&DependencySummary, String> {
+        self.summary
+            .get_or_init(|| {
+                let bytes = repo.boundary.read_dependency(&self.path)?;
+                parse_dependency(parent, &self.path, &bytes, self.kind, |ts| {
+                    let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
+                    DependencySummary {
+                        exports: ExportSource::new(ts, module),
+                    }
+                })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
 pub struct TsCtx<'a> {
     work: Cell<u64>,
     pub(crate) imports: OnceCell<Vec<Import>>,
@@ -132,6 +218,25 @@ pub struct TsCtx<'a> {
 impl<'a> TsCtx<'a> {
     pub(crate) fn record_work(&self, steps: usize) {
         self.work.set(self.work.get().saturating_add(steps as u64));
+    }
+
+    pub(crate) fn work_budget(&self) -> impl Fn() -> Result<(), String> + '_ {
+        let remaining = Cell::new(
+            self.semantic
+                .nodes()
+                .len()
+                .saturating_mul(40)
+                .saturating_add(1024),
+        );
+        move || {
+            let next = remaining
+                .get()
+                .checked_sub(1)
+                .ok_or_else(|| "package manifest resolution exceeded the work budget".to_owned())?;
+            remaining.set(next);
+            self.record_work(1);
+            Ok(())
+        }
     }
 
     pub(crate) fn record_string_work(&self, bytes: usize) {

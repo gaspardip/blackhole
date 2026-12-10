@@ -11,6 +11,8 @@ use oxc::ast::{
     },
 };
 
+use std::ops::ControlFlow;
+
 fn native<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> Option<fn(&str) -> bool> {
     owner_properties(&path(ctx, expr)?)
 }
@@ -22,7 +24,15 @@ fn protected_identifier(ctx: &TsCtx<'_>, id: &IdentifierReference<'_>) -> bool {
     ctx.semantic.is_reference_to_global_variable(id) && protected_global(id.name.as_str())
 }
 
-fn assignment_writes<'a>(ctx: &TsCtx<'a>, root: &'a AssignmentTarget<'a>) -> bool {
+pub(super) enum Leaf<'a> {
+    Identifier(&'a IdentifierReference<'a>),
+    Target(&'a AssignmentTarget<'a>),
+}
+
+pub(super) fn for_each_assignment_leaf<'a>(
+    root: &'a AssignmentTarget<'a>,
+    mut visit: impl FnMut(Leaf<'a>) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let target = |candidate: &'a AssignmentTargetMaybeDefault<'a>| match candidate {
         AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) => {
             Some(&default.binding)
@@ -33,9 +43,7 @@ fn assignment_writes<'a>(ctx: &TsCtx<'a>, root: &'a AssignmentTarget<'a>) -> boo
     while let Some(next) = pending.pop() {
         match next {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                if protected_identifier(ctx, id) {
-                    return true;
-                }
+                visit(Leaf::Identifier(id))?;
             }
             AssignmentTarget::ArrayAssignmentTarget(array) => {
                 pending.extend(array.elements.iter().flatten().filter_map(target));
@@ -49,29 +57,33 @@ fn assignment_writes<'a>(ctx: &TsCtx<'a>, root: &'a AssignmentTarget<'a>) -> boo
                             pending.extend(target(&p.binding));
                         }
                         AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
-                            if protected_identifier(ctx, &p.binding) {
-                                return true;
-                            }
+                            visit(Leaf::Identifier(&p.binding))?;
                         }
                     }
                 }
             }
-            target => {
-                if target
-                    .as_member_expression()
-                    .is_some_and(|m| protected_member(ctx, m))
-                {
-                    return true;
-                }
-            }
+            target => visit(Leaf::Target(target))?,
         }
     }
-    false
+    ControlFlow::Continue(())
 }
 
 pub(super) fn writes<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> bool {
     match node {
-        AstKind::AssignmentExpression(a) => assignment_writes(ctx, &a.left),
+        AstKind::AssignmentExpression(a) => for_each_assignment_leaf(&a.left, |leaf| {
+            let protected = match leaf {
+                Leaf::Identifier(id) => protected_identifier(ctx, id),
+                Leaf::Target(target) => target
+                    .as_member_expression()
+                    .is_some_and(|m| protected_member(ctx, m)),
+            };
+            if protected {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break(),
         AstKind::UnaryExpression(u) if u.operator.is_delete() => u
             .argument
             .get_member_expr()

@@ -34,8 +34,12 @@ mod resolver;
 mod specifier;
 mod values;
 
-use crate::{config::ImportPolicy, engine::TsCtx};
+use crate::{
+    config::ImportPolicy,
+    engine::{RepoCtx, TsCtx},
+};
 pub use cycles::CYCLES;
+pub(crate) use folder::ExportSource;
 pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
@@ -44,7 +48,6 @@ use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
 use std::{
-    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
@@ -71,16 +74,15 @@ struct Resolution<'a, 'source> {
     loaders: Loaders<'a, 'source>,
 }
 
-pub struct RepoCtx<'a, 'source> {
+pub(crate) struct Boundary<'a, 'source> {
     resolution: Result<Resolution<'a, 'source>, String>,
     /// The class of the inventory error, so a rule that stops the scan on it keeps that class.
     inventory_fault: crate::Fault,
     policy: ImportPolicy<'a>,
-    exports: folder::ExportCache,
     graph: std::sync::Mutex<cycles::Graph>,
 }
 
-impl<'a, 'source> RepoCtx<'a, 'source> {
+impl<'a, 'source> Boundary<'a, 'source> {
     pub(crate) fn new(
         paths: std::io::Result<RepositoryPaths>,
         reader: &'a Reader<'source>,
@@ -96,9 +98,19 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
             resolution,
             inventory_fault,
             policy,
-            exports: folder::ExportCache::default(),
             graph: std::sync::Mutex::default(),
         }
+    }
+
+    pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
+        let resolution = self.resolution.as_ref().map_err(Clone::clone)?;
+        resolution
+            .tree
+            .reader
+            .expect("repository context has a reader")
+            .read(path)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("{path:?}: listed dependency is unavailable"))
     }
 }
 
@@ -154,7 +166,7 @@ fn banned_note(
 }
 
 fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
-    if repo.policy.bans.is_empty() {
+    if repo.boundary.policy.bans.is_empty() {
         return;
     }
     let imports = ts.imports.get_or_init(|| collect_imports(ts));
@@ -163,13 +175,13 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     }
     let rooted = Path::new("/").join(ts.path);
     let site = Importer::new(
-        &repo.resolution,
+        &repo.boundary.resolution,
         &rooted,
         ts.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
     site.prepare_banned(imports);
-    let charge = work_budget(ts);
+    let charge = ts.work_budget();
     let mut last = None;
     for import in imports {
         ts.take_work(1);
@@ -177,7 +189,7 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
             continue;
         }
         let Some(mut note) =
-            banned_note(&site, import, repo.policy.bans, &charge).unwrap_or_else(Some)
+            banned_note(&site, import, repo.boundary.policy.bans, &charge).unwrap_or_else(Some)
         else {
             continue;
         };
@@ -190,24 +202,5 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         }
         findings.report(import.offset as usize, Some(&note));
         last = Some(import.offset);
-    }
-}
-
-fn work_budget<'a>(ts: &'a TsCtx<'_>) -> impl Fn() -> Result<(), String> + 'a {
-    let remaining = Cell::new(
-        ts.semantic
-            .nodes()
-            .len()
-            .saturating_mul(40)
-            .saturating_add(1024),
-    );
-    move || {
-        let next = remaining
-            .get()
-            .checked_sub(1)
-            .ok_or_else(|| "package manifest resolution exceeded the work budget".to_owned())?;
-        remaining.set(next);
-        ts.record_work(1);
-        Ok(())
     }
 }
