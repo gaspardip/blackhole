@@ -277,7 +277,7 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
     Ok(())
 }
 
-/// Regenerates the repository ledger within its existing allowances.
+/// Regenerates the repository ledger within its existing allowances, even while findings are over.
 ///
 /// Leaves the process inside the repository's `.blackhole` directory when there is one.
 ///
@@ -288,12 +288,13 @@ pub fn regenerate(output: &mut impl Write) -> io::Result<bool> {
     let _lock = files::lock(&root)?;
     let policy = Policy::load(&root)?;
     let scan = scan_all(&root, &policy, output)?;
-    if !scan.over
-        && let Some(bytes) = policy.ledger_bytes
-    {
+    // Rows only move or shrink, so a finding that is over never stops the rest of the ledger from following the tree.
+    if let Some(bytes) = policy.ledger_bytes {
         let mut shrunk = policy.base;
         shrunk.retain(|key, n| {
-            *n = (*n).min(scan.actual.get(key).copied().unwrap_or(0));
+            if !scan.unread.contains(&key.1) {
+                *n = (*n).min(scan.actual.get(key).copied().unwrap_or(0));
+            }
             *n > 0
         });
         let contents = ledger::write(&shrunk)?;
@@ -404,6 +405,8 @@ struct Scan {
     actual: ledger::Counts,
     over: bool,
     stale: ledger::Counts,
+    // Files whose syntax error hid them from the parsed rules, so their rows were not observed.
+    unread: BTreeSet<String>,
 }
 
 fn scan_all(root: &Path, policy: &Policy, output: &mut impl Write) -> io::Result<Scan> {
@@ -459,15 +462,25 @@ fn scan(
         &actual,
         &objections::allowances(&rules.base, &objections, today),
     );
+    let unread: BTreeSet<String> = findings
+        .iter()
+        .filter(|f| f.rule == engine::UNPARSEABLE.id)
+        .map(|f| f.path.clone())
+        .collect();
     let mut stale = ledger::excess(&rules.base, &actual);
-    if let Some(rows) = &listing.rows {
-        stale.retain(|(_, path), _| rows.contains(path.as_str()));
-    }
+    stale.retain(|(_, path), _| {
+        !unread.contains(path)
+            && listing
+                .rows
+                .as_ref()
+                .is_none_or(|rows| rows.contains(path.as_str()))
+    });
     print_findings(reported_findings(&findings, &over), output)?;
     Ok(Scan {
         actual,
         over: !over.is_empty(),
         stale,
+        unread,
     })
 }
 

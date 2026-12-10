@@ -46,7 +46,7 @@ Explain any changed line in `tests/corpus/*.snapshot` in the pull request.
 
 The ledger at `.blackhole/ledger` records existing findings by rule and path.
 A moved file keeps its allowance only when the change's ledger names the new path; `ci` names a row its change moved without it, and a move onto a path that already has a row keeps the larger allowance.
-`blackhole init` creates the first ledger and the judge workflow, and its last line says whether GitHub guards the repository; `blackhole canary` proves it with a draft pull request. `blackhole ledger` can only shrink existing allowances.
+`blackhole init` creates the first ledger and the judge workflow, and its last line says whether GitHub guards the repository; `blackhole canary` proves it with a draft pull request. `blackhole ledger` can only shrink existing allowances, and it does so even while a finding is over; a file that does not parse keeps its rows.
 
 Only the root `blackhole.toml` sets repository-relative `exclude` globs.
 File an overage with `blackhole object <rule> <path> <reason>`. Objections last through day 30 and accept one renewal with `--renew`.

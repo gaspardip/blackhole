@@ -335,13 +335,50 @@ fn absent_baseline() {
 }
 
 #[test]
-fn over_blocks_the_shrink() {
+fn over_keeps_its_allowance_and_still_shrinks_the_rest() {
     let dir = repo();
     let root = dir.path();
     fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
-    let before = baseline(root, &[("a.py", 1), ("gone.py", 1)]);
+    baseline(root, &[("a.py", 1), ("gone.py", 1)]);
     regenerate(root, 1);
-    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
+        format!("{HEADER}{RULE}\t1\ta.py\n")
+    );
+}
+
+#[test]
+fn ledger_shrinks_a_fixed_row_while_another_file_is_over() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("fixed.py"), "#noqa").unwrap();
+    baseline(root, &[("fixed.py", 1)]);
+    fs::write(root.join("fixed.py"), "pass").unwrap();
+    fs::write(root.join("new.py"), "#noqa").unwrap();
+    let text = String::from_utf8(regenerate(root, 1)).unwrap();
+    assert!(text.starts_with("new.py:1:1 "), "{text}");
+    assert_eq!(
+        fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
+        HEADER
+    );
+}
+
+#[test]
+fn a_file_that_does_not_parse_keeps_its_rows() {
+    let dir = repo();
+    let root = dir.path();
+    let ledger = format!("{HEADER}ts/no-comments\t1\ta.ts\n");
+    fs::create_dir_all(root.join(".blackhole")).unwrap();
+    fs::write(root.join(".blackhole/ledger"), &ledger).unwrap();
+    // The syntax error stops the parsed rules, so the comment they would count goes unseen.
+    fs::write(root.join("a.ts"), "// note\nexport const x = ;\n").unwrap();
+    let text = String::from_utf8(check(root, &[], 1).stdout).unwrap();
+    assert!(!text.contains("ledger allows"), "{text}");
+    regenerate(root, 1);
+    assert_eq!(
+        fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
+        ledger
+    );
 }
 
 #[test]
