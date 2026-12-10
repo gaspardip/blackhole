@@ -1480,6 +1480,36 @@ fn ci_finishes_with_a_verdict_when_git_stops_resolving_a_revision() {
     }
 }
 
+// Only a signal from outside stops the HEAD lookup without a verdict, and neither outcome touches the ledger.
+#[cfg(unix)]
+#[test]
+fn ledger_keeps_no_verdict_when_git_stops_while_resolving_head() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    fs::create_dir(root.join(".blackhole")).unwrap();
+    let ledger = "blackhole-ledger 1\ncore/no-suppression\t2\ta.py\n";
+    fs::write(root.join(".blackhole/ledger"), ledger).unwrap();
+    common::git(root, &["add", "-A"]).unwrap();
+    common::git(root, &["commit", "-qm", "base"]).unwrap();
+    let shims = tempdir().unwrap();
+    for (signal, status) in [("TERM", 75), ("USR1", 1)] {
+        git_killed_on(shims.path(), "symbolic-ref", signal, false);
+        let out = common::command(env!("CARGO_BIN_EXE_blackhole"))
+            .current_dir(root)
+            .env("PATH", shims.path())
+            .arg("ledger")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{signal}: {out:?}");
+        assert_eq!(
+            fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
+            ledger,
+            "{signal}"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn with_deadline(root: &Path, args: &[&str], stdin: &str) -> std::process::Output {
     common::command("python3")

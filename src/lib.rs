@@ -277,7 +277,7 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
     Ok(())
 }
 
-/// Regenerates the repository ledger within its existing allowances, even while findings are over.
+/// Regenerates the repository ledger within the allowances HEAD committed, moved with staged renames, even while findings are over.
 ///
 /// Leaves the process inside the repository's `.blackhole` directory when there is one.
 ///
@@ -286,7 +286,23 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
 pub fn regenerate(output: &mut impl Write) -> io::Result<bool> {
     let root = files::root()?;
     let _lock = files::lock(&root)?;
-    let policy = Policy::load(&root)?;
+    // Rows start from the ledger HEAD committed, so a second run or a second move starts from the same rows; before the first commit only the working ledger exists.
+    let policy = Policy::load_with(&root, |working| {
+        let Some(head) = git::Head::resolve(&root)? else {
+            return ledger::load(Some(working)).map_err(red);
+        };
+        let Some(bytes) = head.policy(files::LEDGER_PATH)? else {
+            return ledger::load(Some(working)).map_err(red);
+        };
+        let committed = ledger::load(Some(&bytes)).map_err(red)?;
+        let staged = head.staged_renames()?;
+        // A file the ledger cannot name keeps no allowance, so its findings count as new.
+        let renames = verdict::renames(&staged)
+            .into_iter()
+            .filter(|(_, dest)| !ledger::invalid_path(dest))
+            .collect();
+        Ok(ledger::moved_by(&committed, &renames))
+    })?;
     let scan = scan_all(&root, &policy, output)?;
     // Rows only move or shrink, so a finding that is over never stops the rest of the ledger from following the tree.
     if let Some(bytes) = policy.ledger_bytes {
@@ -382,12 +398,23 @@ struct Policy {
 
 impl Policy {
     fn load(root: &Path) -> io::Result<Self> {
+        Self::load_with(root, |working| ledger::load(Some(working)).map_err(red))
+    }
+
+    /// `rows` turns the working ledger's bytes into allowances, and runs only when there is a working ledger.
+    fn load_with(
+        root: &Path,
+        rows: impl FnOnce(&[u8]) -> io::Result<ledger::Counts>,
+    ) -> io::Result<Self> {
         let config =
             config::parse(&files::policy(&root.join("blackhole.toml"))?.unwrap_or_default())
                 .map_err(red)?;
         let entered = enter(root, ".blackhole", false)?;
         let ledger_bytes = policy(entered, "ledger")?;
-        let base = ledger::load(ledger_bytes.as_deref()).map_err(red)?;
+        // Without a working ledger nothing is allowed, whatever HEAD committed.
+        let base = ledger_bytes
+            .as_deref()
+            .map_or_else(|| Ok(ledger::Counts::new()), rows)?;
         Ok(Self {
             config,
             entered,

@@ -201,20 +201,13 @@ fn regenerate(dir: &Path, code: i32) -> Vec<u8> {
     run(dir, &["ledger"], code).stdout
 }
 
-fn head(root: &Path) -> String {
-    String::from_utf8(git_output(root, &["rev-parse", "HEAD"]).stdout)
-        .unwrap()
-        .trim()
-        .to_owned()
-}
-
 fn ci_after_a_move(rows: &[(&str, usize)]) -> String {
     let dir = repo();
     let root = dir.path();
-    fs::write(root.join("a.py"), "#noqa\nx = 1\ny = 2\nz = 3\nw = 4\n").unwrap();
+    fs::write(root.join("a.py"), MOVED).unwrap();
     baseline(root, rows);
     commit(root);
-    let before = head(root);
+    let before = rev(root);
     git(root, &["mv", "a.py", "b.py"]);
     commit(root);
     String::from_utf8(run(root, &["ci", "--base", &before, "--head", "HEAD"], 1).stdout).unwrap()
@@ -240,6 +233,358 @@ fn ci_drops_a_moved_row_when_the_destination_has_its_own() {
         )),
         "{text}"
     );
+}
+
+fn ledger_text(root: &Path) -> String {
+    fs::read_to_string(root.join(".blackhole/ledger")).unwrap()
+}
+
+// Five lines keep the file above git's rename threshold after the comment is gone.
+const MOVED: &str = "#noqa\nx = 1\ny = 2\nz = 3\nw = 4\n";
+
+#[test]
+fn ledger_moves_an_allowance_with_a_staged_move() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let before = rev(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    let text = String::from_utf8(check(root, &[], 1).stdout).unwrap();
+    assert!(
+        text.ends_with(&format!(
+            "a.py {RULE}: ledger allows 1, found 0; run blackhole ledger\n"
+        )),
+        "{text}"
+    );
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+    check(root, &[], 0);
+    commit(root);
+    assert_eq!(ci_line(root, &before, 0), "blackhole ci: green");
+}
+
+#[test]
+fn ledger_follows_a_file_moved_twice_before_the_commit() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    git(root, &["mv", "b.py", "c.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tc.py\n"));
+}
+
+#[test]
+fn ledger_moves_and_shrinks_rows_while_another_file_is_over() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join("fixed.py"), "#noqa").unwrap();
+    baseline(root, &[("a.py", 1), ("fixed.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    fs::write(root.join("fixed.py"), "pass").unwrap();
+    fs::write(root.join("new.py"), "#noqa").unwrap();
+    let text = String::from_utf8(regenerate(root, 1)).unwrap();
+    assert!(text.starts_with("new.py:1:1 "), "{text}");
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_never_grows_past_what_head_committed() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[test]
+fn ledger_stops_when_head_names_a_commit_git_cannot_read() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let head = rev(root);
+    fs::remove_file(root.join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
+    let before = baseline(root, &[("a.py", 2)]);
+    let out = run(root, &["ledger"], 1);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&head),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[test]
+fn ledger_reads_the_working_ledger_on_an_unborn_branch_beside_a_tag_named_head() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let tagged = rev(root);
+    git(root, &["checkout", "-q", "--orphan", "fresh"]);
+    git(root, &["update-ref", "refs/tags/HEAD", &tagged]);
+    let before = baseline(root, &[("a.py", 2)]);
+    regenerate(root, 0);
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[test]
+fn ledger_reads_head_on_a_branch_whose_name_ends_in_a_space_git_allows() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["branch", "-m", "trail\u{a0}"]);
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_on_a_branch_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let out = command("git")
+        .args(["branch", "-m"])
+        .arg(std::ffi::OsStr::from_bytes(b"b\xff"))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[test]
+fn ledger_reads_the_working_ledger_when_head_ends_at_a_missing_branch() {
+    for shadow in [true, false] {
+        let dir = repo();
+        let root = dir.path();
+        fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+        baseline(root, &[("a.py", 1)]);
+        commit(root);
+        let committed = rev(root);
+        git(
+            root,
+            &["symbolic-ref", "refs/heads/alias", "refs/heads/gone"],
+        );
+        git(root, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+        if shadow {
+            git(
+                root,
+                &["update-ref", "refs/heads/refs/heads/alias", &committed],
+            );
+        }
+        let before = baseline(root, &[("a.py", 2)]);
+        regenerate(root, 0);
+        assert_eq!(
+            fs::read(root.join(".blackhole/ledger")).unwrap(),
+            before,
+            "shadow {shadow}"
+        );
+    }
+}
+
+#[test]
+fn ledger_stops_when_the_branch_ref_is_malformed() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let branch = String::from_utf8(git_output(root, &["symbolic-ref", "HEAD"]).stdout).unwrap();
+    fs::write(root.join(".git").join(branch.trim_end()), "garbage\n").unwrap();
+    let before = baseline(root, &[("a.py", 2)]);
+    let out = run(root, &["ledger"], 1);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(branch.trim_end()),
+        "{out:?}"
+    );
+    assert_eq!(fs::read(root.join(".blackhole/ledger")).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_moves_a_row_past_a_staged_move_from_a_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "x\n").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    let out = command("git")
+        .arg("mv")
+        .arg(std::ffi::OsStr::from_bytes(b"\xff.txt"))
+        .arg("notes.txt")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_does_not_follow_an_unstaged_move() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::rename(root.join("a.py"), root.join("b.py")).unwrap();
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), HEADER);
+}
+
+#[test]
+fn ledger_runs_beside_an_unrelated_merge_conflict() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n").unwrap();
+    fs::write(root.join("notes.txt"), "base\n").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["checkout", "-qb", "other"]);
+    fs::write(root.join("notes.txt"), "other\n").unwrap();
+    commit(root);
+    git(root, &["checkout", "-q", "-"]);
+    fs::write(root.join("notes.txt"), "main\n").unwrap();
+    commit(root);
+    assert!(!git_output(root, &["merge", "-q", "other"]).status.success());
+    fs::write(root.join("a.py"), "pass\n").unwrap();
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), HEADER);
+}
+
+#[test]
+fn ledger_rewrites_a_malformed_working_ledger_from_head() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "b.py"]);
+    fs::write(root.join(".blackhole/ledger"), "<<<<<<< ours\n").unwrap();
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_allows_nothing_once_the_working_ledger_is_gone() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::remove_file(root.join(".blackhole/ledger")).unwrap();
+    check(root, &[], 1);
+    regenerate(root, 1);
+    assert!(!root.join(".blackhole/ledger").exists());
+}
+
+#[test]
+fn ledger_reads_no_committed_ledger_without_a_working_one() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "pass").unwrap();
+    fs::create_dir_all(root.join(".blackhole")).unwrap();
+    fs::write(root.join(".blackhole/ledger"), "<<<<<<< ours\n").unwrap();
+    commit(root);
+    fs::remove_file(root.join(".blackhole/ledger")).unwrap();
+    regenerate(root, 0);
+    assert!(!root.join(".blackhole/ledger").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_past_a_deleted_policy_sibling_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    let sibling = root
+        .join(".blackhole")
+        .join(std::ffi::OsStr::from_bytes(b"\xff"));
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    fs::write(&sibling, "x").unwrap();
+    commit(root);
+    fs::remove_file(&sibling).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[test]
+fn ledger_reads_head_from_the_checkout_not_a_repository_inside_it() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let inner = root.join(".blackhole");
+    git(&inner, &["init", "-q", "--template="]);
+    fs::create_dir_all(inner.join(".blackhole")).unwrap();
+    fs::write(
+        inner.join(".blackhole/ledger"),
+        format!("{HEADER}{RULE}\t2\ta.py\n"),
+    )
+    .unwrap();
+    commit(&inner);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_past_a_deleted_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "x").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    fs::remove_file(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt"))).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["mv", "a.py", "b.py"]);
+    regenerate(root, 0);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\tb.py\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_counts_a_move_to_an_unwritable_key_as_a_new_file() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), MOVED).unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["mv", "a.py", "a\tb.py"]);
+    let text = String::from_utf8(regenerate(root, 1)).unwrap();
+    assert!(text.starts_with(r"a\tb.py:1:1 "), "{text}");
+    assert_eq!(ledger_text(root), HEADER);
 }
 
 #[test]
