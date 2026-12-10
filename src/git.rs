@@ -2,6 +2,7 @@ use crate::verdict::{Change, Kind};
 use std::{
     collections::BTreeMap,
     env,
+    ffi::{OsStr, OsString},
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
@@ -94,52 +95,67 @@ pub(crate) struct Head<'a> {
 impl<'a> Head<'a> {
     /// None before the first commit.
     pub(crate) fn resolve(root: &'a Path) -> io::Result<Option<Self>> {
-        let git = |args: &[&str]| -> io::Result<(Option<i32>, String)> {
-            let out = command()
-                .current_dir(root)
-                .args(args)
-                .output()
+        let git = |args: &[&OsStr]| -> io::Result<(i32, Vec<u8>)> {
+            let out = crate::deadline::output(command().current_dir(root).args(args))
                 .map_err(|e| start(&e))?;
-            let text = String::from_utf8(out.stdout).map_err(io::Error::other)?;
-            Ok((out.status.code(), text.trim_end().to_owned()))
+            let Some(code) = out.status.code() else {
+                return Err(failure(out.status, &out.stderr));
+            };
+            let mut text = out.stdout;
+            // A ref name may end in any byte git allows, so only git's own line end comes off.
+            if text.last() == Some(&b'\n') {
+                text.pop();
+            }
+            Ok((code, text))
         };
+        let arg = OsStr::new;
         // Only exact lookups touch a ref name: rev-parse would search other spellings of it, so it sees only an id.
-        let name = match git(&["symbolic-ref", "--quiet", "HEAD"])? {
-            (Some(0), branch) => branch,
-            (Some(1), _) => "HEAD".to_owned(),
+        let name = match git(&[arg("symbolic-ref"), arg("--quiet"), arg("HEAD")])? {
+            (0, branch) => ref_name(branch)?,
+            (1, _) => OsString::from("HEAD"),
             _ => {
                 // The chain broke somewhere, so name its first hop for the fix.
-                let first = match git(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])? {
-                    (Some(0), first) => first,
-                    _ => "HEAD".to_owned(),
+                let first = match git(&[
+                    arg("symbolic-ref"),
+                    arg("--quiet"),
+                    arg("--no-recurse"),
+                    arg("HEAD"),
+                ])? {
+                    (0, first) => ref_name(first)?,
+                    _ => OsString::from("HEAD"),
                 };
                 return Err(unreadable(&first));
             }
         };
-        match git(&["show-ref", "--exists", &name])?.0 {
-            Some(0) => {}
-            Some(2) => return Ok(None),
+        match git(&[arg("show-ref"), arg("--exists"), &name])?.0 {
+            0 => {}
+            2 => return Ok(None),
             _ => return Err(unreadable(&name)),
         }
         // Git's own message names the id it could not read.
-        let id = output(
-            command()
-                .current_dir(root)
-                .args(["show-ref", "--verify", "--hash", &name]),
-        )?;
+        let id = output(command().current_dir(root).args([
+            arg("show-ref"),
+            arg("--verify"),
+            arg("--hash"),
+            &name,
+        ]))?;
         let id = String::from_utf8(id).map_err(io::Error::other)?;
         let id = id.trim_end();
         let peeled = format!("{id}^{{commit}}");
         match git(&[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "--end-of-options",
-            &peeled,
+            arg("rev-parse"),
+            arg("--verify"),
+            arg("--quiet"),
+            arg("--end-of-options"),
+            arg(&peeled),
         ])? {
-            (Some(0), commit) => Ok(Some(Self { root, commit })),
+            (0, commit) => Ok(Some(Self {
+                root,
+                commit: String::from_utf8(commit).map_err(io::Error::other)?,
+            })),
             _ => Err(io::Error::other(format!(
-                "{name} names {id}, which is not a commit git can read"
+                "{} names {id}, which is not a commit git can read",
+                name.to_string_lossy()
             ))),
         }
     }
@@ -201,8 +217,22 @@ impl<'a> Head<'a> {
     }
 }
 
-fn unreadable(name: &str) -> io::Error {
-    io::Error::other(format!("git cannot read {name}, the ref HEAD names"))
+fn unreadable(name: &OsStr) -> io::Error {
+    io::Error::other(format!(
+        "git cannot read {}, the ref HEAD names",
+        name.to_string_lossy()
+    ))
+}
+
+// Unix lets a ref name hold any byte git allows; elsewhere the OS needs it to be text.
+fn ref_name(bytes: Vec<u8>) -> io::Result<OsString> {
+    #[cfg(unix)]
+    let name = Ok(std::os::unix::ffi::OsStringExt::from_vec(bytes));
+    #[cfg(not(unix))]
+    let name = String::from_utf8(bytes)
+        .map(OsString::from)
+        .map_err(io::Error::other);
+    name
 }
 
 enum Entry {

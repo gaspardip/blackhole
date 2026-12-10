@@ -341,6 +341,40 @@ fn ledger_reads_the_working_ledger_on_an_unborn_branch_beside_a_tag_named_head()
 }
 
 #[test]
+fn ledger_reads_head_on_a_branch_whose_name_ends_in_a_space_git_allows() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    git(root, &["branch", "-m", "trail\u{a0}"]);
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ledger_reads_head_on_a_branch_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("a.py"), "#noqa\n#noqa").unwrap();
+    baseline(root, &[("a.py", 1)]);
+    commit(root);
+    let out = command("git")
+        .args(["branch", "-m"])
+        .arg(std::ffi::OsStr::from_bytes(b"b\xff"))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    baseline(root, &[("a.py", 2)]);
+    regenerate(root, 1);
+    assert_eq!(ledger_text(root), format!("{HEADER}{RULE}\t1\ta.py\n"));
+}
+
+#[test]
 fn ledger_reads_the_working_ledger_when_head_ends_at_a_missing_branch() {
     for shadow in [true, false] {
         let dir = repo();
