@@ -1395,3 +1395,48 @@ fn an_unreadable_repository_inventory_stops_ci_instead_of_skipping_cycles() {
         "{printed}"
     );
 }
+
+#[test]
+fn ci_asks_to_drop_a_cycle_row_whose_finding_did_not_follow_the_move() {
+    let dir = repository(
+        &[
+            (
+                "a.ts",
+                "import { b } from './b';\n\nexport const a = () => b;\n",
+            ),
+            (
+                "b.ts",
+                "import { a } from './a';\n\nexport const b = () => a;\n",
+            ),
+            (
+                ".blackhole/ledger",
+                "blackhole-ledger 1\nboundary/no-import-cycles\t1\ta.ts\n",
+            ),
+        ],
+        &[],
+    );
+    let root = dir.path();
+    let before = common::git(root, &["rev-parse", "HEAD"]).unwrap();
+    common::git(root, &["mv", "a.ts", "z.ts"]).unwrap();
+    put(
+        root,
+        "b.ts",
+        "import { a } from './z';\n\nexport const b = () => a;\n",
+    );
+    common::git(root, &["commit", "-qam", "move"]).unwrap();
+    let output = cli::run(root, &["ci", "--base", before.trim(), "--head", "HEAD"], 1);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    // The cycle now starts at b.ts, so naming z.ts in the row would leave it stale.
+    assert!(
+        stdout.contains(
+            "a.ts boundary/no-import-cycles: ledger allows 1, found 0; run blackhole ledger\n"
+        ),
+        "{stdout}"
+    );
+    // The advice holds while the cycle at b.ts is over: the ledger still drops the stale row.
+    cli::run(root, &["ledger"], 1);
+    assert_eq!(
+        fs::read_to_string(root.join(".blackhole/ledger")).unwrap(),
+        "blackhole-ledger 1\n"
+    );
+}

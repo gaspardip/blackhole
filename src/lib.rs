@@ -260,16 +260,23 @@ fn report_stale<S: std::borrow::Borrow<str> + Ord>(
         let (rule, path) = key;
         let found = actual.get(key).copied().unwrap_or(0);
         // `blackhole ledger` cannot see a move once it is committed, so the author renames the row.
-        let tail = match renames.get(path.as_str()) {
-            Some(dest) if ledger.contains_key(&(rule.clone(), dest.borrow().to_owned())) => {
-                let dest = diagnostic_text(dest.borrow());
+        let moved = renames
+            .get(path.as_str())
+            .map(|dest| (rule.clone(), dest.borrow().to_owned()));
+        let tail = match moved
+            .as_ref()
+            .map(|key| (&key.1, ledger.contains_key(key), actual.contains_key(key)))
+        {
+            Some((dest, true, _)) => {
+                let dest = diagnostic_text(dest);
                 format!(" for a file moved to {dest}; drop it, {dest} has its own row")
             }
-            Some(dest) => {
-                let dest = diagnostic_text(dest.borrow());
+            Some((dest, false, true)) => {
+                let dest = diagnostic_text(dest);
                 format!(" for a file moved to {dest}; name {dest} in its row")
             }
-            None => format!(", found {found}; run blackhole ledger"),
+            // A finding anchored elsewhere, like a cycle that now starts at another member, did not move with the file.
+            _ => format!(", found {found}; run blackhole ledger"),
         };
         let path = diagnostic_text(path);
         writeln!(output, "{path} {rule}: ledger allows {allowed}{tail}")?;
