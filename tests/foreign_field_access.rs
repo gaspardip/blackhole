@@ -84,6 +84,25 @@ fn deep_blocks_judge_every_write_with_linear_work() {
 }
 
 #[test]
+fn repeated_writes_count_diagnostic_bytes_as_work() {
+    let class = "Model".repeat(128);
+    let source = format!(
+        "class {class} {{ value = 0 }}\nconst item = new {class}()\n{}",
+        WRITE.repeat(128)
+    );
+    let (hits, work) = findings_with_work([("writes.ts", source.as_bytes())]);
+    assert_eq!(hits.len(), 128);
+    let diagnostic_bytes: usize = hits
+        .iter()
+        .map(|hit| hit.note.as_ref().unwrap().len())
+        .sum();
+    assert!(
+        work >= u64::try_from(diagnostic_bytes).unwrap(),
+        "{work} work for {diagnostic_bytes} diagnostic bytes"
+    );
+}
+
+#[test]
 fn repeated_writes_resolve_parenthesized_initializers_once() {
     assert_linear_writes(
         |n| {

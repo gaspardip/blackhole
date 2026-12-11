@@ -745,6 +745,11 @@ rules/ts/no-foreign-field-access/reject/with-constructor.js:4:6 ts/no-foreign-fi
 rules/ts/no-foreign-field-access/reject/with-heritage.js:7:19 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/with-receiver.js:3:22 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/wrapped-class-key.ts:3:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-default-export/tree/non-null.ts:2:21 ts/no-non-null-assertion
+rules/ts/no-foreign-field-access/reject/wrapped-default-export/tree/use.ts:10:5 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-default-export/tree/use.ts:7:5 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-default-export/tree/use.ts:8:5 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-default-export/tree/use.ts:9:5 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:3:15 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:3:20 ts/no-non-null-assertion
 rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:4:8 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it

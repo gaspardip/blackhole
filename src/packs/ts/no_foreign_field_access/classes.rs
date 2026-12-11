@@ -182,8 +182,14 @@ impl ClassSource {
                             Some(id) => exported_class(id.symbol_id()),
                             None => Some(class.span.start),
                         },
-                        ExportDefaultDeclarationKind::Identifier(id) => exported_reference(id),
-                        _ => None,
+                        declaration => {
+                            declaration.as_expression().and_then(|expression| {
+                                match inner(ts, expression) {
+                                    Expression::Identifier(id) => exported_reference(id),
+                                    _ => None,
+                                }
+                            })
+                        }
                     };
                     if let Some(class) = class {
                         exports.insert("default".to_owned(), class);

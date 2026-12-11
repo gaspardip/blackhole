@@ -184,15 +184,16 @@ impl Check<'_, '_, '_, '_> {
         match self.foreign_owner(member, &name, frames) {
             Ok(Some(owner)) => {
                 let class = &owner.summary().name;
-                findings.report(
-                    at as usize,
-                    Some(&format!(
-                        "writes {class}.{name} from outside {class}; ask {class} to change it"
-                    )),
-                );
+                let note =
+                    format!("writes {class}.{name} from outside {class}; ask {class} to change it");
+                self.ts.record_string_work(note.len());
+                findings.report(at as usize, Some(&note));
             }
             Ok(None) => {}
-            Err(note) => findings.report(at as usize, Some(&note)),
+            Err(note) => {
+                self.ts.record_string_work(note.len());
+                findings.report(at as usize, Some(&note));
+            }
         }
     }
 }
