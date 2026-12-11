@@ -534,6 +534,41 @@ fn copied_class_strings_count_as_work() {
 }
 
 #[test]
+fn imported_names_count_as_work() {
+    let long = "k".repeat(1_048_576);
+    let model = format!("class Model {{ value = 0 }} export {{ Model as k, Model as {long} }};");
+    let measure_import = |name: &str| {
+        let app = format!(
+            "import {{ {name} as M }} from './model'; const item = new M(); item.value = 1;"
+        );
+        measure_files([("app.ts", app.as_bytes()), ("model.ts", model.as_bytes())])
+    };
+    let (small_hits, small_work) = measure_import("k");
+    let (large_hits, large_work) = measure_import(&long);
+    assert_eq!((small_hits, large_hits), (1, 1));
+    assert!(
+        large_work >= small_work + 1_048_575,
+        "{small_work} -> {large_work}"
+    );
+}
+
+#[test]
+fn judged_path_bytes_count_as_work() {
+    let source = b"class Model { value = 0 } const item = new Model(); item.miss = 1;".as_slice();
+    let measure_path = |length: usize| {
+        let path = format!("{}.ts", "p".repeat(length));
+        measure_files([(path.as_str(), source)])
+    };
+    let (small_hits, small_work) = measure_path(1);
+    let (large_hits, large_work) = measure_path(2_048);
+    assert_eq!((small_hits, large_hits), (0, 0));
+    assert!(
+        large_work >= small_work + 2_047,
+        "{small_work} -> {large_work}"
+    );
+}
+
+#[test]
 fn failed_dependency_parse_bytes_count_as_work() {
     let measure_dependency = |length: usize| {
         let comment = "x".repeat(length);

@@ -59,8 +59,10 @@ impl Check<'_, '_, '_, '_> {
     }
 
     fn local_source(&self) -> &Arc<ClassSource> {
-        self.local
-            .get_or_init(|| Arc::new(ClassSource::new(self.ts, Arc::from(self.ts.path))))
+        self.local.get_or_init(|| {
+            self.ts.record_string_work(self.ts.path.len());
+            Arc::new(ClassSource::new(self.ts, Arc::from(self.ts.path)))
+        })
     }
 
     fn lookup(&self, binding: SymbolId) -> ClassResolution {
@@ -72,6 +74,7 @@ impl Check<'_, '_, '_, '_> {
         let Some((import, export)) = class_import(ts, binding) else {
             return Ok(None);
         };
+        ts.record_string_work(export.len());
         let mut imports = self.imports.borrow_mut();
         let imported = imports.entry(import.node_id.get()).or_insert_with(|| {
             let Some(specifier) = import.source.value.as_str() else {
@@ -402,7 +405,8 @@ mod tests {
         let (deep_hits, deep_work) = measure(256);
         assert_eq!((shallow_hits, deep_hits), (imports, imports));
         eprintln!("depth 1: {shallow_work} work, depth 256: {deep_work} work");
-        assert_eq!(deep_work - shallow_work, 255 * (2 + "nested/".len() as u64));
+        let target_and_both_apps = 3 * "nested/".len() as u64;
+        assert_eq!(deep_work - shallow_work, 255 * (2 + target_and_both_apps));
     }
 
     #[test]
