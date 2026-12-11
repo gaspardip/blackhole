@@ -17,3 +17,7 @@ An enclosing owner exempts the write before any heritage lookup.
 The finding points to the property and names the declaring class. Reads and writes outside this list are silent. Relative paths that climb above the checkout root or match no checkout file provide no class evidence. A failure to read or parse a matched source file reports its error at the write.
 
 Test files and generated files are in scope. Declaration files supply class declarations only.
+
+## Known limits
+
+Work is linear in the bytes of the judged file and of each class file the rule reads, up to a constant per byte and a logarithmic factor for hash table growth. The work counter does not charge every such byte. Reading an imported class file also collects its imports once per scan, so the [folder-imports](../boundary/folder-imports.md#known-limits) limit on long constant specifiers applies.

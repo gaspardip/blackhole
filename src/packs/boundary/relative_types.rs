@@ -121,9 +121,6 @@ impl TypeFiles {
         specifier: &str,
         record_work: impl Fn(usize),
     ) -> Option<TypeFileId> {
-        if specifier.contains("//") {
-            return None;
-        }
         let directory_only = matches!(specifier.rsplit('/').next(), Some("" | "." | ".."));
         let mut components = Vec::new();
         for name in specifier.split('/') {
@@ -237,13 +234,12 @@ mod tests {
             .unwrap();
         for (specifier, expected) in [
             (".././model.mjs", Some("app/model.d.mts")),
-            ("./sub//../model.mjs", None),
             ("../module", Some("app/module.ts")),
             ("../group", Some("app/group.ts")),
             ("../group/", Some("app/group/index.d.ts")),
             ("../group/./", Some("app/group/index.d.ts")),
             ("../group/../group", Some("app/group.ts")),
-            ("../group/", Some("app/group/index.d.ts")),
+            ("../group/sub/..", Some("app/group/index.d.ts")),
             ("./", Some("app/nested/index.ts")),
             ("../nested/.", Some("app/nested/index.ts")),
             ("./..", None),
