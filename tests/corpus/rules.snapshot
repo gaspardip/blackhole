@@ -706,10 +706,16 @@ rules/ts/no-foreign-field-access/reject/constructor-super-method-escape.ts:14:7 
 rules/ts/no-foreign-field-access/reject/declaration-file-supplies-class/tree/app.mts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/declaration-identity/tree/usage.ts:6:11 ts/no-foreign-field-access writes RecordState.value from outside RecordState; ask RecordState to change it
 rules/ts/no-foreign-field-access/reject/declared-field-over-ambient-base/tree/app.mts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/declared-instances-after-writes.ts:13:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/declared-instances-after-writes.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/declared-instances-after-writes.ts:9:8 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/direct-import/tree/use.ts:3:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/eval-export/tree/use.ts:2:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/eval-label.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/eval-receiver.js:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/foreign-decorators.ts:10:11 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/foreign-decorators.ts:6:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/foreign-decorators.ts:7:20 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/imported-base-returns-replacement/tree/use.ts:4:7 ts/no-foreign-field-access writes Known.value from outside Known; ask Known to change it
 rules/ts/no-foreign-field-access/reject/imported-base-returns-replacement/tree/use.ts:7:9 ts/no-foreign-field-access writes Unknown.value from outside Unknown; ask Unknown to change it
 rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:11:9 ts/no-foreign-field-access writes Threshold.maximum from outside Threshold; ask Threshold to change it
@@ -729,9 +735,15 @@ rules/ts/no-foreign-field-access/reject/numeric-keys.ts:6:6 ts/no-foreign-field-
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:7:6 ts/no-foreign-field-access writes Model.1e+21 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/private-accessor.ts:9:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/reassigned-class.js:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/reassigned-constructor.js:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/reassigned-heritage.ts:5:31 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/reassigned-instance.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:22:9 ts/no-foreign-field-access writes DeletesField.cache from outside DeletesField; ask DeletesField to change it
 rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:24:8 ts/no-foreign-field-access writes StoresReceiver.self from outside StoresReceiver; ask StoresReceiver to change it
 rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:26:7 ts/no-foreign-field-access writes CallsMethod.cache from outside CallsMethod; ask CallsMethod to change it
+rules/ts/no-foreign-field-access/reject/self-assigned-export/tree/use.ts:4:8 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/self-assigned-export/tree/use.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/static-block-escape.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/static-field-escape.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/typed-this-computed-key.ts:3:23 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
@@ -764,6 +776,7 @@ rules/ts/no-foreign-field-access/reject/writes.spec.ts:23:31 ts/no-foreign-field
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:27:8 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:31:9 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:32:9 ts/no-foreign-field-access writes Counter.total from outside Counter; ask Counter to change it
+rules/ts/no-foreign-field-access/reject/written-export/tree/use.js:2:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:18 ts/no-explicit-return-types
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:20 ts/no-unknown-returns
 rules/ts/no-known-value-widening/reject/annotated-arrow-expression.ts:1:32 ts/no-known-value-widening

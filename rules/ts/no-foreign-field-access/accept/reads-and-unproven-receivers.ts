@@ -25,9 +25,6 @@ type Alias = Counter
 function use(counter: Counter, access: Access, reading: Reading, alias: Alias) {
   const structural: Counter = { amount: 0, reset() {} }
   structural.amount = 1
-  let changing = new Counter()
-  changing = structural
-  changing.amount = 1
   access.amount = 1
   access.limit = 1
   reading.amount = 1

@@ -200,7 +200,7 @@ impl ModuleSource {
 pub(crate) struct Dependency {
     path: Arc<str>,
     kind: SourceType,
-    summary: OnceLock<Result<DependencySummary, String>>,
+    summary: OnceLock<Result<DependencySummary, Arc<str>>>,
 }
 
 struct DependencySummary {
@@ -213,7 +213,7 @@ impl Dependency {
         &self,
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
-    ) -> Result<&ExportSource, String> {
+    ) -> Result<&ExportSource, Arc<str>> {
         Ok(&self.summary(repo, parent)?.exports)
     }
 
@@ -221,7 +221,7 @@ impl Dependency {
         &self,
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
-    ) -> Result<&Arc<ClassSource>, String> {
+    ) -> Result<&Arc<ClassSource>, Arc<str>> {
         Ok(&self.summary(repo, parent)?.classes)
     }
 
@@ -229,7 +229,7 @@ impl Dependency {
         &self,
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
-    ) -> Result<&DependencySummary, String> {
+    ) -> Result<&DependencySummary, Arc<str>> {
         self.summary
             .get_or_init(|| {
                 let bytes = repo.boundary.read_dependency(&self.path)?;
@@ -240,6 +240,7 @@ impl Dependency {
                         classes: Arc::new(ClassSource::new(ts, Arc::clone(&self.path))),
                     }
                 })
+                .map_err(Arc::from)
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -1018,6 +1019,29 @@ fn run_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dependency_errors_share_their_message_across_importers() {
+        let reader = Reader::new(|_| Ok(Some(b"export class {".to_vec())));
+        let config = Config::default();
+        let repo = RepoCtx::new(
+            Ok(RepositoryPaths {
+                files: [Path::new("/broken.ts").to_owned()].into(),
+                ..RepositoryPaths::default()
+            }),
+            &reader,
+            config.import_policy(),
+        );
+        let arena = Allocator::default();
+        let kind = SourceType::ts();
+        let first = parse(&arena, "first.ts", "", kind).unwrap();
+        let second = parse(&arena, "second.ts", "", kind).unwrap();
+        let dependency = repo.dependency("broken.ts").unwrap().unwrap();
+        let first_error = dependency.classes(&repo, &first).err().unwrap();
+        let second_error = dependency.classes(&repo, &second).err().unwrap();
+        assert!(first_error.starts_with("broken.ts:"));
+        assert_eq!(first_error.as_ptr(), second_error.as_ptr());
+    }
+
     #[test]
     fn an_unlocated_diagnostic_starts_at_zero() {
         assert_eq!(

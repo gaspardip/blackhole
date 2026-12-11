@@ -5,7 +5,7 @@ mod frames;
 use self::{bindings::instance_candidates, classes::ClassAt, frames::Frames};
 use super::{
     double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
-    values::{Imported, import_binding, inner, is_written, symbol, unwrap_chain},
+    values::{Imported, import_binding, inner, symbol, unwrap_chain},
 };
 use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
 use crate::packs::boundary::{DirectoryId, TypeFileId};
@@ -112,14 +112,12 @@ impl Check<'_, '_, '_, '_> {
         self.import_targets
             .borrow_mut()
             .entry(target)
-            .or_insert_with(|| repo.class_source(self.ts, target).map_err(Arc::from))
+            .or_insert_with(|| repo.class_source(self.ts, target))
             .clone()
     }
 
     fn binding_receiver(&self, binding: SymbolId) -> Receiver {
-        if !is_written(self.ts, binding)
-            && let Some(class) = self.resolve(binding)?
-        {
+        if let Some(class) = self.resolve(binding)? {
             return Ok(Some((class, true)));
         }
         for candidate in instance_candidates(self.ts, binding) {

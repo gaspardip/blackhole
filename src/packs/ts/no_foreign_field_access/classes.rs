@@ -3,7 +3,7 @@ use crate::{
     engine::{RepoCtx, TsCtx},
     packs::{
         boundary::TypeFileId,
-        ts::values::{inner, is_written, symbol},
+        ts::values::{inner, symbol},
     },
 };
 use oxc::{
@@ -150,12 +150,7 @@ impl ClassSource {
                 }
             }
         }
-        let exported_class = |binding: SymbolId| {
-            if is_written(ts, binding) {
-                return None;
-            }
-            declared.get(&binding).copied()
-        };
+        let exported_class = |binding: SymbolId| declared.get(&binding).copied();
         let exported_reference = |id: &IdentifierReference<'_>| exported_class(symbol(ts, id)?);
         let mut exports = HashMap::new();
         for statement in ts.counted(ts.program.body.iter()) {
@@ -276,7 +271,7 @@ impl RepoCtx<'_, '_> {
         &self,
         ts: &TsCtx<'_>,
         id: TypeFileId,
-    ) -> Result<Option<Arc<ClassSource>>, String> {
+    ) -> Result<Option<Arc<ClassSource>>, Arc<str>> {
         let Some(dependency) = self.type_dependency(id, ts)? else {
             return Ok(None);
         };
@@ -284,9 +279,9 @@ impl RepoCtx<'_, '_> {
     }
 }
 
-pub(super) fn unwritten_identifier(ts: &TsCtx<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
+pub(super) fn identifier_symbol(ts: &TsCtx<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
     if let Expression::Identifier(id) = inner(ts, expr) {
-        symbol(ts, id).filter(|&binding| !is_written(ts, binding))
+        symbol(ts, id)
     } else {
         None
     }

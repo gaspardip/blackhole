@@ -1,9 +1,9 @@
-use super::classes::unwritten_identifier;
+use super::classes::identifier_symbol;
 use crate::{
     engine::TsCtx,
     packs::ts::{
         function_types::direct_binding,
-        values::{inner, is_written, symbol},
+        values::{inner, symbol},
     },
 };
 use oxc::{
@@ -73,10 +73,9 @@ pub(super) fn instance_candidates(
     let constructor = match initializer {
         Some(Expression::NewExpression(new))
             if matches!(declaration, AstKind::VariableDeclarator(_))
-                && !is_written(ts, binding)
                 && !declared_in_iteration_head(ts, node.id()) =>
         {
-            unwritten_identifier(ts, &new.callee)
+            identifier_symbol(ts, &new.callee)
         }
         _ => None,
     };

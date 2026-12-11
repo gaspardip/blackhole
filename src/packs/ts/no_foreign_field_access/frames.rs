@@ -1,7 +1,7 @@
 use super::{
     Check, Receiver,
     bindings::annotation_symbol,
-    classes::{ClassAt, ClassKey, unwritten_identifier},
+    classes::{ClassAt, ClassKey, identifier_symbol},
 };
 use crate::engine::TsCtx;
 use oxc::{
@@ -78,7 +78,7 @@ impl<'ast> Frames<'ast> {
             }
         }
         let parent = ts.semantic.nodes().parent_kind(node.id());
-        if outside_class_member(node, parent) {
+        if is_computed_member_key(node, parent) {
             let Scope::Class(class) = self.stack.pop().unwrap().scope else {
                 unreachable!();
             };
@@ -238,14 +238,14 @@ impl<'ast> Frames<'ast> {
     }
 }
 
-fn outside_class_member(node: &AstNode<'_>, parent: AstKind<'_>) -> bool {
+fn is_computed_member_key(node: &AstNode<'_>, parent: AstKind<'_>) -> bool {
     let (key, computed) = match parent {
         AstKind::MethodDefinition(method) => (&method.key, method.computed),
         AstKind::PropertyDefinition(field) => (&field.key, field.computed),
         AstKind::AccessorProperty(accessor) => (&accessor.key, accessor.computed),
         _ => return false,
     };
-    matches!(node.kind(), AstKind::Decorator(_)) || (computed && key.node_id() == node.id())
+    computed && key.node_id() == node.id()
 }
 
 fn resolve_heritage<'ast>(
@@ -253,7 +253,7 @@ fn resolve_heritage<'ast>(
     expr: &'ast Expression<'ast>,
 ) -> Heritage<'ast> {
     check.ts.record_work(1);
-    match unwritten_identifier(check.ts, expr).map_or(Ok(None), |binding| check.resolve(binding)) {
+    match identifier_symbol(check.ts, expr).map_or(Ok(None), |binding| check.resolve(binding)) {
         Ok(Some(base)) if !base.summary().decorated => Heritage::Base {
             has_extends: base.summary().has_extends(),
             key: base.key,

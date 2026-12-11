@@ -14,11 +14,6 @@ class Namespaced extends records.Model {
 class Reexported extends Barrel {
   write(model: Model) { model.value = 1 }
 }
-class Written {}
-Written = Model
-class Reassigned extends Written {
-  write(model: Model) { model.value = 1 }
-}
 class Direct extends Model {}
 class Indirect extends Direct {
   write(model: Model) { model.value = 1 }
