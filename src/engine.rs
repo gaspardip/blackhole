@@ -3,7 +3,7 @@ use crate::{
     git::{Batch, Tree},
     packs::{
         boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths, TypeFileId},
-        ts::no_foreign_field_access::{ClassSource, InstanceVerdicts},
+        ts::no_foreign_field_access::ClassSource,
     },
     verdict::Change,
 };
@@ -125,7 +125,6 @@ pub struct RepoCtx<'a, 'source> {
     pub(crate) boundary: Boundary<'a, 'source>,
     dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
     type_dependencies: TypeDependencies,
-    pub(crate) instance_verdicts: InstanceVerdicts,
 }
 
 impl<'a, 'source> RepoCtx<'a, 'source> {
@@ -138,7 +137,6 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
             boundary: Boundary::new(paths, reader, policy),
             dependencies: Mutex::default(),
             type_dependencies: Mutex::default(),
-            instance_verdicts: Mutex::default(),
         }
     }
 
