@@ -1,4 +1,4 @@
-use super::SlotKey;
+use super::{SlotKey, class_import};
 use crate::{
     engine::{RepoCtx, TsCtx},
     packs::ts::values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
@@ -26,17 +26,25 @@ struct Members {
     unresolved_accessor: bool,
 }
 
+pub(super) enum Base {
+    Root,
+    Unknown,
+    Local(SymbolId),
+    Imported { declaration: NodeId, export: String },
+}
+
 pub(super) struct ClassSummary {
     pub name: String,
     pub has_extends: bool,
     pub decorated: bool,
-    constructor_returns_value: bool,
+    pub constructor_returns_value: bool,
+    base: Base,
     instance: Members,
     statics: Members,
 }
 
 impl ClassSummary {
-    fn new(ts: &TsCtx<'_>, class: &Class<'_>, returning: &HashSet<ScopeId>) -> Self {
+    fn new(ts: &TsCtx<'_>, class: &Class<'_>, returning: &HashSet<ScopeId>, base: Base) -> Self {
         let mut decorated = !class.decorators.is_empty();
         let mut constructor_returns_value = false;
         let mut instance = Members::default();
@@ -115,6 +123,7 @@ impl ClassSummary {
             has_extends: class.heritage_expression().is_some(),
             decorated,
             constructor_returns_value,
+            base,
             instance,
             statics,
         }
@@ -163,6 +172,7 @@ pub(crate) struct ClassSource {
     classes: HashMap<u32, Arc<ClassSummary>>,
     declared: HashMap<SymbolId, u32>,
     exports: HashMap<String, u32>,
+    base_specifiers: HashMap<NodeId, String>,
 }
 
 impl ClassSource {
@@ -170,13 +180,34 @@ impl ClassSource {
         let returning = returning_constructors(ts);
         let mut classes = HashMap::new();
         let mut declared = HashMap::new();
+        let mut base_specifiers = HashMap::new();
         for node in ts.nodes() {
             if let AstKind::Class(class) = node.kind()
                 && class.is_declaration()
             {
+                let base = class.heritage_expression().map_or(Base::Root, |expr| {
+                    let Some(binding) = unwritten_identifier(ts, expr) else {
+                        return Base::Unknown;
+                    };
+                    let Some((import, export)) = class_import(ts, binding) else {
+                        return Base::Local(binding);
+                    };
+                    let Some(specifier) = import.source.value.as_str() else {
+                        return Base::Unknown;
+                    };
+                    let declaration = import.node_id.get();
+                    base_specifiers.entry(declaration).or_insert_with(|| {
+                        ts.record_string_work(specifier.len());
+                        specifier.to_owned()
+                    });
+                    Base::Imported {
+                        declaration,
+                        export: export.to_owned(),
+                    }
+                });
                 classes.insert(
                     class.span.start,
-                    Arc::new(ClassSummary::new(ts, class, &returning)),
+                    Arc::new(ClassSummary::new(ts, class, &returning, base)),
                 );
                 if let Some(id) = &class.id {
                     declared.entry(id.symbol_id()).or_insert(class.span.start);
@@ -234,6 +265,7 @@ impl ClassSource {
             classes,
             declared,
             exports,
+            base_specifiers,
         }
     }
 
@@ -245,10 +277,14 @@ impl ClassSource {
         self.exports.get(export).map(|&offset| self.at(offset))
     }
 
+    pub(super) fn file(self: &Arc<Self>) -> ClassFile {
+        ClassFile(Arc::clone(self))
+    }
+
     fn at(self: &Arc<Self>, offset: u32) -> ClassAt {
         ClassAt {
             key: ClassKey {
-                source: Arc::clone(self),
+                file: self.file(),
                 offset,
             },
             summary: Arc::clone(&self.classes[&offset]),
@@ -257,24 +293,40 @@ impl ClassSource {
 }
 
 #[derive(Clone)]
-pub(super) struct ClassKey {
-    source: Arc<ClassSource>,
-    offset: u32,
+pub(super) struct ClassFile(Arc<ClassSource>);
+
+impl ClassFile {
+    pub(super) fn path(&self) -> &str {
+        &self.0.path
+    }
+
+    pub(super) fn declared(&self, binding: SymbolId) -> Option<ClassAt> {
+        self.0.declared(binding)
+    }
+
+    pub(super) fn base_specifier(&self, declaration: NodeId) -> &str {
+        &self.0.base_specifiers[&declaration]
+    }
 }
 
-impl PartialEq for ClassKey {
+impl PartialEq for ClassFile {
     fn eq(&self, other: &Self) -> bool {
-        self.offset == other.offset && same_source(&self.source, &other.source)
+        same_source(&self.0, &other.0)
     }
 }
 
-impl Eq for ClassKey {}
+impl Eq for ClassFile {}
 
-impl Hash for ClassKey {
+impl Hash for ClassFile {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.source.path_hash.hash(state);
-        self.offset.hash(state);
+        self.0.path_hash.hash(state);
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct ClassKey {
+    file: ClassFile,
+    offset: u32,
 }
 
 fn same_source(first: &Arc<ClassSource>, second: &Arc<ClassSource>) -> bool {
@@ -292,8 +344,16 @@ impl ClassAt {
         &self.summary
     }
 
+    pub(super) fn file(&self) -> &ClassFile {
+        &self.key.file
+    }
+
+    pub(super) fn base(&self) -> &Base {
+        &self.summary.base
+    }
+
     pub(super) fn local_offset(&self, source: &Arc<ClassSource>) -> Option<u32> {
-        same_source(&self.key.source, source).then_some(self.key.offset)
+        same_source(&self.key.file.0, source).then_some(self.key.offset)
     }
 }
 

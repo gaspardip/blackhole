@@ -176,8 +176,9 @@ impl<'a, 'source> Tree<'a, 'source> {
     }
 
     pub(super) fn type_files(&self) -> &TypeFiles {
-        self.type_files
-            .get_or_init(|| TypeFiles::new(self.files.iter().map(PathBuf::as_path)))
+        self.type_files.get_or_init(|| {
+            TypeFiles::new(self.files.iter().map(PathBuf::as_path), self.links.paths())
+        })
     }
 
     fn nearest_manifest<T>(

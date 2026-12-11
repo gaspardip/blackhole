@@ -4,7 +4,7 @@ mod frames;
 
 use self::{
     bindings::instance_candidates,
-    classes::{ClassAt, runtime_symbol},
+    classes::{Base, ClassAt, ClassFile, ClassKey, runtime_symbol},
     frames::Frames,
 };
 use super::{
@@ -17,9 +17,11 @@ pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
         AstKind,
-        ast::{Expression, IdentifierName, MemberExpression, SimpleAssignmentTarget},
+        ast::{
+            Expression, IdentifierName, ImportDeclaration, MemberExpression, SimpleAssignmentTarget,
+        },
     },
-    syntax::{number::ToJsString, symbol::SymbolId},
+    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
 };
 use std::{
     borrow::Cow,
@@ -42,9 +44,10 @@ struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     local: OnceCell<Arc<ClassSource>>,
-    importer_directory: OnceCell<Option<DirectoryId>>,
     receivers: HashMap<SymbolId, Receiver>,
-    import_targets: RefCell<HashMap<&'ast str, ImportedSource>>,
+    imports: RefCell<HashMap<ClassFile, Imports>>,
+    import_targets: RefCell<HashMap<&'check str, ImportedSource>>,
+    instances: RefCell<HashMap<ClassKey, Result<bool, String>>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
@@ -69,22 +72,29 @@ impl Check<'_, '_, '_, '_> {
         if let Some(class) = source.declared(binding) {
             return Ok(Some(class));
         }
-        let decl = ts.semantic.symbol_declaration(binding);
-        let Some((import, kind)) = import_binding(ts, decl) else {
+        let Some((import, export)) = class_import(ts, binding) else {
             return Ok(None);
         };
-        let export = match kind {
-            Imported::Named(name) => name,
-            Imported::Default => "default",
-            Imported::Namespace => return Ok(None),
-        };
-        let Some(specifier) = import.source.value.as_str() else {
-            return Ok(None);
-        };
-        let mut targets = self.import_targets.borrow_mut();
-        let imported = targets
-            .entry(specifier)
-            .or_insert_with(|| self.load_import(specifier));
+        self.imported(&source.file(), import.node_id.get(), export, || {
+            import.source.value.as_str()
+        })
+    }
+
+    fn imported<'specifier>(
+        &self,
+        file: &ClassFile,
+        declaration: NodeId,
+        export: &str,
+        specifier: impl FnOnce() -> Option<&'specifier str>,
+    ) -> Result<Option<ClassAt>, String> {
+        let mut files = self.imports.borrow_mut();
+        let imports = files.entry(file.clone()).or_default();
+        let imported = imports.declarations.entry(declaration).or_insert_with(|| {
+            let Some(specifier) = specifier() else {
+                return Ok(None);
+            };
+            self.load_import(file.path(), specifier, &imports.directory)
+        });
         Ok(imported
             .as_ref()
             .map_err(Clone::clone)?
@@ -92,18 +102,67 @@ impl Check<'_, '_, '_, '_> {
             .and_then(|source| source.exported(export)))
     }
 
-    fn load_import(&self, specifier: &str) -> ImportedSource {
-        let path = self.repo.boundary.relative_type_target(
-            self.ts.path,
-            specifier,
-            &self.importer_directory,
-            |steps| self.ts.record_work(steps),
-        )?;
-        match path.as_deref() {
-            Some(path) if path == self.ts.path => Ok(Some(Arc::clone(self.local_source()))),
-            Some(path) => self.repo.class_source(self.ts, path),
-            None => Ok(None),
+    fn load_import(
+        &self,
+        importer: &str,
+        specifier: &str,
+        directory: &OnceCell<Option<DirectoryId>>,
+    ) -> ImportedSource {
+        let repo = self.repo;
+        let Some(path) =
+            repo.boundary
+                .relative_type_target(importer, specifier, directory, |steps| {
+                    self.ts.record_work(steps);
+                })?
+        else {
+            return Ok(None);
+        };
+        if path == self.ts.path {
+            return Ok(Some(Arc::clone(self.local_source())));
         }
+        self.import_targets
+            .borrow_mut()
+            .entry(path)
+            .or_insert_with(|| repo.class_source(self.ts, path))
+            .clone()
+    }
+
+    fn usable_instance(&self, mut class: ClassAt) -> Result<bool, String> {
+        let mut cached = self.instances.borrow_mut();
+        let mut ancestry = Vec::new();
+        let result = loop {
+            if let Some(result) = cached.get(&class.key) {
+                break result.clone();
+            }
+            self.ts.record_work(1);
+            ancestry.push(class.key.clone());
+            cached.insert(class.key.clone(), Ok(false));
+            let summary = class.summary();
+            if summary.decorated || summary.constructor_returns_value {
+                break Ok(false);
+            }
+            let file = class.file();
+            let base = match class.base() {
+                Base::Root => break Ok(true),
+                Base::Unknown => break Ok(false),
+                Base::Local(binding) => Ok(file.declared(*binding)),
+                Base::Imported {
+                    declaration,
+                    export,
+                } => self.imported(file, *declaration, export, || {
+                    Some(file.base_specifier(*declaration))
+                }),
+            };
+            match base {
+                Ok(Some(base)) => class = base,
+                Ok(None) => break Ok(false),
+                Err(error) => break Err(error),
+            }
+        };
+        for key in ancestry {
+            cached.insert(key, result.clone());
+        }
+        result
     }
 
     fn binding_receiver(&self, binding: SymbolId) -> Receiver {
@@ -147,7 +206,10 @@ impl Check<'_, '_, '_, '_> {
         let Some((owner, is_static)) = self.receiver(member, frames)? else {
             return Ok(None);
         };
-        if owner.summary().owns_field(name, is_static) && frames.is_foreign(self, &owner)? {
+        if owner.summary().owns_field(name, is_static)
+            && frames.is_foreign(self, &owner)?
+            && (is_static || !owner.summary().has_extends || self.usable_instance(owner.clone())?)
+        {
             Ok(Some(owner))
         } else {
             Ok(None)
@@ -188,6 +250,25 @@ impl Check<'_, '_, '_, '_> {
 }
 
 type ImportedSource = Result<Option<Arc<ClassSource>>, String>;
+
+#[derive(Default)]
+struct Imports {
+    directory: OnceCell<Option<DirectoryId>>,
+    declarations: HashMap<NodeId, ImportedSource>,
+}
+
+fn class_import<'a>(
+    ts: &TsCtx<'a>,
+    binding: SymbolId,
+) -> Option<(&'a ImportDeclaration<'a>, &'a str)> {
+    let (import, kind) = import_binding(ts, ts.semantic.symbol_declaration(binding))?;
+    let export = match kind {
+        Imported::Named(name) => name,
+        Imported::Default => "default",
+        Imported::Namespace => return None,
+    };
+    Some((import, export))
+}
 
 type Receiver = Result<Option<(ClassAt, bool)>, String>;
 
@@ -241,10 +322,11 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         ts,
         repo,
         local: OnceCell::new(),
-        importer_directory: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),
+        imports: RefCell::default(),
         import_targets: RefCell::default(),
+        instances: RefCell::default(),
     };
     let mut frames = Frames::default();
     for node in ts.nodes() {
@@ -366,5 +448,43 @@ mod tests {
         let (deep_hits, deep_work) = measure(256);
         assert_eq!((shallow_hits, deep_hits), (imports / 2, imports / 2));
         assert_eq!(deep_work, shallow_work);
+    }
+
+    #[test]
+    fn import_specifier_work_is_charged_once_per_declaration() {
+        let measure = |aliases, specifier_len| {
+            let mut source = String::from("import {");
+            for index in 0..aliases {
+                write!(source, "Model as M{index},").unwrap();
+            }
+            writeln!(source, "}} from '{}';", "#".repeat(specifier_len)).unwrap();
+            for index in 0..aliases {
+                writeln!(
+                    source,
+                    "function f{index}(item: M{index}) {{ item.value = 1 }}"
+                )
+                .unwrap();
+            }
+            let (hits, work) = crate::engine::run_with_work(
+                &[RULE],
+                &Config::default(),
+                [("app.ts", source.as_bytes())],
+            );
+            assert!(hits.is_empty());
+            work
+        };
+        let long = 1 << 20;
+        let small_short = measure(256, 1);
+        let large_short = measure(4096, 1);
+        let small_long = measure(256, long);
+        let large_long = measure(4096, long);
+        eprintln!(
+            "work (256 short, 4096 short, 256 long, 4096 long): {small_short}, {large_short}, {small_long}, {large_long}"
+        );
+        assert_eq!(
+            (small_long - small_short, large_long - large_short),
+            (long as u64 - 1, long as u64 - 1),
+        );
+        assert!(large_long - long as u64 <= 16 * (small_long - long as u64));
     }
 }

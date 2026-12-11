@@ -111,9 +111,12 @@ impl<'a, 'source> Boundary<'a, 'source> {
         specifier: &str,
         importer_directory: &OnceCell<Option<DirectoryId>>,
         record_work: impl Fn(usize),
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<&str>, String> {
+        record_work(specifier.len().max(1));
         if !(specifier.starts_with("./") || specifier.starts_with("../"))
-            || specifier.contains(['%', '?', '#'])
+            || specifier.contains(|ch: char| {
+                matches!(ch, '%' | '?' | '#' | '\\') || ch.is_control() || ch.is_whitespace()
+            })
         {
             return Ok(None);
         }
@@ -235,9 +238,7 @@ mod tests {
     use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths};
     use crate::config::Config;
 
-    #[test]
-    fn no_foreign_field_access_ignores_url_special_specifiers() {
-        let specifiers = ["./%6Dodel.mjs", "./model.mjs?v=1", "./model.mjs#model"];
+    fn relative_type_targets<const N: usize>(specifiers: [&str; N]) -> [Option<String>; N] {
         let reader = Reader::new(|_| Ok(None));
         let config = Config::default();
         let boundary = Boundary::new(
@@ -252,11 +253,32 @@ mod tests {
             config.import_policy(),
         );
         let directory = OnceCell::new();
-        assert_eq!(
-            specifiers.map(|specifier| boundary
+        specifiers.map(|specifier| {
+            boundary
                 .relative_type_target("app.ts", specifier, &directory, |_| {})
-                .unwrap()),
+                .unwrap()
+                .map(str::to_owned)
+        })
+    }
+
+    #[test]
+    fn no_foreign_field_access_ignores_url_special_specifiers() {
+        assert_eq!(
+            relative_type_targets(["./%6Dodel.mjs", "./model.mjs?v=1", "./model.mjs#model"]),
             [None, None, None],
+        );
+    }
+
+    #[test]
+    fn no_foreign_field_access_ignores_node_rewritten_specifiers() {
+        assert_eq!(
+            relative_type_targets([
+                "./dir\\model.mjs",
+                "./mo\tdel.mjs",
+                "./mo\ndel.mjs",
+                "./model.mjs "
+            ]),
+            [None, None, None, None],
         );
     }
 }

@@ -8,7 +8,21 @@ pub(crate) struct DirectoryId(usize);
 struct Directory {
     parent: Option<(DirectoryId, String)>,
     children: HashMap<String, DirectoryId>,
-    files: HashMap<String, String>,
+    entries: HashMap<String, Entry>,
+}
+
+enum Entry {
+    File(String),
+    Link,
+}
+
+impl Entry {
+    fn path(&self) -> Option<&str> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Link => None,
+        }
+    }
 }
 
 pub(super) struct TypeFiles {
@@ -18,11 +32,17 @@ pub(super) struct TypeFiles {
 const ROOT: DirectoryId = DirectoryId(0);
 
 impl TypeFiles {
-    pub(super) fn new<'a>(files: impl Iterator<Item = &'a Path>) -> Self {
+    pub(super) fn new<'a>(
+        files: impl Iterator<Item = &'a Path>,
+        links: impl Iterator<Item = &'a Path>,
+    ) -> Self {
         let mut index = Self {
             directories: vec![Directory::default()],
         };
-        for file in files {
+        for (file, is_link) in files
+            .map(|file| (file, false))
+            .chain(links.map(|link| (link, true)))
+        {
             let Some(path) = file.strip_prefix("/").ok().and_then(Path::to_str) else {
                 continue;
             };
@@ -30,9 +50,14 @@ impl TypeFiles {
             let directory = directory
                 .split_terminator('/')
                 .fold(ROOT, |parent, name| index.intern(parent, name));
+            let entry = if is_link {
+                Entry::Link
+            } else {
+                Entry::File(path.to_owned())
+            };
             index.directories[directory.0]
-                .files
-                .insert(name.to_owned(), path.to_owned());
+                .entries
+                .insert(name.to_owned(), entry);
         }
         index
     }
@@ -67,7 +92,7 @@ impl TypeFiles {
         mut directory: DirectoryId,
         specifier: &str,
         record_work: impl Fn(usize),
-    ) -> Option<String> {
+    ) -> Option<&str> {
         let directory_only = matches!(specifier.rsplit('/').next(), Some("" | "." | ".."));
         let mut components = specifier
             .split('/')
@@ -79,19 +104,22 @@ impl TypeFiles {
             if name == ".." {
                 directory = current.parent.as_ref()?.0;
             } else if directory_only || components.peek().is_some() {
+                if matches!(current.entries.get(name), Some(Entry::Link)) {
+                    return None;
+                }
                 directory = *current.children.get(name)?;
             } else {
-                return self.probe_target(directory, name, &record_work).cloned();
+                return self.probe_target(directory, name, &record_work)?.path();
             }
         }
-        self.index(directory, &record_work).cloned()
+        self.index(directory, &record_work)?.path()
     }
 
-    fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&String> {
-        let files = &self.directories[directory.0].files;
+    fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&Entry> {
+        let entries = &self.directories[directory.0].entries;
         TYPE_EXTENSIONS.iter().find_map(|extension| {
             record_work(1);
-            files.get(&format!("index{extension}"))
+            entries.get(&format!("index{extension}"))
         })
     }
 
@@ -100,23 +128,27 @@ impl TypeFiles {
         directory: DirectoryId,
         name: &str,
         record_work: impl Fn(usize),
-    ) -> Option<&String> {
+    ) -> Option<&Entry> {
         let find = |directory: DirectoryId, name: &str| {
             record_work(1);
-            self.directories[directory.0].files.get(name)
+            self.directories[directory.0].entries.get(name)
         };
         let probe = |directory, stem: &str, extensions: &[&str]| {
             extensions
                 .iter()
                 .find_map(|extension| find(directory, &format!("{stem}{extension}")))
         };
+        let literal = find(directory, name);
+        if matches!(literal, Some(Entry::Link)) {
+            return literal;
+        }
         if let Some((stem, aliases)) = TYPE_ALIASES
             .iter()
             .find_map(|(suffix, aliases)| Some((name.strip_suffix(suffix)?, aliases)))
         {
             return probe(directory, stem, aliases);
         }
-        find(directory, name)
+        literal
             .or_else(|| probe(directory, name, TYPE_EXTENSIONS))
             .or_else(|| {
                 record_work(1);
@@ -149,6 +181,7 @@ mod tests {
             ]
             .into_iter()
             .map(Path::new),
+            std::iter::empty(),
         );
         let directory = index.importer_directory("app/nested/use.ts").unwrap();
         for (specifier, expected) in [
@@ -166,10 +199,59 @@ mod tests {
             ("../../../app/model.mjs", None),
         ] {
             assert_eq!(
-                index.target(directory, specifier, |_| {}).as_deref(),
+                index.target(directory, specifier, |_| {}),
                 expected,
                 "{specifier}",
             );
         }
+    }
+
+    #[test]
+    fn no_foreign_field_access_ignores_listed_links_before_file_hits() {
+        use super::super::{Reader, RepositoryPaths, resolver::Tree};
+
+        let reader = Reader::new(|_| Ok(None));
+        let tree = Tree::from_paths(
+            RepositoryPaths {
+                files: [
+                    "/app/model.d.mts",
+                    "/app/real.mjs",
+                    "/app/other.d.mts",
+                    "/app/module.js",
+                    "/app/group/index.js",
+                    "/app/safe.ts",
+                ]
+                .map(Into::into)
+                .into(),
+                links: [
+                    ("/app/model.mjs", "real.mjs"),
+                    ("/app/other.mts", "real.mjs"),
+                    ("/app/module.ts", "real.mjs"),
+                    ("/app/group/index.ts", "../real.mjs"),
+                    ("/app/safe.js", "real.mjs"),
+                    ("/app/folder", "group"),
+                ]
+                .map(|(path, target)| (path.into(), target.into()))
+                .into(),
+            },
+            &reader,
+        );
+        let index = tree.type_files();
+        let directory = index.importer_directory("app/use.ts").unwrap();
+        assert_eq!(
+            [
+                "./model.mjs",
+                "./other.mjs",
+                "./module",
+                "./group",
+                "./folder/../module.js"
+            ]
+            .map(|specifier| index.target(directory, specifier, |_| {})),
+            [None, None, None, None, None],
+        );
+        assert_eq!(
+            index.target(directory, "./safe", |_| {}),
+            Some("app/safe.ts"),
+        );
     }
 }
