@@ -151,8 +151,7 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
         let source = Arc::new(Dependency {
             path: Arc::clone(&path),
             kind,
-            exports: OnceLock::new(),
-            classes: OnceLock::new(),
+            summary: OnceLock::new(),
         });
         cached.insert(path, Arc::clone(&source));
         Ok(Some(source))
@@ -178,8 +177,12 @@ impl ModuleSource {
 pub(crate) struct Dependency {
     path: Arc<str>,
     kind: SourceType,
-    exports: OnceLock<Result<ExportSource, String>>,
-    classes: OnceLock<Result<Arc<ClassSource>, String>>,
+    summary: OnceLock<Result<DependencySummary, String>>,
+}
+
+struct DependencySummary {
+    exports: ExportSource,
+    classes: Arc<ClassSource>,
 }
 
 impl Dependency {
@@ -188,15 +191,7 @@ impl Dependency {
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
     ) -> Result<&ExportSource, String> {
-        self.exports
-            .get_or_init(|| {
-                self.inspect(repo, parent, |ts| {
-                    let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
-                    ExportSource::new(ts, module)
-                })
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+        Ok(&self.summary(repo, parent)?.exports)
     }
 
     pub(crate) fn classes(
@@ -204,24 +199,27 @@ impl Dependency {
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
     ) -> Result<&Arc<ClassSource>, String> {
-        self.classes
+        Ok(&self.summary(repo, parent)?.classes)
+    }
+
+    fn summary(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+    ) -> Result<&DependencySummary, String> {
+        self.summary
             .get_or_init(|| {
-                self.inspect(repo, parent, |ts| {
-                    Arc::new(ClassSource::new(ts, Arc::clone(&self.path)))
+                let bytes = repo.boundary.read_dependency(&self.path)?;
+                parse_dependency(parent, &self.path, &bytes, self.kind, |ts| {
+                    let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
+                    DependencySummary {
+                        exports: ExportSource::new(ts, module),
+                        classes: Arc::new(ClassSource::new(ts, Arc::clone(&self.path))),
+                    }
                 })
             })
             .as_ref()
             .map_err(Clone::clone)
-    }
-
-    fn inspect<T>(
-        &self,
-        repo: &RepoCtx<'_, '_>,
-        parent: &TsCtx<'_>,
-        inspect: impl FnOnce(&TsCtx<'_>) -> T,
-    ) -> Result<T, String> {
-        let bytes = repo.boundary.read_dependency(&self.path)?;
-        parse_dependency(parent, &self.path, &bytes, self.kind, inspect)
     }
 }
 

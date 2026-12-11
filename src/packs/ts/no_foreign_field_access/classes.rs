@@ -2,9 +2,7 @@ use crate::{
     engine::{RepoCtx, TsCtx},
     packs::ts::{
         function_types::bindings::declarations,
-        values::{
-            inner, is_written, member_values::blocks_identifier_resolution, static_name, symbol,
-        },
+        values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
     },
 };
 use oxc::{
@@ -72,9 +70,10 @@ impl ClassSummary {
                 &mut instance
             };
             let name = match key {
+                PropertyKey::StaticIdentifier(id) if !computed => Some(id.name.to_string()),
+                PropertyKey::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
                 PropertyKey::NumericLiteral(literal) => Some(literal.value.to_js_string()),
-                key => static_name(ts, key)
-                    .and_then(|name| name.as_js_str().as_str().map(str::to_owned)),
+                _ => None,
             };
             if let Some(name) = name {
                 let names = if is_accessor {

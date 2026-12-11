@@ -32,3 +32,33 @@ fn unfinished_ancestor_walks_leave_writes_unjudged() {
         1
     );
 }
+
+#[test]
+fn repeated_writes_scan_each_annotation_once() {
+    let rule = registry()
+        .iter()
+        .find(|rule| rule.id == "ts/no-foreign-field-access")
+        .unwrap();
+    for (ty, has_owner) in [("Model", true), ("unknown", false)] {
+        let measure = |size: usize| {
+            let nullable = " | null".repeat(size);
+            let writes = "item.value = 1\n".repeat(size);
+            let source = format!(
+                "class Model {{ value = 0 }}\nfunction update(item: {ty}{nullable}) {{\n{writes}}}"
+            );
+            let (hits, work) = run_with_work(
+                std::slice::from_ref(rule),
+                &Config::default(),
+                [("writes.ts", source.as_bytes())],
+            );
+            assert_eq!(hits.len(), if has_owner { size } else { 0 });
+            work
+        };
+        let small = measure(128);
+        let large = measure(512);
+        assert!(
+            large <= small * 6,
+            "{ty}: work grew from {small} to {large}"
+        );
+    }
+}

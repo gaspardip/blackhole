@@ -1,4 +1,4 @@
-use super::classes::unwritten_identifier;
+use super::{Check, classes::unwritten_identifier};
 use crate::{
     engine::TsCtx,
     packs::ts::{
@@ -14,7 +14,15 @@ use oxc::{
     syntax::{node::NodeId, symbol::SymbolId},
 };
 
-fn annotated(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Option<SymbolId> {
+fn annotated(check: &Check<'_, '_, '_, '_>, annotation: &TSTypeAnnotation<'_>) -> Option<SymbolId> {
+    *check
+        .annotations
+        .borrow_mut()
+        .entry(annotation.node_id.get())
+        .or_insert_with(|| annotation_symbol(check.ts, annotation))
+}
+
+fn annotation_symbol(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Option<SymbolId> {
     let mut types = vec![&annotation.type_annotation];
     let mut reference = None;
     while let Some(ty) = types.pop() {
@@ -33,14 +41,17 @@ fn annotated(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Option<Symbol
     symbol(ts, reference?)
 }
 
-pub(super) fn typed_this(ts: &TsCtx<'_>, id: NodeId, walk: &dyn Fn() -> bool) -> Option<SymbolId> {
-    for node in ts.semantic.nodes().ancestors(id) {
-        if !walk() {
+pub(super) fn typed_this(check: &Check<'_, '_, '_, '_>, id: NodeId) -> Option<SymbolId> {
+    for node in check.ts.semantic.nodes().ancestors(id) {
+        if !(check.walk)() {
             return None;
         }
         match node.kind() {
             AstKind::Function(function) => {
-                return annotated(ts, function.this_param.as_ref()?.type_annotation.as_ref()?);
+                return annotated(
+                    check,
+                    function.this_param.as_ref()?.type_annotation.as_ref()?,
+                );
             }
             AstKind::ClassBody(_) => return None,
             _ => {}
@@ -50,9 +61,10 @@ pub(super) fn typed_this(ts: &TsCtx<'_>, id: NodeId, walk: &dyn Fn() -> bool) ->
 }
 
 pub(super) fn instance_candidates(
-    ts: &TsCtx<'_>,
+    check: &Check<'_, '_, '_, '_>,
     binding: SymbolId,
 ) -> impl Iterator<Item = SymbolId> {
+    let ts = check.ts;
     let declaration = ts.semantic.symbol_declaration(binding).kind();
     if let AstKind::CatchParameter(param) = declaration {
         let annotation = param
@@ -61,7 +73,7 @@ pub(super) fn instance_candidates(
             .and(param.type_annotation.as_deref());
         return None
             .into_iter()
-            .chain(annotation.and_then(|ty| annotated(ts, ty)));
+            .chain(annotation.and_then(|ty| annotated(check, ty)));
     }
     let Some(direct) = direct_binding(declaration) else {
         return None.into_iter().chain(None);
@@ -85,5 +97,5 @@ pub(super) fn instance_candidates(
     };
     constructor
         .into_iter()
-        .chain(direct.annotation.and_then(|ty| annotated(ts, ty)))
+        .chain(direct.annotation.and_then(|ty| annotated(check, ty)))
 }

@@ -19,9 +19,15 @@ use oxc::{
         AstKind,
         ast::{Expression, MemberExpression, SimpleAssignmentTarget},
     },
-    syntax::{number::ToJsString, symbol::SymbolId},
+    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
 };
-use std::{borrow::Cow, cell::OnceCell, ops::ControlFlow, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    ops::ControlFlow,
+    sync::Arc,
+};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-foreign-field-access",
@@ -39,6 +45,7 @@ struct Check<'check, 'ast, 'tree, 'source> {
     walk: &'check dyn Fn() -> bool,
     module: ModuleSource,
     local: OnceCell<Arc<ClassSource>>,
+    annotations: RefCell<HashMap<NodeId, Option<SymbolId>>>,
 }
 
 impl Check<'_, '_, '_, '_> {
@@ -85,7 +92,7 @@ impl Check<'_, '_, '_, '_> {
                 {
                     return Ok(Some((class, true)));
                 }
-                for candidate in instance_candidates(ts, binding) {
+                for candidate in instance_candidates(self, binding) {
                     if let Some(class) = self.resolve(candidate)? {
                         return Ok(Some((class, false)));
                     }
@@ -93,7 +100,7 @@ impl Check<'_, '_, '_, '_> {
                 Ok(None)
             }
             Expression::ThisExpression(this) => {
-                let Some(binding) = typed_this(ts, this.node_id.get(), self.walk) else {
+                let Some(binding) = typed_this(self, this.node_id.get()) else {
                     return Ok(None);
                 };
                 Ok(self.resolve(binding)?.map(|class| (class, false)))
@@ -224,6 +231,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         walk: &walk,
         module: ModuleSource::new(Arc::from(ts.path), ts),
         local: OnceCell::new(),
+        annotations: RefCell::default(),
     };
     for node in ts.nodes() {
         let kind = node.kind();
