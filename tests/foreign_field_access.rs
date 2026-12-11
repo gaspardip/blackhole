@@ -506,20 +506,31 @@ fn absent_bracket_keys_count_as_work() {
 }
 
 #[test]
-fn declared_class_keys_count_as_work() {
-    let measure_key = |length: usize| {
-        let key = "k".repeat(length);
-        measure(&format!(
-            "class Model {{ ['{key}'] = 0 }} const item = new Model(); item.miss = 1;"
-        ))
-    };
-    let (small_hits, small_work) = measure_key(1);
-    let (large_hits, large_work) = measure_key(1_048_576);
-    assert_eq!((small_hits, large_hits), (0, 0));
-    assert!(
-        large_work >= small_work + 1_048_575,
-        "{small_work} -> {large_work}"
-    );
+fn copied_class_strings_count_as_work() {
+    let shapes: [fn(&str) -> String; 4] = [
+        |name| format!("class Model {{ ['{name}'] = 0 }} const item = new Model(); item.miss = 1;"),
+        |name| {
+            format!(
+                "class Model {{ constructor(public {name} = 0) {{}} }} const item = new Model(); item.miss = 1;"
+            )
+        },
+        |name| format!("class {name} {{ value = 0 }} const item = new {name}(); item.miss = 1;"),
+        |name| {
+            format!(
+                "class Model {{ value = 0 }} export {{ Model as {name} }}; const item = new Model(); item.miss = 1;"
+            )
+        },
+    ];
+    for shape in shapes {
+        let (small_hits, small_work) = measure(&shape("k"));
+        let (large_hits, large_work) = measure(&shape(&"k".repeat(1_048_576)));
+        assert_eq!((small_hits, large_hits), (0, 0));
+        assert!(
+            large_work >= small_work + 1_048_575,
+            "{} -> {small_work} -> {large_work}",
+            shape("k")
+        );
+    }
 }
 
 #[test]

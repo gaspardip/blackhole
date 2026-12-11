@@ -73,7 +73,7 @@ impl ClassSummary {
                             if param.has_modifier()
                                 && let Some(id) = param.pattern.get_binding_identifier()
                             {
-                                instance.fields.insert(id.name.to_string());
+                                instance.fields.insert(counted_string(ts, &id.name));
                             }
                         }
                         continue;
@@ -95,19 +95,18 @@ impl ClassSummary {
                     .map(|expr| SlotKey::Expression(inner(ts, expr))),
             };
             if let Some((_, name)) = key.and_then(SlotKey::read) {
-                ts.record_string_work(name.len());
                 let names = if is_accessor {
                     &mut side.accessors
                 } else {
                     &mut side.fields
                 };
-                names.insert(name.into_owned());
+                names.insert(counted_string(ts, &name));
             }
         }
         Self {
             name: class
                 .name()
-                .map_or_else(|| "default".to_owned(), |name| name.to_string()),
+                .map_or_else(|| "default".to_owned(), |name| counted_string(ts, &name)),
             decorated,
             has_extends: class.heritage_expression().is_some(),
             instance,
@@ -127,6 +126,11 @@ impl ClassSummary {
         };
         !self.decorated && side.fields.contains(name) && !side.accessors.contains(name)
     }
+}
+
+fn counted_string(ts: &TsCtx<'_>, text: &str) -> String {
+    ts.record_string_work(text.len());
+    text.to_owned()
 }
 
 pub(crate) struct ClassSource {
@@ -160,7 +164,7 @@ impl ClassSource {
                     if let Some(id) = export.declaration.id()
                         && let Some(class) = exported_class(id.symbol_id())
                     {
-                        exports.insert(id.name.to_string(), class);
+                        exports.insert(counted_string(ts, &id.name), class);
                     }
                 }
                 Statement::ExportNamedDeclaration(export) => {
@@ -168,7 +172,7 @@ impl ClassSource {
                         if let ModuleExportName::IdentifierReference(local) = &specifier.local
                             && let Some(class) = exported_reference(local)
                         {
-                            exports.insert(specifier.exported.name().to_string(), class);
+                            exports.insert(counted_string(ts, &specifier.exported.name()), class);
                         }
                     }
                 }
