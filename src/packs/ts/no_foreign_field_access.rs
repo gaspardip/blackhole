@@ -82,6 +82,32 @@ impl Check<'_, '_, '_, '_> {
         })
     }
 
+    fn imported_base(
+        &self,
+        file: &ClassFile,
+        binding: SymbolId,
+    ) -> Result<Option<ClassAt>, String> {
+        let cached = self
+            .imports
+            .borrow()
+            .get(file)
+            .and_then(|imports| imports.bases.get(&binding).cloned());
+        if let Some(base) = cached {
+            return base;
+        }
+        let (declaration, export) = file.base_import(binding);
+        let base = self.imported(file, declaration, export, || {
+            Some(file.base_specifier(declaration))
+        });
+        self.imports
+            .borrow_mut()
+            .entry(file.clone())
+            .or_default()
+            .bases
+            .insert(binding, base.clone());
+        base
+    }
+
     fn imported<'specifier>(
         &self,
         file: &ClassFile,
@@ -155,12 +181,7 @@ impl Check<'_, '_, '_, '_> {
                 Base::Root => break Ok(true),
                 Base::Unknown => break Ok(false),
                 Base::Local(binding) => Ok(file.declared(*binding)),
-                Base::Imported(binding) => {
-                    let (declaration, export) = file.base_import(*binding);
-                    self.imported(file, declaration, export, || {
-                        Some(file.base_specifier(declaration))
-                    })
-                }
+                Base::Imported(binding) => self.imported_base(file, *binding),
             };
             match base {
                 Ok(Some(base)) if !base.summary().ambient => class = base,
@@ -266,6 +287,7 @@ type ImportedSource = Result<Option<Arc<ClassSource>>, String>;
 struct Imports {
     directory: OnceCell<Option<DirectoryId>>,
     declarations: HashMap<NodeId, ImportedSource>,
+    bases: HashMap<SymbolId, Result<Option<ClassAt>, String>>,
 }
 
 fn class_import<'a>(

@@ -10,11 +10,11 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            Argument, Class, ClassElement, ExportDefaultDeclarationKind, Expression,
-            IdentifierReference, MethodDefinitionKind, ModuleExportName, PropertyDefinitionType,
-            PropertyKey, Statement,
+            Class, ClassElement, ExportDefaultDeclarationKind, Expression, IdentifierReference,
+            MethodDefinitionKind, ModuleExportName, PropertyDefinitionType, PropertyKey, Statement,
         },
     },
+    span::GetSpan,
     syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::{
@@ -221,7 +221,7 @@ fn changing_initializers(ts: &TsCtx<'_>) -> HashSet<(u32, bool)> {
                 AstKind::ReturnStatement(ret) => {
                     context.constructor_return && ret.argument.is_some()
                 }
-                kind => escapes_this(ts, kind),
+                kind => escapes_this(ts, id, kind),
             };
             if changes_receiver {
                 changing.insert((context.class, context.is_static));
@@ -231,19 +231,63 @@ fn changing_initializers(ts: &TsCtx<'_>) -> HashSet<(u32, bool)> {
     changing
 }
 
-fn escapes_this<'a>(ts: &TsCtx<'_>, kind: AstKind<'a>) -> bool {
-    let is_this =
-        |expr: &'a Expression<'a>| matches!(inner(ts, expr), Expression::ThisExpression(_));
-    let has_this_argument = |arguments: &'a [Argument<'a>]| {
-        ts.counted(arguments.iter())
-            .any(|arg| arg.as_expression().is_some_and(is_this))
-    };
+// Initialization keeps the receiver only when `this` is read as a property owner, never passed or called on.
+fn escapes_this(ts: &TsCtx<'_>, id: NodeId, kind: AstKind<'_>) -> bool {
+    let nodes = ts.semantic.nodes();
     match kind {
-        AstKind::CallExpression(call) => has_this_argument(&call.arguments),
-        AstKind::NewExpression(call) => has_this_argument(&call.arguments),
-        AstKind::AssignmentExpression(assignment) => is_this(&assignment.right),
-        AstKind::AssignmentPattern(assignment) => is_this(&assignment.right),
-        AstKind::VariableDeclarator(declaration) => declaration.init.as_ref().is_some_and(is_this),
+        AstKind::ThisExpression(this) => {
+            let mut child = this.span;
+            let mut parent = nodes.parent_id(id);
+            loop {
+                match nodes.kind(parent) {
+                    AstKind::ParenthesizedExpression(_)
+                    | AstKind::TSAsExpression(_)
+                    | AstKind::TSSatisfiesExpression(_)
+                    | AstKind::TSNonNullExpression(_)
+                    | AstKind::TSTypeAssertion(_) => {
+                        child = nodes.kind(parent).span();
+                        parent = nodes.parent_id(parent);
+                    }
+                    AstKind::StaticMemberExpression(m) if m.object.span() == child => {
+                        return called(ts, parent);
+                    }
+                    AstKind::ComputedMemberExpression(m) if m.object.span() == child => {
+                        return called(ts, parent);
+                    }
+                    AstKind::PrivateFieldExpression(m) if m.object.span() == child => {
+                        return called(ts, parent);
+                    }
+                    _ => return true,
+                }
+            }
+        }
+        AstKind::Super(_) => {
+            let parent = nodes.parent_id(id);
+            matches!(
+                nodes.kind(parent),
+                AstKind::StaticMemberExpression(_) | AstKind::ComputedMemberExpression(_)
+            ) && called(ts, parent)
+        }
+        _ => false,
+    }
+}
+
+fn called(ts: &TsCtx<'_>, member: NodeId) -> bool {
+    let nodes = ts.semantic.nodes();
+    let span = nodes.kind(member).span();
+    let mut parent = nodes.parent_id(member);
+    let mut child = span;
+    while let AstKind::ParenthesizedExpression(_)
+    | AstKind::TSAsExpression(_)
+    | AstKind::TSNonNullExpression(_)
+    | AstKind::ChainExpression(_) = nodes.kind(parent)
+    {
+        child = nodes.kind(parent).span();
+        parent = nodes.parent_id(parent);
+    }
+    match nodes.kind(parent) {
+        AstKind::CallExpression(call) => call.callee.span() == child,
+        AstKind::TaggedTemplateExpression(tagged) => tagged.tag.span() == child,
         _ => false,
     }
 }
