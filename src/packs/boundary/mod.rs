@@ -42,7 +42,7 @@ pub use cycles::CYCLES;
 pub(crate) use folder::ExportSource;
 pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
-pub(crate) use imports::{Import, runtime_specifiers};
+pub(crate) use imports::{Import, TypeImport, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
@@ -105,9 +105,12 @@ impl<'a, 'source> Boundary<'a, 'source> {
     pub(crate) fn type_target(
         &self,
         source: &ModuleSource,
-        import: &Import,
+        import: TypeImport<'_>,
         charge: &Charge<'_>,
     ) -> Result<Option<String>, String> {
+        let Some(import) = import.repository_import() else {
+            return Ok(None);
+        };
         let rooted = Path::new("/").join(source.path.as_ref());
         Importer::new(
             &self.resolution,
@@ -115,7 +118,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
             source.has_module_syntax,
             source.javascript,
         )
-        .agreed_type_target(import, charge)
+        .agreed_type_target(&import, charge)
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {

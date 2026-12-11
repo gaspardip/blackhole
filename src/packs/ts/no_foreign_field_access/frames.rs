@@ -151,7 +151,10 @@ impl<'ast> Frames<'ast> {
         check: &Check<'_, '_, '_, '_>,
         owner: &ClassAt,
     ) -> Result<bool, String> {
-        if owner.is_local(check.ts.path) && self.own.contains(&owner.offset) {
+        if owner
+            .local_offset(check.local_source())
+            .is_some_and(|offset| self.own.contains(&offset))
+        {
             return Ok(false);
         }
         for (index, expr) in self.pending.drain(..) {
@@ -163,8 +166,8 @@ impl<'ast> Frames<'ast> {
                 .map_or(Ok(None), |binding| check.resolve(binding))
             {
                 Ok(Some(base)) => {
-                    let key = base.key();
                     let has_extends = base.summary().has_extends;
+                    let key = base.key;
                     *self.bases.entry(key.clone()).or_default() += 1;
                     self.unknown += usize::from(has_extends);
                     Heritage::Base { key, has_extends }
@@ -179,7 +182,7 @@ impl<'ast> Frames<'ast> {
                 }
             };
         }
-        if self.bases.contains_key(&owner.key()) {
+        if self.bases.contains_key(&owner.key) {
             return Ok(false);
         }
         if let Some(note) = self.errors.last() {

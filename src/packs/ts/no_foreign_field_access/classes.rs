@@ -11,10 +11,11 @@ use oxc::{
             MethodDefinitionKind, ModuleExportName, PropertyKey, Statement,
         },
     },
-    syntax::{node::NodeId, symbol::SymbolId},
+    syntax::{node::NodeId, scope::ScopeId, symbol::SymbolId},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
 
@@ -28,15 +29,31 @@ struct Members {
 pub(super) struct ClassSummary {
     pub name: String,
     pub has_extends: bool,
+    decorated: bool,
+    constructor_returns_value: bool,
     instance: Members,
     statics: Members,
 }
 
 impl ClassSummary {
-    fn new(ts: &TsCtx<'_>, class: &Class<'_>) -> Self {
+    fn new(ts: &TsCtx<'_>, class: &Class<'_>, returning: &HashSet<ScopeId>) -> Self {
+        let mut decorated = !class.decorators.is_empty();
+        let mut constructor_returns_value = false;
         let mut instance = Members::default();
         let mut statics = Members::default();
         for element in ts.counted(class.body.body.iter()) {
+            decorated |= element.has_decorator();
+            if let ClassElement::MethodDefinition(method) = element {
+                decorated |= ts
+                    .counted(method.value.params.items.iter())
+                    .any(|param| !param.decorators.is_empty())
+                    || method
+                        .value
+                        .params
+                        .rest
+                        .as_ref()
+                        .is_some_and(|param| !param.decorators.is_empty());
+            }
             let (key, computed, is_static, is_accessor) = match element {
                 ClassElement::PropertyDefinition(field) => {
                     (&field.key, field.computed, field.r#static, false)
@@ -49,6 +66,11 @@ impl ClassSummary {
                         (&method.key, method.computed, method.r#static, true)
                     }
                     MethodDefinitionKind::Constructor => {
+                        constructor_returns_value |= method
+                            .value
+                            .scope_id
+                            .get()
+                            .is_some_and(|scope| returning.contains(&scope));
                         for param in ts.counted(method.value.params.items.iter()) {
                             if param.has_modifier()
                                 && let Some(id) = param.pattern.get_binding_identifier()
@@ -88,12 +110,17 @@ impl ClassSummary {
                 .name()
                 .map_or_else(|| "default".to_owned(), |name| name.to_string()),
             has_extends: class.heritage_expression().is_some(),
+            decorated,
+            constructor_returns_value,
             instance,
             statics,
         }
     }
 
     pub(super) fn owns_field(&self, name: &str, is_static: bool) -> bool {
+        if self.decorated || (!is_static && self.constructor_returns_value) {
+            return false;
+        }
         let side = if is_static {
             &self.statics
         } else {
@@ -103,8 +130,33 @@ impl ClassSummary {
     }
 }
 
+fn returning_constructors(ts: &TsCtx<'_>) -> HashSet<ScopeId> {
+    let scoping = ts.semantic.scoping();
+    let mut enclosing = HashMap::new();
+    for scope in ts.counted(scoping.scope_descendants_from_root()) {
+        let flags = scoping.scope_flags(scope);
+        if flags.is_constructor() {
+            enclosing.insert(scope, scope);
+        } else if !flags.is_var()
+            && let Some(parent) = scoping.scope_parent_id(scope)
+            && let Some(&constructor) = enclosing.get(&parent)
+        {
+            enclosing.insert(scope, constructor);
+        }
+    }
+    ts.nodes()
+        .filter_map(|node| match node.kind() {
+            AstKind::ReturnStatement(ret) if ret.argument.is_some() => {
+                enclosing.get(&node.scope_id()).copied()
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub(crate) struct ClassSource {
     path: Arc<str>,
+    path_hash: u64,
     classes: BTreeMap<u32, Arc<ClassSummary>>,
     declared: HashMap<SymbolId, u32>,
     exports: BTreeMap<String, u32>,
@@ -112,13 +164,17 @@ pub(crate) struct ClassSource {
 
 impl ClassSource {
     pub(crate) fn new(ts: &TsCtx<'_>, path: Arc<str>) -> Self {
+        let returning = returning_constructors(ts);
         let mut classes = BTreeMap::new();
         let mut declared = HashMap::new();
         for node in ts.nodes() {
             if let AstKind::Class(class) = node.kind()
                 && class.is_declaration()
             {
-                classes.insert(class.span.start, Arc::new(ClassSummary::new(ts, class)));
+                classes.insert(
+                    class.span.start,
+                    Arc::new(ClassSummary::new(ts, class, &returning)),
+                );
                 if let Some(id) = &class.id {
                     declared.entry(id.symbol_id()).or_insert(class.span.start);
                 }
@@ -167,34 +223,65 @@ impl ClassSource {
                 _ => {}
             }
         }
+        let mut hasher = DefaultHasher::new();
+        path.hash(&mut hasher);
         Self {
             path,
+            path_hash: hasher.finish(),
             classes,
             declared,
             exports,
         }
     }
 
-    pub(super) fn declared(&self, binding: SymbolId) -> Option<ClassAt> {
+    pub(super) fn declared(self: &Arc<Self>, binding: SymbolId) -> Option<ClassAt> {
         self.declared.get(&binding).map(|&offset| self.at(offset))
     }
 
-    fn at(&self, offset: u32) -> ClassAt {
+    pub(super) fn exported(self: &Arc<Self>, export: &str) -> Option<ClassAt> {
+        self.exports.get(export).map(|&offset| self.at(offset))
+    }
+
+    fn at(self: &Arc<Self>, offset: u32) -> ClassAt {
         ClassAt {
-            path: Arc::clone(&self.path),
+            key: ClassKey {
+                source: Arc::clone(self),
+                offset,
+            },
             summary: Arc::clone(&self.classes[&offset]),
-            offset,
         }
     }
 }
 
-pub(super) type ClassKey = (Arc<str>, u32);
+#[derive(Clone)]
+pub(super) struct ClassKey {
+    source: Arc<ClassSource>,
+    offset: u32,
+}
+
+impl PartialEq for ClassKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.offset == other.offset && same_source(&self.source, &other.source)
+    }
+}
+
+impl Eq for ClassKey {}
+
+impl Hash for ClassKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.source.path_hash.hash(state);
+        self.offset.hash(state);
+    }
+}
+
+fn same_source(first: &Arc<ClassSource>, second: &Arc<ClassSource>) -> bool {
+    Arc::ptr_eq(first, second) || (first.path_hash == second.path_hash && first.path == second.path)
+}
 
 #[derive(Clone)]
 pub(super) struct ClassAt {
-    path: Arc<str>,
+    pub key: ClassKey,
     summary: Arc<ClassSummary>,
-    pub offset: u32,
 }
 
 impl ClassAt {
@@ -202,27 +289,21 @@ impl ClassAt {
         &self.summary
     }
 
-    pub(super) fn key(&self) -> ClassKey {
-        (Arc::clone(&self.path), self.offset)
-    }
-
-    pub(super) fn is_local(&self, path: &str) -> bool {
-        self.path.as_ref() == path
+    pub(super) fn local_offset(&self, source: &Arc<ClassSource>) -> Option<u32> {
+        same_source(&self.key.source, source).then_some(self.key.offset)
     }
 }
 
 impl RepoCtx<'_, '_> {
-    pub(super) fn imported_class(
+    pub(super) fn class_source(
         &self,
         ts: &TsCtx<'_>,
         path: &str,
-        export: &str,
-    ) -> Result<Option<ClassAt>, String> {
+    ) -> Result<Option<Arc<ClassSource>>, String> {
         let Some(dependency) = self.dependency(path)? else {
             return Ok(None);
         };
-        let source = dependency.classes(self, ts)?;
-        Ok(source.exports.get(export).map(|&offset| source.at(offset)))
+        Ok(Some(Arc::clone(dependency.classes(self, ts)?)))
     }
 }
 

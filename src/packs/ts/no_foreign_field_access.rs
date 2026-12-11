@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     engine::{Family, Findings, Gate, ModuleSource, RepoCtx, Rule, Run, TsCtx},
-    packs::boundary::Import,
+    packs::boundary::TypeImport,
 };
 pub(crate) use classes::ClassSource;
 use oxc::{
@@ -28,6 +28,7 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::ControlFlow,
+    rc::Rc,
     sync::Arc,
 };
 
@@ -45,9 +46,10 @@ struct Check<'check, 'ast, 'tree, 'source> {
     repo: &'check RepoCtx<'tree, 'source>,
     charge: &'check dyn Fn() -> Result<(), String>,
     module: ModuleSource,
-    local: OnceCell<ClassSource>,
+    local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
-    import_targets: RefCell<HashMap<NodeId, Option<String>>>,
+    import_declarations: RefCell<HashMap<NodeId, ImportedSource>>,
+    import_targets: RefCell<HashMap<TypeImport<'ast>, ImportedSource>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
@@ -61,11 +63,14 @@ impl Check<'_, '_, '_, '_> {
         class
     }
 
+    fn local_source(&self) -> &Arc<ClassSource> {
+        self.local
+            .get_or_init(|| Arc::new(ClassSource::new(self.ts, Arc::clone(&self.module.path))))
+    }
+
     fn lookup(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
         let ts = self.ts;
-        let source = self
-            .local
-            .get_or_init(|| ClassSource::new(ts, Arc::clone(&self.module.path)));
+        let source = self.local_source();
         if let Some(class) = source.declared(binding) {
             return Ok(Some(class));
         }
@@ -78,19 +83,36 @@ impl Check<'_, '_, '_, '_> {
             Imported::Default => "default",
             Imported::Namespace => return Ok(None),
         };
-        let mut targets = self.import_targets.borrow_mut();
-        let path = targets.entry(import.node_id.get()).or_insert_with(|| {
-            let import = Import::type_declaration(ts, import);
-            self.repo
-                .boundary
-                .type_target(&self.module, &import, self.charge)
-                .ok()
-                .flatten()
+        let mut declarations = self.import_declarations.borrow_mut();
+        let imported = declarations.entry(import.node_id.get()).or_insert_with(|| {
+            let reading = TypeImport::from_declaration(ts, import);
+            let mut targets = self.import_targets.borrow_mut();
+            Rc::clone(
+                targets
+                    .entry(reading)
+                    .or_insert_with(|| Rc::new(self.load_import(reading))),
+            )
         });
-        let Some(path) = path.as_deref() else {
-            return Ok(None);
-        };
-        self.repo.imported_class(ts, path, export)
+        Ok(imported
+            .as_ref()
+            .as_ref()
+            .map_err(Clone::clone)?
+            .as_ref()
+            .and_then(|source| source.exported(export)))
+    }
+
+    fn load_import(&self, reading: TypeImport<'_>) -> Result<Option<Arc<ClassSource>>, String> {
+        let path = self
+            .repo
+            .boundary
+            .type_target(&self.module, reading, self.charge)?;
+        match path.as_deref() {
+            Some(path) if path == self.module.path.as_ref() => {
+                Ok(Some(Arc::clone(self.local_source())))
+            }
+            Some(path) => self.repo.class_source(self.ts, path),
+            None => Ok(None),
+        }
     }
 
     fn binding_receiver(&self, binding: SymbolId) -> Receiver {
@@ -174,6 +196,8 @@ impl Check<'_, '_, '_, '_> {
     }
 }
 
+type ImportedSource = Rc<Result<Option<Arc<ClassSource>>, String>>;
+
 type Receiver = Result<Option<(ClassAt, bool)>, String>;
 
 enum SlotKey<'key, 'ast> {
@@ -231,6 +255,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         local: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),
+        import_declarations: RefCell::default(),
         import_targets: RefCell::default(),
     };
     let mut frames = Frames::default();

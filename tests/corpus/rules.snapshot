@@ -687,6 +687,9 @@ rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:79 ts/no-non-
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:83 ts/no-flake-masking
 rules/ts/no-foreign-field-access/reject/annotated-structural-alias.ts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/annotation-after-unknown-constructor.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/constructor-returns.ts:27:6 ts/no-foreign-field-access writes Bare.value from outside Bare; ask Bare to change it
+rules/ts/no-foreign-field-access/reject/constructor-returns.ts:30:8 ts/no-foreign-field-access writes Nested.value from outside Nested; ask Nested to change it
+rules/ts/no-foreign-field-access/reject/constructor-returns.ts:34:13 ts/no-foreign-field-access writes Replacement.count from outside Replacement; ask Replacement to change it
 rules/ts/no-foreign-field-access/reject/declaration-identity/tree/usage.ts:6:11 ts/no-foreign-field-access writes RecordState.value from outside RecordState; ask RecordState to change it
 rules/ts/no-foreign-field-access/reject/direct-import/tree/use.ts:3:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:11:9 ts/no-foreign-field-access writes Threshold.maximum from outside Threshold; ask Threshold to change it
