@@ -165,14 +165,14 @@ impl<'ast> Frames<'ast> {
             *heritage = match unwritten_identifier(check.ts, expr)
                 .map_or(Ok(None), |binding| check.resolve(binding))
             {
-                Ok(Some(base)) => {
+                Ok(Some(base)) if !base.summary().decorated => {
                     let has_extends = base.summary().has_extends;
                     let key = base.key;
                     *self.bases.entry(key.clone()).or_default() += 1;
                     self.unknown += usize::from(has_extends);
                     Heritage::Base { key, has_extends }
                 }
-                Ok(None) => {
+                Ok(_) => {
                     self.unknown += 1;
                     Heritage::Unknown
                 }

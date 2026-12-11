@@ -14,7 +14,7 @@ use oxc::{
     syntax::{node::NodeId, scope::ScopeId, symbol::SymbolId},
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -29,7 +29,7 @@ struct Members {
 pub(super) struct ClassSummary {
     pub name: String,
     pub has_extends: bool,
-    decorated: bool,
+    pub decorated: bool,
     constructor_returns_value: bool,
     instance: Members,
     statics: Members,
@@ -157,15 +157,15 @@ fn returning_constructors(ts: &TsCtx<'_>) -> HashSet<ScopeId> {
 pub(crate) struct ClassSource {
     path: Arc<str>,
     path_hash: u64,
-    classes: BTreeMap<u32, Arc<ClassSummary>>,
+    classes: HashMap<u32, Arc<ClassSummary>>,
     declared: HashMap<SymbolId, u32>,
-    exports: BTreeMap<String, u32>,
+    exports: HashMap<String, u32>,
 }
 
 impl ClassSource {
     pub(crate) fn new(ts: &TsCtx<'_>, path: Arc<str>) -> Self {
         let returning = returning_constructors(ts);
-        let mut classes = BTreeMap::new();
+        let mut classes = HashMap::new();
         let mut declared = HashMap::new();
         for node in ts.nodes() {
             if let AstKind::Class(class) = node.kind()
@@ -188,7 +188,7 @@ impl ClassSource {
         };
         let exported_reference =
             |id: &IdentifierReference<'_>| exported_class(symbol(ts, id)?, id.node_id.get());
-        let mut exports = BTreeMap::new();
+        let mut exports = HashMap::new();
         for statement in ts.counted(ts.program.body.iter()) {
             match statement {
                 Statement::ExportDeclaration(export) => {
