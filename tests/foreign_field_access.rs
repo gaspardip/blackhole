@@ -6,15 +6,15 @@ use blackhole_check::{
 };
 
 fn measure(source: &str) -> (usize, u64) {
+    measure_files([("writes.ts", source.as_bytes())])
+}
+
+fn measure_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> (usize, u64) {
     let rule = registry()
         .iter()
         .find(|rule| rule.id == "ts/no-foreign-field-access")
         .unwrap();
-    let (hits, work) = run_with_work(
-        std::slice::from_ref(rule),
-        &Config::default(),
-        [("writes.ts", source.as_bytes())],
-    );
+    let (hits, work) = run_with_work(std::slice::from_ref(rule), &Config::default(), files);
     (hits.len(), work)
 }
 
@@ -246,4 +246,55 @@ fn export_aliases_resolve_each_merged_symbol_once() {
     let small = measure(128);
     let large = measure(512);
     assert!(large <= small * 6, "work grew from {small} to {large}");
+}
+
+fn measure_wildcard_imports(imports: usize, mappings: usize, relative_first: bool) -> (usize, u64) {
+    let mut package = String::from(r##"{"imports":{"#model/*":"./model.ts""##);
+    for index in 0..mappings {
+        write!(package, r##","#{index}/*":"./unused.ts""##).unwrap();
+    }
+    package.push_str("}}");
+
+    let mut model = String::new();
+    let mut writes = "void 0\n".repeat(128);
+    let mut names = Vec::new();
+    for index in 0..imports {
+        names.push(format!("C{index}"));
+        writeln!(model, "export class C{index} {{ value = 0 }}").unwrap();
+        writeln!(
+            writes,
+            "const item{index} = new C{index}()\nitem{index}.value = 1"
+        )
+        .unwrap();
+    }
+    let relative_write = "const relative = new Relative()\nrelative.value = 1\n";
+    let (first, last) = if relative_first {
+        (relative_write, "")
+    } else {
+        ("", relative_write)
+    };
+    let app = format!(
+        "import {{ {} }} from '#model/entry'\nimport {{ Relative }} from './relative'\n{first}{writes}{last}",
+        names.join(", ")
+    );
+    measure_files([
+        ("app.ts", app.as_bytes()),
+        ("model.ts", model.as_bytes()),
+        ("package.json", package.as_bytes()),
+        ("relative.ts", b"export class Relative { value = 0 }"),
+    ])
+}
+
+#[test]
+fn named_imports_share_resolution_work_within_a_declaration() {
+    let (single_hits, single_work) = measure_wildcard_imports(1, 2_000, false);
+    let (_, single_baseline) = measure_wildcard_imports(1, 0, false);
+    let (_, many_baseline) = measure_wildcard_imports(64, 0, false);
+    let (first_hits, first_work) = measure_wildcard_imports(64, 2_000, true);
+    let (last_hits, last_work) = measure_wildcard_imports(64, 2_000, false);
+    assert_eq!(single_hits, 2);
+    assert_eq!((first_hits, last_hits), (65, 65));
+    let mapping_work = single_work - single_baseline;
+    assert!(mapping_work > 0);
+    assert!(first_work.max(last_work) <= many_baseline + mapping_work);
 }

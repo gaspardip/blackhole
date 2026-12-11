@@ -21,7 +21,7 @@ use oxc::{
         AstKind,
         ast::{Expression, IdentifierName, MemberExpression, SimpleAssignmentTarget},
     },
-    syntax::{number::ToJsString, symbol::SymbolId},
+    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
 };
 use std::{
     borrow::Cow,
@@ -45,8 +45,9 @@ struct Check<'check, 'ast, 'tree, 'source> {
     repo: &'check RepoCtx<'tree, 'source>,
     charge: &'check dyn Fn() -> Result<(), String>,
     module: ModuleSource,
-    local: OnceCell<Arc<ClassSource>>,
+    local: OnceCell<ClassSource>,
     receivers: HashMap<SymbolId, Receiver>,
+    import_targets: RefCell<HashMap<NodeId, Option<String>>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
@@ -64,12 +65,9 @@ impl Check<'_, '_, '_, '_> {
         let ts = self.ts;
         let source = self
             .local
-            .get_or_init(|| Arc::new(ClassSource::new(ts, Arc::clone(&self.module.path))));
-        if let Some(offset) = source.declared(binding) {
-            return Ok(Some(ClassAt {
-                source: Arc::clone(source),
-                offset,
-            }));
+            .get_or_init(|| ClassSource::new(ts, Arc::clone(&self.module.path)));
+        if let Some(class) = source.declared(binding) {
+            return Ok(Some(class));
         }
         let decl = ts.semantic.symbol_declaration(binding);
         let Some((import, kind)) = import_binding(ts, decl) else {
@@ -80,15 +78,19 @@ impl Check<'_, '_, '_, '_> {
             Imported::Default => "default",
             Imported::Namespace => return Ok(None),
         };
-        let import = Import::type_declaration(ts, import);
-        let Ok(Some(path)) = self
-            .repo
-            .boundary
-            .type_target(&self.module, &import, self.charge)
-        else {
+        let mut targets = self.import_targets.borrow_mut();
+        let path = targets.entry(import.node_id.get()).or_insert_with(|| {
+            let import = Import::type_declaration(ts, import);
+            self.repo
+                .boundary
+                .type_target(&self.module, &import, self.charge)
+                .ok()
+                .flatten()
+        });
+        let Some(path) = path.as_deref() else {
             return Ok(None);
         };
-        self.repo.imported_class(ts, &path, export)
+        self.repo.imported_class(ts, path, export)
     }
 
     fn binding_receiver(&self, binding: SymbolId) -> Receiver {
@@ -229,6 +231,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         local: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),
+        import_targets: RefCell::default(),
     };
     let mut frames = Frames::default();
     for node in ts.nodes() {

@@ -26,6 +26,7 @@ enum Heritage {
 }
 
 enum Scope<'ast> {
+    Decorator,
     Function {
         annotation: Option<&'ast TSTypeAnnotation<'ast>>,
         receiver: OnceCell<Receiver>,
@@ -49,6 +50,7 @@ pub(super) struct Frames<'ast> {
     bases: HashMap<ClassKey, usize>,
     unknown: usize,
     errors: Vec<String>,
+    decorators: usize,
 }
 
 impl<'ast> Frames<'ast> {
@@ -61,6 +63,9 @@ impl<'ast> Frames<'ast> {
             .is_some_and(|frame| frame.end <= span.start)
         {
             let frame = self.stack.pop().unwrap();
+            if matches!(frame.scope, Scope::Decorator) {
+                self.decorators -= 1;
+            }
             if let Scope::Class { own, heritage } = frame.scope {
                 self.own.remove(&own);
                 match heritage {
@@ -84,6 +89,10 @@ impl<'ast> Frames<'ast> {
             }
         }
         let scope = match kind {
+            AstKind::Decorator(_) => {
+                self.decorators += 1;
+                Scope::Decorator
+            }
             AstKind::ClassBody(_) => {
                 let AstKind::Class(class) = ts.semantic.nodes().parent_kind(node.id()) else {
                     unreachable!();
@@ -112,6 +121,9 @@ impl<'ast> Frames<'ast> {
     }
 
     pub(super) fn this_receiver(&self, check: &Check<'_, '_, '_, '_>) -> Receiver {
+        if self.decorators != 0 {
+            return Ok(None);
+        }
         let Some(Frame {
             scope:
                 Scope::Function {

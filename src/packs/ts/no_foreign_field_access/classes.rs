@@ -14,14 +14,14 @@ use oxc::{
     syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 #[derive(Default)]
 struct Members {
-    fields: BTreeSet<String>,
-    accessors: BTreeSet<String>,
+    fields: HashSet<String>,
+    accessors: HashSet<String>,
     unresolved_accessor: bool,
 }
 
@@ -105,7 +105,7 @@ impl ClassSummary {
 
 pub(crate) struct ClassSource {
     path: Arc<str>,
-    classes: BTreeMap<u32, ClassSummary>,
+    classes: BTreeMap<u32, Arc<ClassSummary>>,
     declared: HashMap<SymbolId, u32>,
     exports: BTreeMap<String, u32>,
 }
@@ -118,7 +118,7 @@ impl ClassSource {
             if let AstKind::Class(class) = node.kind()
                 && class.is_declaration()
             {
-                classes.insert(class.span.start, ClassSummary::new(ts, class));
+                classes.insert(class.span.start, Arc::new(ClassSummary::new(ts, class)));
                 if let Some(id) = &class.id {
                     declared.entry(id.symbol_id()).or_insert(class.span.start);
                 }
@@ -175,8 +175,16 @@ impl ClassSource {
         }
     }
 
-    pub(super) fn declared(&self, binding: SymbolId) -> Option<u32> {
-        self.declared.get(&binding).copied()
+    pub(super) fn declared(&self, binding: SymbolId) -> Option<ClassAt> {
+        self.declared.get(&binding).map(|&offset| self.at(offset))
+    }
+
+    fn at(&self, offset: u32) -> ClassAt {
+        ClassAt {
+            path: Arc::clone(&self.path),
+            summary: Arc::clone(&self.classes[&offset]),
+            offset,
+        }
     }
 }
 
@@ -184,21 +192,22 @@ pub(super) type ClassKey = (Arc<str>, u32);
 
 #[derive(Clone)]
 pub(super) struct ClassAt {
-    pub source: Arc<ClassSource>,
+    path: Arc<str>,
+    summary: Arc<ClassSummary>,
     pub offset: u32,
 }
 
 impl ClassAt {
     pub(super) fn summary(&self) -> &ClassSummary {
-        &self.source.classes[&self.offset]
+        &self.summary
     }
 
     pub(super) fn key(&self) -> ClassKey {
-        (Arc::clone(&self.source.path), self.offset)
+        (Arc::clone(&self.path), self.offset)
     }
 
     pub(super) fn is_local(&self, path: &str) -> bool {
-        self.source.path.as_ref() == path
+        self.path.as_ref() == path
     }
 }
 
@@ -213,10 +222,7 @@ impl RepoCtx<'_, '_> {
             return Ok(None);
         };
         let source = dependency.classes(self, ts)?;
-        Ok(source.exports.get(export).map(|&offset| ClassAt {
-            source: Arc::clone(source),
-            offset,
-        }))
+        Ok(source.exports.get(export).map(|&offset| source.at(offset)))
     }
 }
 
