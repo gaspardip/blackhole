@@ -1,25 +1,28 @@
 use super::resolver::{TYPE_ALIASES, TYPE_EXTENSIONS};
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Clone, Copy)]
 pub(crate) struct DirectoryId(usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TypeFileId(usize);
 
 #[derive(Default)]
 struct Directory {
     parent: Option<(DirectoryId, String)>,
     children: HashMap<String, DirectoryId>,
-    entries: HashMap<String, Entry>,
+    entries: HashMap<Arc<str>, Entry>,
 }
 
 enum Entry {
-    File(String),
+    File(TypeFileId),
     Link,
 }
 
 impl Entry {
-    fn path(&self) -> Option<&str> {
+    fn file(&self) -> Option<TypeFileId> {
         match self {
-            Self::File(path) => Some(path),
+            Self::File(id) => Some(*id),
             Self::Link => None,
         }
     }
@@ -27,6 +30,7 @@ impl Entry {
 
 pub(super) struct TypeFiles {
     directories: Vec<Directory>,
+    files: Vec<(DirectoryId, Arc<str>)>,
 }
 
 const ROOT: DirectoryId = DirectoryId(0);
@@ -38,6 +42,7 @@ impl TypeFiles {
     ) -> Self {
         let mut index = Self {
             directories: vec![Directory::default()],
+            files: Vec::new(),
         };
         for (file, is_link) in files
             .map(|file| (file, false))
@@ -50,14 +55,15 @@ impl TypeFiles {
             let directory = directory
                 .split_terminator('/')
                 .fold(ROOT, |parent, name| index.intern(parent, name));
+            let name: Arc<str> = Arc::from(name);
             let entry = if is_link {
                 Entry::Link
             } else {
-                Entry::File(path.to_owned())
+                let id = TypeFileId(index.files.len());
+                index.files.push((directory, Arc::clone(&name)));
+                Entry::File(id)
             };
-            index.directories[directory.0]
-                .entries
-                .insert(name.to_owned(), entry);
+            index.directories[directory.0].entries.insert(name, entry);
         }
         index
     }
@@ -87,12 +93,32 @@ impl TypeFiles {
             })
     }
 
+    pub(super) fn file(&self, path: &str) -> Option<TypeFileId> {
+        let directory = self.importer_directory(path)?;
+        let name = path.rsplit('/').next()?;
+        self.directories[directory.0].entries.get(name)?.file()
+    }
+
+    pub(super) fn path(&self, id: TypeFileId) -> String {
+        let (mut directory, ref name) = self.files[id.0];
+        let mut components = vec![name.as_ref()];
+        while let Some((parent, name)) = &self.directories[directory.0].parent {
+            components.push(name);
+            directory = *parent;
+        }
+        components.reverse();
+        components.join("/")
+    }
+
     pub(super) fn target(
         &self,
         mut directory: DirectoryId,
         specifier: &str,
         record_work: impl Fn(usize),
-    ) -> Option<&str> {
+    ) -> Option<TypeFileId> {
+        if specifier.contains("//") {
+            return None;
+        }
         let directory_only = matches!(specifier.rsplit('/').next(), Some("" | "." | ".."));
         let mut components = specifier
             .split('/')
@@ -109,17 +135,17 @@ impl TypeFiles {
                 }
                 directory = *current.children.get(name)?;
             } else {
-                return self.probe_target(directory, name, &record_work)?.path();
+                return self.probe_target(directory, name, &record_work)?.file();
             }
         }
-        self.index(directory, &record_work)?.path()
+        self.index(directory, &record_work)?.file()
     }
 
     fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&Entry> {
         let entries = &self.directories[directory.0].entries;
         TYPE_EXTENSIONS.iter().find_map(|extension| {
             record_work(1);
-            entries.get(&format!("index{extension}"))
+            entries.get(format!("index{extension}").as_str())
         })
     }
 
@@ -169,6 +195,8 @@ mod tests {
         let index = TypeFiles::new(
             [
                 "/app/nested/use.ts",
+                "/app/nested/sub/model.mjs",
+                "/app/nested/model.mjs",
                 "/app/model.d.mts",
                 "/app/model.mjs",
                 "/app/module",
@@ -186,6 +214,7 @@ mod tests {
         let directory = index.importer_directory("app/nested/use.ts").unwrap();
         for (specifier, expected) in [
             (".././model.mjs", Some("app/model.d.mts")),
+            ("./sub//../model.mjs", None),
             ("../module", Some("app/module")),
             ("../group", Some("app/group.ts")),
             ("../group/", Some("app/group/index.d.ts")),
@@ -199,7 +228,10 @@ mod tests {
             ("../../../app/model.mjs", None),
         ] {
             assert_eq!(
-                index.target(directory, specifier, |_| {}),
+                index
+                    .target(directory, specifier, |_| {})
+                    .map(|id| index.path(id))
+                    .as_deref(),
                 expected,
                 "{specifier}",
             );
@@ -250,7 +282,10 @@ mod tests {
             [None, None, None, None, None],
         );
         assert_eq!(
-            index.target(directory, "./safe", |_| {}),
+            index
+                .target(directory, "./safe", |_| {})
+                .map(|id| index.path(id))
+                .as_deref(),
             Some("app/safe.ts"),
         );
     }

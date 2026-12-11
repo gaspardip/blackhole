@@ -2,8 +2,8 @@ use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
     packs::{
-        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
-        ts::no_foreign_field_access::ClassSource,
+        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths, TypeFileId},
+        ts::no_foreign_field_access::{ClassSource, InstanceVerdicts},
     },
     verdict::Change,
 };
@@ -19,7 +19,7 @@ use oxc::{
 };
 use std::{
     cell::{Cell, OnceCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io,
     num::NonZeroUsize,
     path::Path,
@@ -119,9 +119,13 @@ pub(crate) fn package_dir(path: &str) -> Option<&Path> {
         .filter(|_| path.file_name().is_some_and(|name| name == "package.json"))
 }
 
+type TypeDependencies = Mutex<HashMap<TypeFileId, Option<Arc<Dependency>>>>;
+
 pub struct RepoCtx<'a, 'source> {
     pub(crate) boundary: Boundary<'a, 'source>,
     dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
+    type_dependencies: TypeDependencies,
+    pub(crate) instance_verdicts: InstanceVerdicts,
 }
 
 impl<'a, 'source> RepoCtx<'a, 'source> {
@@ -133,7 +137,28 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
         Self {
             boundary: Boundary::new(paths, reader, policy),
             dependencies: Mutex::default(),
+            type_dependencies: Mutex::default(),
+            instance_verdicts: Mutex::default(),
         }
+    }
+
+    pub(crate) fn type_dependency(
+        &self,
+        id: TypeFileId,
+        ts: &TsCtx<'_>,
+    ) -> Result<Option<Arc<Dependency>>, String> {
+        let mut cached = self
+            .type_dependencies
+            .lock()
+            .map_err(|_| "type dependency cache lock poisoned")?;
+        if let Some(dependency) = cached.get(&id) {
+            return Ok(dependency.clone());
+        }
+        let path = self.boundary.type_file_path(id)?;
+        ts.record_string_work(path.len());
+        let dependency = self.dependency(&path)?;
+        cached.insert(id, dependency.clone());
+        Ok(dependency)
     }
 
     pub(crate) fn dependency(&self, path: &str) -> Result<Option<Arc<Dependency>>, String> {

@@ -12,7 +12,7 @@ use super::{
     values::{Imported, import_binding, inner, is_written, unwrap_chain},
 };
 use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
-use crate::packs::boundary::DirectoryId;
+use crate::packs::boundary::{DirectoryId, TypeFileId};
 pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
@@ -28,7 +28,7 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::ControlFlow,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 pub(crate) const RULE: Rule = Rule {
@@ -40,14 +40,16 @@ pub(crate) const RULE: Rule = Rule {
     run: Run::Repo(check),
 };
 
+pub(crate) type InstanceVerdicts = Mutex<HashMap<ClassKey, Result<bool, String>>>;
+
 struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
     imports: RefCell<HashMap<ClassFile, Imports>>,
-    import_targets: RefCell<HashMap<&'check str, ImportedSource>>,
-    instances: RefCell<HashMap<ClassKey, Result<bool, String>>>,
+    local_file: OnceCell<Option<TypeFileId>>,
+    import_targets: RefCell<HashMap<TypeFileId, ImportedSource>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
@@ -109,7 +111,7 @@ impl Check<'_, '_, '_, '_> {
         directory: &OnceCell<Option<DirectoryId>>,
     ) -> ImportedSource {
         let repo = self.repo;
-        let Some(path) =
+        let Some(target) =
             repo.boundary
                 .relative_type_target(importer, specifier, directory, |steps| {
                     self.ts.record_work(steps);
@@ -117,18 +119,25 @@ impl Check<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        if path == self.ts.path {
+        let local_file = self
+            .local_file
+            .get_or_init(|| repo.boundary.type_file(self.ts.path));
+        if *local_file == Some(target) {
             return Ok(Some(Arc::clone(self.local_source())));
         }
         self.import_targets
             .borrow_mut()
-            .entry(path)
-            .or_insert_with(|| repo.class_source(self.ts, path))
+            .entry(target)
+            .or_insert_with(|| repo.class_source(self.ts, target))
             .clone()
     }
 
     fn usable_instance(&self, mut class: ClassAt) -> Result<bool, String> {
-        let mut cached = self.instances.borrow_mut();
+        let mut cached = self
+            .repo
+            .instance_verdicts
+            .lock()
+            .map_err(|_| "instance verdict cache lock poisoned")?;
         let mut ancestry = Vec::new();
         let result = loop {
             if let Some(result) = cached.get(&class.key) {
@@ -138,7 +147,7 @@ impl Check<'_, '_, '_, '_> {
             ancestry.push(class.key.clone());
             cached.insert(class.key.clone(), Ok(false));
             let summary = class.summary();
-            if summary.decorated || summary.constructor_returns_value {
+            if summary.decorated || summary.constructor_changes_instance {
                 break Ok(false);
             }
             let file = class.file();
@@ -154,8 +163,8 @@ impl Check<'_, '_, '_, '_> {
                 }),
             };
             match base {
-                Ok(Some(base)) => class = base,
-                Ok(None) => break Ok(false),
+                Ok(Some(base)) if !base.summary().ambient => class = base,
+                Ok(_) => break Ok(false),
                 Err(error) => break Err(error),
             }
         };
@@ -208,7 +217,9 @@ impl Check<'_, '_, '_, '_> {
         };
         if owner.summary().owns_field(name, is_static)
             && frames.is_foreign(self, &owner)?
-            && (is_static || !owner.summary().has_extends || self.usable_instance(owner.clone())?)
+            && (is_static
+                || !owner.summary().has_extends()
+                || self.usable_instance(owner.clone())?)
         {
             Ok(Some(owner))
         } else {
@@ -326,7 +337,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         classes: RefCell::default(),
         imports: RefCell::default(),
         import_targets: RefCell::default(),
-        instances: RefCell::default(),
+        local_file: OnceCell::new(),
     };
     let mut frames = Frames::default();
     for node in ts.nodes() {
@@ -402,25 +413,30 @@ mod tests {
     }
 
     #[test]
-    fn relative_import_work_is_independent_of_directory_depth() {
+    fn relative_import_target_path_work_is_charged_once_per_scan() {
         let imports = 64;
         let model = b"export declare class Model { value: number }";
         let mut source = String::new();
         for index in 0..imports {
             writeln!(
                 source,
-                "import type {{ Model as M{index} }} from './model{index}'; function f{index}(item: M{index}) {{ item.value = 1 }}"
+                "import type {{ Model as M{index} }} from './model{}'; function f{index}(item: M{index}) {{ item.value = 1 }}",
+                index % 2
             )
             .unwrap();
         }
         let config = Config::default();
         let measure = |depth| {
             let directory = "nested/".repeat(depth);
-            let app = format!("{directory}app.ts");
+            let apps = [
+                format!("{directory}first.ts"),
+                format!("{directory}second.ts"),
+            ];
             let paths = RepositoryPaths {
-                files: (0..imports / 2)
-                    .map(|index| Path::new("/").join(format!("{directory}model{index}.d.ts")))
-                    .chain([Path::new("/").join(&app)])
+                files: apps
+                    .iter()
+                    .map(|app| Path::new("/").join(app))
+                    .chain([Path::new("/").join(format!("{directory}model0.d.ts"))])
                     .collect(),
                 links: [("/unrelated".into(), "nested".into())].into(),
             };
@@ -437,17 +453,23 @@ mod tests {
                 },
                 |scanner, _, ()| {
                     let mut hits = Vec::new();
-                    let work = scanner
-                        .file(&app, source.as_bytes(), &BTreeSet::new(), &mut hits)
-                        .unwrap();
+                    let work: u64 = apps
+                        .iter()
+                        .map(|app| {
+                            scanner
+                                .file(app, source.as_bytes(), &BTreeSet::new(), &mut hits)
+                                .unwrap()
+                        })
+                        .sum();
                     (hits.len(), work)
                 },
             )
         };
         let (shallow_hits, shallow_work) = measure(1);
         let (deep_hits, deep_work) = measure(256);
-        assert_eq!((shallow_hits, deep_hits), (imports / 2, imports / 2));
-        assert_eq!(deep_work, shallow_work);
+        assert_eq!((shallow_hits, deep_hits), (imports, imports));
+        eprintln!("depth 1: {shallow_work} work, depth 256: {deep_work} work");
+        assert_eq!(deep_work - shallow_work, 255 * "nested/".len() as u64);
     }
 
     #[test]

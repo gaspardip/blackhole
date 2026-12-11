@@ -45,7 +45,7 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
-pub(crate) use relative_types::DirectoryId;
+pub(crate) use relative_types::{DirectoryId, TypeFileId};
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
@@ -111,7 +111,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
         specifier: &str,
         importer_directory: &OnceCell<Option<DirectoryId>>,
         record_work: impl Fn(usize),
-    ) -> Result<Option<&str>, String> {
+    ) -> Result<Option<TypeFileId>, String> {
         record_work(specifier.len().max(1));
         if !(specifier.starts_with("./") || specifier.starts_with("../"))
             || specifier.contains(|ch: char| {
@@ -128,6 +128,20 @@ impl<'a, 'source> Boundary<'a, 'source> {
             .type_files();
         let directory = importer_directory.get_or_init(|| index.importer_directory(importer));
         Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
+    }
+
+    pub(crate) fn type_file(&self, path: &str) -> Option<TypeFileId> {
+        self.resolution.as_ref().ok()?.tree.type_files().file(path)
+    }
+
+    pub(crate) fn type_file_path(&self, id: TypeFileId) -> Result<String, String> {
+        Ok(self
+            .resolution
+            .as_ref()
+            .map_err(Clone::clone)?
+            .tree
+            .type_files()
+            .path(id))
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -235,10 +249,10 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths};
+    use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths, TypeFileId};
     use crate::config::Config;
 
-    fn relative_type_targets<const N: usize>(specifiers: [&str; N]) -> [Option<String>; N] {
+    fn relative_type_targets<const N: usize>(specifiers: [&str; N]) -> [Option<TypeFileId>; N] {
         let reader = Reader::new(|_| Ok(None));
         let config = Config::default();
         let boundary = Boundary::new(
@@ -257,7 +271,6 @@ mod tests {
             boundary
                 .relative_type_target("app.ts", specifier, &directory, |_| {})
                 .unwrap()
-                .map(str::to_owned)
         })
     }
 

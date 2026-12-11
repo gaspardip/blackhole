@@ -323,3 +323,83 @@ function write(bare: Bare, mapped: Mapped) {
     let (hits, _) = findings_with_work(files);
     assert_eq!(hits.len(), 0);
 }
+
+#[test]
+fn ambient_base_does_not_prove_the_runtime_constructor() {
+    let (hits, _) = findings_with_work([
+        (
+            "app.mts",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/ambient-runtime-base/tree/app.mts"
+            )
+            .as_slice(),
+        ),
+        (
+            "base.d.mts",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/ambient-runtime-base/tree/base.d.mts"
+            )
+            .as_slice(),
+        ),
+        (
+            "base.mjs",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/ambient-runtime-base/tree/base.mjs"
+            )
+            .as_slice(),
+        ),
+    ]);
+    assert!(hits.is_empty(), "{} unexpected findings", hits.len());
+}
+
+#[test]
+fn a_constructor_can_install_a_setter_on_this() {
+    let source =
+        include_str!("../rules/ts/no-foreign-field-access/accept/constructor-defines-setter.ts");
+    assert_eq!(measure(source).0, 0);
+}
+
+#[test]
+fn a_base_constructor_can_pass_this_to_an_observable() {
+    let source =
+        include_str!("../rules/ts/no-foreign-field-access/accept/constructor-observable.ts");
+    assert_eq!(measure(source).0, 0);
+}
+
+#[test]
+fn a_base_constructor_can_assign_this_to_another_object() {
+    let source =
+        include_str!("../rules/ts/no-foreign-field-access/accept/constructor-assigns-this.ts");
+    assert_eq!(measure(source).0, 0);
+}
+
+#[test]
+fn imported_class_heritage_is_shared_across_writers() {
+    let measure = |size| {
+        let mut files = vec![("class0.ts".to_owned(), "export class Model {}".to_owned())];
+        for index in 1..size {
+            let base = index - 1;
+            files.push((
+                format!("class{index}.ts"),
+                format!("import {{ Model as Base }} from './class{base}'; export class Model extends Base {{ value = 0 }}"),
+            ));
+        }
+        let leaf = size - 1;
+        let writer = format!("import {{ Model }} from './class{leaf}';\n{INSTANCE}{WRITE}");
+        for index in 0..size {
+            files.push((format!("writer{index}.ts"), writer.clone()));
+        }
+        measure_files(
+            files
+                .iter()
+                .map(|(path, source)| (path.as_str(), source.as_bytes())),
+        )
+    };
+    let (small_hits, small_work) = measure(64);
+    let (large_hits, large_work) = measure(256);
+    eprintln!(
+        "64: {small_hits} hits, {small_work} work; 256: {large_hits} hits, {large_work} work"
+    );
+    assert_eq!((small_hits, large_hits), (64, 256));
+    assert!(large_work <= small_work * 6, "{small_work} -> {large_work}");
+}
