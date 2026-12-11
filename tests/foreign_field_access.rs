@@ -442,3 +442,40 @@ fn distinct_missing_imports_share_the_package_scope_walk() {
     assert!(one_walk >= u64::try_from(depth).unwrap(), "{one_walk}");
     assert_eq!(many_walks, one_walk);
 }
+
+#[test]
+fn distinct_missing_bare_imports_share_the_package_search_walk() {
+    let measure = |imports, depth| {
+        let path = format!("{}app.mts", "nested/".repeat(depth));
+        let mut source = String::new();
+        for index in 0..imports {
+            writeln!(
+                source,
+                "import type {{ Model as M{index} }} from 'missing{index:04}'; function f{index}(item: M{index}) {{ item.value = 1 }}"
+            )
+            .unwrap();
+        }
+        let (hits, work) = findings_with_work([(path.as_str(), source.as_bytes())]);
+        (hits.len(), work)
+    };
+    let depth = 256;
+    let (shallow_one_hits, shallow_one) = measure(1, 0);
+    let (deep_one_hits, deep_one) = measure(1, depth);
+    let (shallow_many_hits, shallow_many) = measure(512, 0);
+    let (deep_many_hits, deep_many) = measure(512, depth);
+    eprintln!(
+        "1 import: {shallow_one} shallow, {deep_one} deep; 512 imports: {shallow_many} shallow, {deep_many} deep"
+    );
+    let one_walk = deep_one - shallow_one;
+    assert!(one_walk >= u64::try_from(depth).unwrap(), "{one_walk}");
+    assert_eq!(deep_many - shallow_many, one_walk);
+    assert_eq!(
+        [
+            shallow_one_hits,
+            deep_one_hits,
+            shallow_many_hits,
+            deep_many_hits
+        ],
+        [0; 4]
+    );
+}

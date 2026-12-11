@@ -220,28 +220,36 @@ pub(super) fn lookup(
     };
     let mut candidates = Vec::new();
     let mut invalid = None;
-    if let Some((dir, manifest)) = Tree::nearest_manifest(importer, |path| tree.manifest(path))
+    if let Some((dir, manifest)) = tree
+        .declaration_scope(importer, charge)
         .map_err(TargetError::Resolution)?
         && manifest.get("name").and_then(Value::as_str) == Some(package)
         && let Some(exports) = exports_field(&manifest)
     {
         if let Some(file) =
-            remember_invalid(package_lookup.exports(dir, exports, subpath), &mut invalid)?
+            remember_invalid(package_lookup.exports(&dir, exports, subpath), &mut invalid)?
         {
             return Ok(Some(file));
         }
-        candidates.push((dir.to_owned(), Some(manifest)));
+        candidates.push((dir, Some(manifest)));
     }
     let empty = Manifest::new();
-    for dir in importer.ancestors().skip(1) {
-        if dir.file_name().is_some_and(|name| name == "node_modules") {
-            continue;
-        }
-        let root = dir.join("node_modules").join(package);
-        let real = tree.follow(&root).map_err(TargetError::Resolution)?;
+    let roots = tree
+        .module_roots(importer, charge)
+        .map_err(TargetError::Resolution)?;
+    for directory in roots.iter() {
+        charge().map_err(TargetError::Resolution)?;
+        let directory = directory
+            .as_ref()
+            .map_err(|error| TargetError::Resolution(error.clone()))?;
+        let candidate = directory.real.join(package);
+        let real = tree
+            .follow_counted(&candidate, &directory.real, charge)
+            .map_err(TargetError::Resolution)?;
         if !tree.dirs.contains(real.as_ref()) {
             continue;
         }
+        let root = directory.written.join(package);
         let manifest = tree
             .manifest(&root.join("package.json"))
             .map_err(TargetError::Resolution)?;

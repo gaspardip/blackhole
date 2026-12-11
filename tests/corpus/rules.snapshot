@@ -63,6 +63,7 @@ rules/boundary/banned-imports/reject/wrapped-positions/tree/ui/a.ts:4:10 boundar
 rules/boundary/banned-imports/reject/wrapped-positions/tree/ui/a.ts:5:11 boundary/banned-imports [advisory] restricted
 rules/boundary/banned-imports/reject/wrapped-positions/tree/ui/a.ts:6:33 boundary/banned-imports [advisory] restricted
 rules/boundary/banned-imports/reject/wrapped-positions/tree/ui/a.ts:7:10 boundary/banned-imports [advisory] specifier is not a literal
+rules/boundary/folder-imports/reject/bundler-root/tree/ui/app.ts:1:8 boundary/folder-imports [advisory] db/model.ts
 rules/boundary/folder-imports/reject/commonjs-package/tree/ui/app.ts:1:8 boundary/folder-imports [advisory] db/denied.cjs
 rules/boundary/folder-imports/reject/declaration-main-fields/tree/ui/app.cts:1:24 boundary/folder-imports [advisory] node_modules/legacy/private/api.d.ts
 rules/boundary/folder-imports/reject/declaration-main-fields/tree/ui/app.mts:3:36 boundary/folder-imports [advisory] node_modules/legacy/private/api.d.ts

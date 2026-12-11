@@ -195,6 +195,9 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
         let path = self.path()?;
         let Resolution { tree, loaders } = self.resolution()?;
         self.agree_readings([&import], true, charge, |name, mode| {
+            if specifier::outside_checkout(path, name) {
+                return Ok(None);
+            }
             let target = self.package_target(name, mode, charge, || {
                 tree.source_target(loaders, path, name, mode, self.javascript, charge)
             })?;
