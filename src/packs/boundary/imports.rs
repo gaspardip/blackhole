@@ -5,9 +5,8 @@ use oxc::{
     ast::{
         AstKind,
         ast::{
-            CallExpression, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
-            ModuleExportName, ObjectExpression, ObjectPropertyKind, Statement, StringLiteral,
-            WithClause,
+            CallExpression, Declaration, Expression, ImportDeclarationSpecifier, ModuleExportName,
+            ObjectExpression, ObjectPropertyKind, Statement, StringLiteral, WithClause,
         },
     },
     span::GetSpan,
@@ -16,7 +15,7 @@ use oxc::{
 use oxc_resolver::PackageType;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Static,
     StaticRequire,
@@ -77,35 +76,6 @@ pub(crate) struct Import {
     /// `process.getBuiltinModule()`, which never loads a repository file.
     pub(super) builtin: bool,
     reexport: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TypeImport<'a> {
-    name: Option<&'a str>,
-    kind: Kind,
-}
-
-impl<'a> TypeImport<'a> {
-    pub(crate) fn from_declaration(
-        ctx: &TsCtx<'_>,
-        declaration: &'a ImportDeclaration<'a>,
-    ) -> Self {
-        Self {
-            name: declaration.source.value.as_str(),
-            kind: Kind::declaration(ctx, true, declaration.with_clause.as_deref()),
-        }
-    }
-
-    pub(super) fn repository_import(self) -> Option<Import> {
-        let name = self.name?;
-        let file_url = name
-            .split_once(':')
-            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
-        if name.is_empty() || file_url || super::specifier::external_url(name) {
-            return None;
-        }
-        Some(Import::new(0, Some(name), self.kind))
-    }
 }
 
 impl Import {

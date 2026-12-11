@@ -1,5 +1,5 @@
 use super::{
-    Import, Kind, NON_LITERAL, Resolution, TypeImport,
+    Import, Kind, NON_LITERAL, Resolution,
     resolver::{Charge, Conditions, NodeTarget, TypeImportTarget},
     specifier,
 };
@@ -18,14 +18,13 @@ pub(super) struct Target {
     pub package: Option<String>,
 }
 
-pub(crate) struct Importer<'a, 'tree, 'source> {
+pub(super) struct Importer<'a, 'tree, 'source> {
     resolution: &'a Result<Resolution<'tree, 'source>, String>,
     path: Result<Cow<'a, Path>, String>,
     extension: Option<String>,
     module: OnceCell<Result<ModuleFormat, String>>,
     verbatim: OnceCell<Result<bool, String>>,
     has_module_syntax: bool,
-    visit_scope: &'a dyn Fn(),
     pub javascript: bool,
 }
 
@@ -50,14 +49,8 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
             module: OnceCell::new(),
             verbatim: OnceCell::new(),
             has_module_syntax,
-            visit_scope: &|| {},
             javascript,
         }
-    }
-
-    pub(super) fn with_scope_visitor(mut self, visit_scope: &'a dyn Fn()) -> Self {
-        self.visit_scope = visit_scope;
-        self
     }
 
     pub(super) fn resolution(&self) -> Result<&Resolution<'tree, 'source>, String> {
@@ -78,9 +71,7 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
                 module_format(self.extension.as_deref(), self.has_module_syntax, || {
                     if scope() {
                         let path = self.path()?;
-                        self.resolution()?
-                            .tree
-                            .package_scope(path, self.visit_scope)
+                        self.resolution()?.tree.package_scope(path)
                     } else {
                         Ok(None)
                     }
@@ -160,12 +151,16 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
         let lowered = (import.kind == Kind::Dynamic
             && matches!(self.extension.as_deref(), Some("ts" | "tsx" | "cts")))
         .then(|| import.as_require());
-        self.agree_readings(
-            std::iter::once(import).chain(&lowered),
-            false,
-            charge,
-            |name, mode| {
-                let run = match tree.node_target(loaders, path, name, mode, charge)? {
+        let mut agreed = None;
+        for import in std::iter::once(import).chain(&lowered) {
+            for reading in self.readings(import, ReadingMode::Folder { type_only: false })? {
+                charge()?;
+                let (name, mode) = reading?;
+                // Node reads a leading `/` from the machine's root.
+                if name.starts_with('/') {
+                    return Ok(None);
+                }
+                let run = match tree.node_target(loaders, path, &name, mode, charge)? {
                     NodeTarget::Refused => return Ok(None),
                     NodeTarget::File(file) => file,
                 };
@@ -173,57 +168,23 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
                 let file = if self.javascript && mode == Conditions::Require {
                     run.clone()
                 } else {
-                    self.package_target(name, mode, charge, || {
-                        tree.source_target(loaders, path, name, mode, self.javascript, charge)
+                    self.package_target(&name, mode, charge, || {
+                        tree.source_target(loaders, path, &name, mode, self.javascript, charge)
                     })?
                     .file
                 };
-                // Run untranspiled, a file loads what Node finds; a compiler or bundler may still find a file Node misses.
-                Ok(file.filter(|file| !file.contains('%') && run.is_none_or(|run| run == *file)))
-            },
-        )
-    }
-
-    pub(crate) fn type_target(
-        &self,
-        import: TypeImport<'_>,
-        charge: &Charge<'_>,
-    ) -> Result<Option<String>, String> {
-        let Some(import) = import.repository_import() else {
-            return Ok(None);
-        };
-        let path = self.path()?;
-        let Resolution { tree, loaders } = self.resolution()?;
-        self.agree_readings([&import], true, charge, |name, mode| {
-            if specifier::outside_checkout(path, name) {
-                return Ok(None);
-            }
-            let target = self.package_target(name, mode, charge, || {
-                tree.source_target(loaders, path, name, mode, self.javascript, charge)
-            })?;
-            Ok(target.file)
-        })
-    }
-
-    fn agree_readings<'i>(
-        &self,
-        imports: impl IntoIterator<Item = &'i Import>,
-        type_only: bool,
-        charge: &Charge<'_>,
-        mut resolve: impl FnMut(&str, Conditions) -> Result<Option<String>, String>,
-    ) -> Result<Option<String>, String> {
-        let mut agreed = None;
-        for import in imports {
-            for reading in self.readings(import, ReadingMode::Folder { type_only })? {
-                charge()?;
-                let (name, mode) = reading?;
-                let Some(file) = resolve(&name, mode)? else {
+                let Some(file) = file else {
                     return Ok(None);
                 };
-                if agreed.as_ref().is_some_and(|previous| *previous != file) {
+                // Run untranspiled, a file loads what Node finds; a compiler or bundler may still find a file Node misses.
+                if file.contains('%') || run.is_some_and(|run| run != file) {
                     return Ok(None);
                 }
-                agreed = Some(file);
+                match &agreed {
+                    None => agreed = Some(file),
+                    Some(seen) if file == *seen => {}
+                    Some(_) => return Ok(None),
+                }
             }
         }
         Ok(agreed)

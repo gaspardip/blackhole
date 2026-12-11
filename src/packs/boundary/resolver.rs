@@ -143,13 +143,6 @@ pub(super) enum TypeImportTarget {
 
 type Manifest = Map<String, Value>;
 type ManifestCache<T> = Mutex<BTreeMap<PathBuf, Result<Option<T>, String>>>;
-type PackageScope = Option<(PathBuf, Arc<Manifest>)>;
-type ModuleRoots = Arc<[Result<ModuleDirectory, String>]>;
-
-struct ModuleDirectory {
-    written: PathBuf,
-    real: PathBuf,
-}
 
 #[derive(Clone, Default)]
 pub(super) struct Tree<'a, 'source> {
@@ -160,8 +153,6 @@ pub(super) struct Tree<'a, 'source> {
     manifest_bytes: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
     manifests: Arc<ManifestCache<Arc<Manifest>>>,
     package_types: Arc<ManifestCache<Option<PackageType>>>,
-    declaration_scopes: Arc<Mutex<BTreeMap<PathBuf, PackageScope>>>,
-    module_roots: Arc<Mutex<BTreeMap<PathBuf, ModuleRoots>>>,
 }
 impl<'a, 'source> Tree<'a, 'source> {
     pub fn from_paths(paths: RepositoryPaths, reader: &'a Reader<'source>) -> Self {
@@ -223,14 +214,9 @@ impl<'a, 'source> Tree<'a, 'source> {
         })
     }
 
-    pub(super) fn package_scope(
-        &self,
-        file: &Path,
-        visit: impl Fn(),
-    ) -> Result<Option<PackageType>, String> {
+    pub(super) fn package_scope(&self, file: &Path) -> Result<Option<PackageType>, String> {
         let lookup = || {
             Self::nearest_manifest(file, |path| {
-                visit();
                 self.cached_manifest(path, &self.package_types, |bytes| {
                     PackageJson::parse(self, path.to_owned(), path.to_owned(), bytes)
                         .map(|manifest| manifest.r#type())
@@ -247,76 +233,6 @@ impl<'a, 'source> Tree<'a, 'source> {
         self.links
             .follow(path)
             .map_err(|link| link_error(link).to_string())
-    }
-
-    fn declaration_scope(&self, file: &Path, charge: &Charge<'_>) -> Result<PackageScope, String> {
-        let Some(parent) = file.parent() else {
-            return Ok(None);
-        };
-        let mut cache = self
-            .declaration_scopes
-            .lock()
-            .map_err(|_| "declaration scope cache lock poisoned")?;
-        if let Some(scope) = cache.get(parent) {
-            return Ok(scope.clone());
-        }
-        let scope = Self::nearest_manifest(file, |path| {
-            charge()?;
-            self.manifest(path)
-        })?
-        .map(|(dir, manifest)| (dir.to_owned(), manifest));
-        cache.insert(parent.to_owned(), scope.clone());
-        Ok(scope)
-    }
-
-    fn module_roots(&self, file: &Path, charge: &Charge<'_>) -> Result<ModuleRoots, String> {
-        let Some(parent) = file.parent() else {
-            return Ok(Arc::new([]));
-        };
-        let mut cache = self
-            .module_roots
-            .lock()
-            .map_err(|_| "package directory cache lock poisoned")?;
-        if let Some(roots) = cache.get(parent) {
-            return Ok(Arc::clone(roots));
-        }
-        let mut roots = Vec::new();
-        for dir in parent.ancestors() {
-            charge()?;
-            if dir.file_name().is_some_and(|name| name == "node_modules") {
-                continue;
-            }
-            let written = dir.join("node_modules");
-            match self.links.follow_counted(&written, Some(dir), charge) {
-                Ok(real) if self.dirs.contains(real.as_ref()) => {
-                    let real = real.into_owned();
-                    roots.push(Ok(ModuleDirectory { written, real }));
-                }
-                Ok(_) => {}
-                Err(super::links::FollowError::Link(link)) => {
-                    roots.push(Err(link_error(link).to_string()));
-                    break;
-                }
-                Err(super::links::FollowError::Work(error)) => return Err(error),
-            }
-        }
-        let roots: ModuleRoots = roots.into();
-        cache.insert(parent.to_owned(), Arc::clone(&roots));
-        Ok(roots)
-    }
-
-    fn follow_counted<'p>(
-        &self,
-        path: &'p Path,
-        resolved_parent: &Path,
-        charge: &Charge<'_>,
-    ) -> Result<std::borrow::Cow<'p, Path>, String> {
-        self.links
-            .follow_counted(path, Some(resolved_parent), charge)
-            .map_err(|error| match error {
-                super::links::FollowError::Link(link) => link_error(link).to_string(),
-                super::links::FollowError::Work(error) => error,
-            })
     }
 
     pub(super) fn loaders(&self) -> Loaders<'a, 'source> {
@@ -375,9 +291,6 @@ impl<'a, 'source> Tree<'a, 'source> {
         mode: Conditions,
         charge: &Charge<'_>,
     ) -> Result<NodeTarget, String> {
-        if super::specifier::outside_checkout(file, name) {
-            return Ok(NodeTarget::Refused);
-        }
         let reader = self.reader.expect("repository context has a reader");
         reader.bounded(|| {
             // `require` reads `?` as part of the file name.
@@ -503,8 +416,8 @@ pub(crate) const TS_ALIASES: &[(&str, &[&str])] = &[
 ];
 
 // TypeScript tries a declaration before JavaScript for an extensionless specifier.
-const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
-const TYPE_ALIASES: &[(&str, &[&str])] = &[
+pub(super) const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
+pub(super) const TYPE_ALIASES: &[(&str, &[&str])] = &[
     (".js", &[".ts", ".tsx", ".d.ts", ".js"]),
     (".jsx", &[".tsx", ".ts", ".d.ts", ".jsx"]),
     (".mjs", &[".mts", ".d.mts", ".mjs"]),
@@ -653,6 +566,10 @@ fn exact_target(
         return Ok(None);
     };
     let target = |candidate: &Path| tree.repository_file(candidate);
+    if name.starts_with('/') {
+        charge()?;
+        return target(Path::new(name));
+    }
     if super::specifier::relative(name) {
         charge()?;
         let relative = super::specifier::unresolved(repository_name(file)?, name);

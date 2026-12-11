@@ -11,25 +11,20 @@ use super::{
     double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
     values::{Imported, import_binding, inner, is_written, unwrap_chain},
 };
-use crate::{
-    engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx},
-    packs::boundary::{Importer, TypeImport},
-};
+use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
 pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
         AstKind,
         ast::{Expression, IdentifierName, MemberExpression, SimpleAssignmentTarget},
     },
-    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
+    syntax::{number::ToJsString, symbol::SymbolId},
 };
 use std::{
     borrow::Cow,
     cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::ControlFlow,
-    path::Path,
-    rc::Rc,
     sync::Arc,
 };
 
@@ -45,12 +40,9 @@ pub(crate) const RULE: Rule = Rule {
 struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
-    charge: &'check dyn Fn() -> Result<(), String>,
-    importer: Importer<'check, 'tree, 'source>,
     local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
-    import_declarations: RefCell<HashMap<NodeId, ImportedSource>>,
-    import_targets: RefCell<HashMap<TypeImport<'ast>, ImportedSource>>,
+    import_targets: RefCell<HashMap<&'ast str, ImportedSource>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
@@ -84,26 +76,25 @@ impl Check<'_, '_, '_, '_> {
             Imported::Default => "default",
             Imported::Namespace => return Ok(None),
         };
-        let mut declarations = self.import_declarations.borrow_mut();
-        let imported = declarations.entry(import.node_id.get()).or_insert_with(|| {
-            let reading = TypeImport::from_declaration(ts, import);
-            let mut targets = self.import_targets.borrow_mut();
-            Rc::clone(
-                targets
-                    .entry(reading)
-                    .or_insert_with(|| Rc::new(self.load_import(reading))),
-            )
-        });
+        let Some(specifier) = import.source.value.as_str() else {
+            return Ok(None);
+        };
+        let mut targets = self.import_targets.borrow_mut();
+        let imported = targets
+            .entry(specifier)
+            .or_insert_with(|| self.load_import(specifier));
         Ok(imported
-            .as_ref()
             .as_ref()
             .map_err(Clone::clone)?
             .as_ref()
             .and_then(|source| source.exported(export)))
     }
 
-    fn load_import(&self, reading: TypeImport<'_>) -> Result<Option<Arc<ClassSource>>, String> {
-        let path = self.importer.type_target(reading, self.charge)?;
+    fn load_import(&self, specifier: &str) -> ImportedSource {
+        let path = self
+            .repo
+            .boundary
+            .relative_type_target(self.ts.path, specifier)?;
         match path.as_deref() {
             Some(path) if path == self.ts.path => Ok(Some(Arc::clone(self.local_source()))),
             Some(path) => self.repo.class_source(self.ts, path),
@@ -192,7 +183,7 @@ impl Check<'_, '_, '_, '_> {
     }
 }
 
-type ImportedSource = Rc<Result<Option<Arc<ClassSource>>, String>>;
+type ImportedSource = Result<Option<Arc<ClassSource>>, String>;
 
 type Receiver = Result<Option<(ClassAt, bool)>, String>;
 
@@ -242,18 +233,12 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     if ts.program.source_type.is_typescript_definition() {
         return;
     }
-    let rooted = Path::new("/").join(ts.path);
-    let charge = ts.work_budget();
-    let visit_scope = || ts.record_work(1);
     let mut check = Check {
         ts,
         repo,
-        charge: &charge,
-        importer: repo.boundary.type_importer(&rooted, ts, &visit_scope),
         local: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),
-        import_declarations: RefCell::default(),
         import_targets: RefCell::default(),
     };
     let mut frames = Frames::default();
@@ -294,5 +279,66 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         if let Some(member) = member {
             check.inspect(member, &mut frames, findings);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+
+    use super::RULE;
+    use crate::{
+        config::Config,
+        engine::scan,
+        packs::boundary::{Reader, RepositoryPaths},
+    };
+
+    #[test]
+    fn relative_import_work_is_independent_of_directory_depth() {
+        let imports = 64;
+        let model = b"export declare class Model { value: number }";
+        let mut source = String::new();
+        for index in 0..imports {
+            writeln!(
+                source,
+                "import type {{ Model as M{index} }} from './model{index}'; function f{index}(item: M{index}) {{ item.value = 1 }}"
+            )
+            .unwrap();
+        }
+        let config = Config::default();
+        let measure = |depth| {
+            let directory = "nested/".repeat(depth);
+            let app = format!("{directory}app.ts");
+            let paths = RepositoryPaths {
+                files: (0..imports / 2)
+                    .map(|index| Path::new("/").join(format!("{directory}model{index}.d.ts")))
+                    .chain([Path::new("/").join(&app)])
+                    .collect(),
+                links: [("/unrelated".into(), "nested".into())].into(),
+            };
+            scan(
+                &[RULE],
+                config.engine_settings(),
+                config.import_policy(),
+                |_| {
+                    (
+                        Some(Ok(paths)),
+                        Reader::new(|_| Ok(Some(model.to_vec()))),
+                        (),
+                    )
+                },
+                |scanner, _, ()| {
+                    let mut hits = Vec::new();
+                    let work = scanner
+                        .file(&app, source.as_bytes(), &BTreeSet::new(), &mut hits)
+                        .unwrap();
+                    (hits.len(), work)
+                },
+            )
+        };
+        let (shallow_hits, shallow_work) = measure(1);
+        let (deep_hits, deep_work) = measure(256);
+        assert_eq!((shallow_hits, deep_hits), (imports / 2, imports / 2));
+        assert_eq!(deep_work, shallow_work);
     }
 }

@@ -1,26 +1,9 @@
-use std::{borrow::Cow, path::Path};
+use std::borrow::Cow;
 
 const EMPTY: &str = "specifier is empty";
 
 pub(crate) fn relative(name: &str) -> bool {
     name == "." || name == ".." || name.starts_with("./") || name.starts_with("../")
-}
-
-pub(super) fn outside_checkout(file: &Path, name: &str) -> bool {
-    if !relative(name) {
-        return name.starts_with('/');
-    }
-    let mut parents = file.ancestors().skip(2);
-    let mut depth = 0;
-    for part in name.split('/') {
-        match part {
-            ".." if depth > 0 => depth -= 1,
-            ".." if parents.next().is_none() => return true,
-            "." | "" | ".." => {}
-            _ => depth += 1,
-        }
-    }
-    false
 }
 
 pub(super) fn bare(name: &str) -> bool {

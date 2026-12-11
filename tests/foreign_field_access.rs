@@ -254,109 +254,6 @@ fn export_aliases_resolve_each_merged_symbol_once() {
     assert!(large <= small * 6, "work grew from {small} to {large}");
 }
 
-fn measure_wildcard_imports(
-    imports: usize,
-    mappings: usize,
-    relative_first: bool,
-    separate: bool,
-) -> (Vec<Finding>, u64) {
-    let mut package = String::from(r##"{"imports":{"#model/*":"./model.ts""##);
-    for index in 0..mappings {
-        write!(package, r##","#{index}/*":"./unused.ts""##).unwrap();
-    }
-    package.push_str("}}");
-
-    let mut model = String::new();
-    let mut writes = "void 0\n".repeat(128);
-    let mut names = Vec::new();
-    for index in 0..imports {
-        names.push(format!("C{index}"));
-        writeln!(model, "export class C{index} {{ value = 0 }}").unwrap();
-        writeln!(
-            writes,
-            "const item{index} = new C{index}()\nitem{index}.value = 1"
-        )
-        .unwrap();
-    }
-    let relative_write = "const relative = new Relative()\nrelative.value = 1\n";
-    let (first, last) = if relative_first {
-        (relative_write, "")
-    } else {
-        ("", relative_write)
-    };
-    let declarations = if separate {
-        let mut declarations = String::new();
-        for name in &names {
-            writeln!(declarations, "import {{ {name} }} from '#model/entry'").unwrap();
-        }
-        declarations
-    } else {
-        format!("import {{ {} }} from '#model/entry'\n", names.join(", "))
-    };
-    let app =
-        format!("{declarations}import {{ Relative }} from './relative'\n{first}{writes}{last}");
-    findings_with_work([
-        ("app.ts", app.as_bytes()),
-        ("model.ts", model.as_bytes()),
-        ("package.json", package.as_bytes()),
-        ("relative.ts", b"export class Relative { value = 0 }"),
-    ])
-}
-
-#[test]
-fn named_imports_share_resolution_work_within_a_declaration() {
-    assert_shared_resolution(false);
-}
-
-#[test]
-fn identical_import_declarations_share_resolution_in_both_write_orders() {
-    assert_shared_resolution(true);
-}
-
-fn assert_shared_resolution(separate: bool) {
-    let (single_hits, single_work) = measure_wildcard_imports(1, 2_000, false, separate);
-    let (_, single_baseline) = measure_wildcard_imports(1, 0, false, separate);
-    let (_, many_baseline) = measure_wildcard_imports(64, 0, false, separate);
-    let (first_hits, first_work) = measure_wildcard_imports(64, 2_000, true, separate);
-    let (last_hits, last_work) = measure_wildcard_imports(64, 2_000, false, separate);
-    assert_eq!(single_hits.len(), 2);
-    assert_eq!((first_hits.len(), last_hits.len()), (65, 65));
-    for hits in [first_hits, last_hits] {
-        assert!(
-            hits.iter()
-                .all(|hit| hit.note.as_deref().unwrap().starts_with("writes "))
-        );
-    }
-    let mapping_work = single_work - single_baseline;
-    assert!(mapping_work > 0);
-    assert!(first_work.max(last_work) <= many_baseline + mapping_work);
-}
-
-#[test]
-fn exhausted_resolution_reports_errors_at_writes() {
-    let (hits, _) = measure_wildcard_imports(2, 40_000, false, true);
-    let observed: Vec<_> = hits
-        .iter()
-        .map(|hit| {
-            (
-                hit.path.as_str(),
-                hit.line,
-                hit.col,
-                hit.note.as_deref().unwrap(),
-            )
-        })
-        .collect();
-    let note = "package manifest resolution exceeded the work budget";
-    assert_eq!(
-        observed,
-        [
-            ("app.ts", 133, 7, note),
-            ("app.ts", 135, 7, note),
-            ("app.ts", 137, 10, note)
-        ]
-    );
-}
-
 #[test]
 fn replaced_or_decorated_classes_do_not_prove_fields() {
     for source in [
@@ -366,30 +263,6 @@ fn replaced_or_decorated_classes_do_not_prove_fields() {
     ] {
         assert_eq!(measure(source).0, 0, "{source}");
     }
-}
-
-#[test]
-fn identical_specifiers_with_distinct_resolution_modes_keep_distinct_field_proofs() {
-    let files: [(&str, &[u8]); 4] = [
-        ("app.mts", b"
-import type { Model as Imported } from 'pkg' with { 'resolution-mode': 'import' }
-import type { Model as Required } from 'pkg' with { 'resolution-mode': 'require' }
-function write(imported: Imported, required: Required) {
-  imported.value = 1
-  required.value = 1
-}
-"),
-        ("node_modules/pkg/package.json", br#"{"exports":{".":{"import":{"types":"./import.d.mts"},"require":{"types":"./require.d.cts"}}}}"#),
-        ("node_modules/pkg/import.d.mts", b"export declare class Model { value: number }"),
-        ("node_modules/pkg/require.d.cts", b"export declare class Model { set value(next: number) }"),
-    ];
-    let (hits, _) = findings_with_work(files);
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].line, 5);
-    assert_eq!(
-        hits[0].note.as_deref(),
-        Some("writes Model.value from outside Model; ask Model to change it")
-    );
 }
 
 #[test]
@@ -421,61 +294,32 @@ fn imports_outside_the_checkout_do_not_prove_fields() {
 }
 
 #[test]
-fn distinct_missing_imports_share_the_package_scope_walk() {
-    let measure = |imports, depth| {
-        let path = format!("{}app.ts", "nested/".repeat(depth));
-        let mut source = String::new();
-        for index in 0..imports {
-            writeln!(
-                source,
-                "import {{ Model as Model{index} }} from './missing{index}'\nconst item{index} = new Model{index}()\nitem{index}.value = 1"
-            )
-            .unwrap();
-        }
-        let (hits, work) = findings_with_work([(path.as_str(), source.as_bytes())]);
-        assert_eq!(hits.len(), 0);
-        work
-    };
-    let depth = 256;
-    let one_walk = measure(1, depth) - measure(1, 0);
-    let many_walks = measure(64, depth) - measure(64, 0);
-    assert!(one_walk >= u64::try_from(depth).unwrap(), "{one_walk}");
-    assert_eq!(many_walks, one_walk);
+fn bare_and_package_imports_do_not_prove_fields() {
+    let files: [(&str, &[u8]); 4] = [
+        (
+            "app.mts",
+            b"
+import type { Model as Bare } from 'pkg'
+import type { Model as Mapped } from '#model'
+function write(bare: Bare, mapped: Mapped) {
+    bare.value = 1
+    mapped.value = 1
 }
-
-#[test]
-fn distinct_missing_bare_imports_share_the_package_search_walk() {
-    let measure = |imports, depth| {
-        let path = format!("{}app.mts", "nested/".repeat(depth));
-        let mut source = String::new();
-        for index in 0..imports {
-            writeln!(
-                source,
-                "import type {{ Model as M{index} }} from 'missing{index:04}'; function f{index}(item: M{index}) {{ item.value = 1 }}"
-            )
-            .unwrap();
-        }
-        let (hits, work) = findings_with_work([(path.as_str(), source.as_bytes())]);
-        (hits.len(), work)
-    };
-    let depth = 256;
-    let (shallow_one_hits, shallow_one) = measure(1, 0);
-    let (deep_one_hits, deep_one) = measure(1, depth);
-    let (shallow_many_hits, shallow_many) = measure(512, 0);
-    let (deep_many_hits, deep_many) = measure(512, depth);
-    eprintln!(
-        "1 import: {shallow_one} shallow, {deep_one} deep; 512 imports: {shallow_many} shallow, {deep_many} deep"
-    );
-    let one_walk = deep_one - shallow_one;
-    assert!(one_walk >= u64::try_from(depth).unwrap(), "{one_walk}");
-    assert_eq!(deep_many - shallow_many, one_walk);
-    assert_eq!(
-        [
-            shallow_one_hits,
-            deep_one_hits,
-            shallow_many_hits,
-            deep_many_hits
-        ],
-        [0; 4]
-    );
+",
+        ),
+        (
+            "node_modules/pkg/index.d.ts",
+            b"export declare class Model { value: number }",
+        ),
+        (
+            "model.d.ts",
+            b"export declare class Model { value: number }",
+        ),
+        (
+            "package.json",
+            br##"{"imports":{"#model":"./model.d.ts"}}"##,
+        ),
+    ];
+    let (hits, _) = findings_with_work(files);
+    assert_eq!(hits.len(), 0);
 }

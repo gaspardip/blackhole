@@ -41,11 +41,10 @@ use crate::{
 pub use cycles::CYCLES;
 pub(crate) use folder::ExportSource;
 pub use folder::FOLDER;
-pub(crate) use importer::Importer;
-use importer::ReadingMode;
-pub(crate) use imports::{Import, TypeImport, runtime_specifiers};
+use importer::{Importer, ReadingMode};
+pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
-use resolver::{Charge, Loaders, Tree};
+use resolver::{Charge, Loaders, TYPE_ALIASES, TYPE_EXTENSIONS, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
 use std::{
@@ -103,19 +102,38 @@ impl<'a, 'source> Boundary<'a, 'source> {
         }
     }
 
-    pub(crate) fn type_importer<'path>(
-        &'path self,
-        rooted: &'path Path,
-        ts: &TsCtx<'_>,
-        visit_scope: &'path dyn Fn(),
-    ) -> Importer<'path, 'a, 'source> {
-        Importer::new(
-            &self.resolution,
-            rooted,
-            ts.has_module_syntax,
-            ts.program.source_type.is_javascript(),
-        )
-        .with_scope_visitor(visit_scope)
+    pub(crate) fn relative_type_target(
+        &self,
+        importer: &str,
+        specifier: &str,
+    ) -> Result<Option<String>, String> {
+        if !specifier.starts_with("./") && !specifier.starts_with("../") {
+            return Ok(None);
+        }
+        let path = unresolved(importer, specifier);
+        if Path::new(path.as_ref()).starts_with("..") {
+            return Ok(None);
+        }
+        let files = &self.resolution.as_ref().map_err(Clone::clone)?.tree.files;
+        let exists = |name: &str| files.contains(&Path::new("/").join(name));
+        let probe = |stem: &str, extensions: &[&str]| {
+            extensions
+                .iter()
+                .map(|extension| format!("{stem}{extension}"))
+                .find(|name| exists(name))
+        };
+        for (suffix, aliases) in TYPE_ALIASES {
+            if let Some(stem) = path.strip_suffix(suffix) {
+                return Ok(probe(stem, aliases));
+            }
+        }
+        Ok(exists(&path)
+            .then(|| path.to_string())
+            .or_else(|| probe(&path, TYPE_EXTENSIONS))
+            .or_else(|| {
+                let index = Path::new(path.as_ref()).join("index");
+                probe(index.to_str()?, TYPE_EXTENSIONS)
+            }))
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {

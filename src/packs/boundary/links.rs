@@ -22,46 +22,15 @@ impl Links {
     }
 
     pub fn follow<'a>(&self, path: &'a Path) -> Result<Cow<'a, Path>, &Path> {
-        self.follow_counted(path, None, || Ok(()))
-            .map_err(|error| match error {
-                FollowError::Link(link) => link,
-                FollowError::Work(_) => unreachable!(),
-            })
-    }
-
-    pub fn follow_counted<'a>(
-        &self,
-        path: &'a Path,
-        mut resolved_parent: Option<&Path>,
-        charge: impl Fn() -> Result<(), String>,
-    ) -> Result<Cow<'a, Path>, FollowError<'_>> {
-        if self.0.is_empty() {
-            return Ok(Cow::Borrowed(path));
-        }
         let mut real = Cow::Borrowed(path);
         let mut hops = 0;
-        loop {
-            let mut matched = None;
-            for ancestor in real
-                .ancestors()
-                .take_while(|ancestor| Some(*ancestor) != resolved_parent)
-            {
-                charge().map_err(FollowError::Work)?;
-                if let Some(link) = self.0.get_key_value(ancestor) {
-                    matched = Some(link);
-                    break;
-                }
-            }
-            let Some((key, target)) = matched else {
-                break;
-            };
-            resolved_parent = None;
+        while let Some((key, target)) = real.ancestors().find_map(|p| self.0.get_key_value(p)) {
             hops += 1;
             let target = target
                 .as_deref()
                 .filter(|_| hops <= 40)
-                .ok_or(FollowError::Link(key))?;
-            let suffix = real.strip_prefix(key).map_err(|_| FollowError::Link(key))?;
+                .ok_or(key.as_path())?;
+            let suffix = real.strip_prefix(key).map_err(|_| key.as_path())?;
             real = Cow::Owned(if suffix.as_os_str().is_empty() {
                 target.to_owned()
             } else {
@@ -70,11 +39,6 @@ impl Links {
         }
         Ok(real)
     }
-}
-
-pub(super) enum FollowError<'a> {
-    Link(&'a Path),
-    Work(String),
 }
 
 fn destination(
