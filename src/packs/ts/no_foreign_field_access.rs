@@ -147,7 +147,7 @@ impl Check<'_, '_, '_, '_> {
             ancestry.push(class.key.clone());
             cached.insert(class.key.clone(), Ok(false));
             let summary = class.summary();
-            if summary.decorated || summary.constructor_changes_instance {
+            if !summary.preserves_instance() {
                 break Ok(false);
             }
             let file = class.file();
@@ -155,12 +155,12 @@ impl Check<'_, '_, '_, '_> {
                 Base::Root => break Ok(true),
                 Base::Unknown => break Ok(false),
                 Base::Local(binding) => Ok(file.declared(*binding)),
-                Base::Imported {
-                    declaration,
-                    export,
-                } => self.imported(file, *declaration, export, || {
-                    Some(file.base_specifier(*declaration))
-                }),
+                Base::Imported(binding) => {
+                    let (declaration, export) = file.base_import(*binding);
+                    self.imported(file, declaration, export, || {
+                        Some(file.base_specifier(declaration))
+                    })
+                }
             };
             match base {
                 Ok(Some(base)) if !base.summary().ambient => class = base,

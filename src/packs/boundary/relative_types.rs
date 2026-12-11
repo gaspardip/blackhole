@@ -143,6 +143,10 @@ impl TypeFiles {
 
     fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&Entry> {
         let entries = &self.directories[directory.0].entries;
+        record_work(1);
+        if entries.contains_key("package.json") {
+            return None;
+        }
         TYPE_EXTENSIONS.iter().find_map(|extension| {
             record_work(1);
             entries.get(format!("index{extension}").as_str())
@@ -252,6 +256,8 @@ mod tests {
                     "/app/module.js",
                     "/app/group/index.js",
                     "/app/safe.ts",
+                    "/app/package/index.ts",
+                    "/app/package.ts",
                 ]
                 .map(Into::into)
                 .into(),
@@ -262,6 +268,7 @@ mod tests {
                     ("/app/group/index.ts", "../real.mjs"),
                     ("/app/safe.js", "real.mjs"),
                     ("/app/folder", "group"),
+                    ("/app/package/package.json", "../manifest.json"),
                 ]
                 .map(|(path, target)| (path.into(), target.into()))
                 .into(),
@@ -276,17 +283,21 @@ mod tests {
                 "./other.mjs",
                 "./module",
                 "./group",
-                "./folder/../module.js"
+                "./folder/../module.js",
+                "./package/",
+                "./package/."
             ]
             .map(|specifier| index.target(directory, specifier, |_| {})),
-            [None, None, None, None, None],
+            [None; 7],
         );
-        assert_eq!(
-            index
-                .target(directory, "./safe", |_| {})
-                .map(|id| index.path(id))
-                .as_deref(),
-            Some("app/safe.ts"),
-        );
+        for (specifier, expected) in [("./safe", "app/safe.ts"), ("./package", "app/package.ts")] {
+            assert_eq!(
+                index
+                    .target(directory, specifier, |_| {})
+                    .map(|id| index.path(id))
+                    .as_deref(),
+                Some(expected),
+            );
+        }
     }
 }

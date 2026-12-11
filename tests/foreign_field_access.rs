@@ -403,3 +403,100 @@ fn imported_class_heritage_is_shared_across_writers() {
     assert_eq!((small_hits, large_hits), (64, 256));
     assert!(large_work <= small_work * 6, "{small_work} -> {large_work}");
 }
+
+#[test]
+fn directory_package_manifests_make_index_fallback_unknown() {
+    let files: [(&str, &[u8]); 5] = [
+        (
+            "app.ts",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/app.ts"
+            ),
+        ),
+        (
+            "model/package.json",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/package.json"
+            ),
+        ),
+        (
+            "model/actual.ts",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/actual.ts"
+            ),
+        ),
+        (
+            "model/actual.js",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/actual.js"
+            ),
+        ),
+        (
+            "model/index.ts",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/index.ts"
+            ),
+        ),
+    ];
+    assert_eq!(measure_files(files).0, 0);
+}
+
+#[test]
+fn field_initializers_and_static_blocks_cannot_prove_escaped_fields() {
+    for source in [
+        include_str!("../rules/ts/no-foreign-field-access/accept/instance-field-escape.ts"),
+        include_str!("../rules/ts/no-foreign-field-access/accept/instance-accessor-escape.ts"),
+        include_str!("../rules/ts/no-foreign-field-access/accept/static-block-escape.ts"),
+        include_str!("../rules/ts/no-foreign-field-access/accept/static-field-escape.ts"),
+    ] {
+        assert_eq!(measure(source).0, 0, "{source}");
+    }
+}
+
+#[test]
+fn subclasses_record_imported_export_bytes_once_per_binding() {
+    let work = |export: &str, subclasses| {
+        let mut source = format!("import {{ {export} as Root }} from './base'\n");
+        for index in 0..subclasses {
+            writeln!(source, "class C{index} extends Root {{}}").unwrap();
+        }
+        source.push_str(MODEL);
+        source.push_str(INSTANCE);
+        source.push_str(WRITE);
+        let (hits, work) = measure(&source);
+        assert_eq!(hits, 1);
+        work
+    };
+    let long = "Base".repeat(1024);
+    let extra_work = |subclasses| work(&long, subclasses) - work("Base", subclasses);
+    assert_eq!(extra_work(128), extra_work(1));
+}
+
+#[test]
+fn initializer_escapes_only_affect_their_lexical_receiver() {
+    let source = "
+declare function instrument(target: object): void
+class InstanceEscape {
+  static value = 0
+  registration = instrument(this)
+}
+InstanceEscape.value = 1
+class StaticEscape {
+  value = 0
+  static { instrument(this) }
+}
+const item = new StaticEscape()
+item.value = 1
+class NestedReceivers {
+  static value = 0
+  static callback = function (this: object) { instrument(this) }
+  static nested = class { static { instrument(this) } }
+}
+NestedReceivers.value = 1
+";
+    let (hits, _) = findings_with_work([("app.ts", source.as_bytes())]);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [7, 13, 19]
+    );
+}

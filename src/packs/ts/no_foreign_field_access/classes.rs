@@ -15,7 +15,7 @@ use oxc::{
             PropertyKey, Statement,
         },
     },
-    syntax::{node::NodeId, scope::ScopeId, symbol::SymbolId},
+    syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -28,31 +28,34 @@ struct Members {
     fields: HashSet<String>,
     accessors: HashSet<String>,
     unresolved_accessor: bool,
+    initialization_changes_receiver: bool,
 }
 
 pub(super) enum Base {
     Root,
     Unknown,
     Local(SymbolId),
-    Imported { declaration: NodeId, export: String },
+    Imported(SymbolId),
 }
 
 pub(super) struct ClassSummary {
     pub name: String,
     pub decorated: bool,
     pub ambient: bool,
-    pub constructor_changes_instance: bool,
     base: Base,
     instance: Members,
     statics: Members,
 }
 
 impl ClassSummary {
-    fn new(ts: &TsCtx<'_>, class: &Class<'_>, changing: &HashSet<ScopeId>, base: Base) -> Self {
+    fn new(ts: &TsCtx<'_>, class: &Class<'_>, changing: &HashSet<(u32, bool)>, base: Base) -> Self {
         let mut decorated = !class.decorators.is_empty();
-        let mut constructor_changes_instance = false;
-        let mut instance = Members::default();
-        let mut statics = Members::default();
+        let members = |is_static| Members {
+            initialization_changes_receiver: changing.contains(&(class.span.start, is_static)),
+            ..Members::default()
+        };
+        let mut instance = members(false);
+        let mut statics = members(true);
         for element in ts.counted(class.body.body.iter()) {
             decorated |= element.has_decorator();
             if let ClassElement::MethodDefinition(method) = element {
@@ -81,11 +84,6 @@ impl ClassSummary {
                         (&method.key, method.computed, method.r#static, true)
                     }
                     MethodDefinitionKind::Constructor => {
-                        constructor_changes_instance |= method
-                            .value
-                            .scope_id
-                            .get()
-                            .is_some_and(|scope| changing.contains(&scope));
                         for param in ts.counted(method.value.params.items.iter()) {
                             if param.has_modifier()
                                 && let Some(id) = param.pattern.get_binding_identifier()
@@ -125,7 +123,6 @@ impl ClassSummary {
                 .name()
                 .map_or_else(|| "default".to_owned(), |name| name.to_string()),
             decorated,
-            constructor_changes_instance,
             ambient: class.declare || ts.program.source_type.is_typescript_definition(),
             base,
             instance,
@@ -137,43 +134,101 @@ impl ClassSummary {
         !matches!(self.base, Base::Root)
     }
 
+    pub(super) fn preserves_instance(&self) -> bool {
+        !self.decorated && !self.instance.initialization_changes_receiver
+    }
+
     pub(super) fn owns_field(&self, name: &str, is_static: bool) -> bool {
-        if self.decorated || (!is_static && self.constructor_changes_instance) {
-            return false;
-        }
         let side = if is_static {
             &self.statics
         } else {
             &self.instance
         };
-        side.fields.contains(name) && !side.accessors.contains(name) && !side.unresolved_accessor
+        !self.decorated
+            && !side.initialization_changes_receiver
+            && side.fields.contains(name)
+            && !side.accessors.contains(name)
+            && !side.unresolved_accessor
     }
 }
 
-fn instance_changing_constructors(ts: &TsCtx<'_>) -> HashSet<ScopeId> {
-    let scoping = ts.semantic.scoping();
-    let mut enclosing = HashMap::new();
-    for scope in ts.counted(scoping.scope_descendants_from_root()) {
-        let flags = scoping.scope_flags(scope);
-        if flags.is_constructor() {
-            enclosing.insert(scope, (scope, true));
-        } else if (!flags.is_var() || flags.is_arrow())
-            && let Some(parent) = scoping.scope_parent_id(scope)
-            && let Some(&(constructor, direct)) = enclosing.get(&parent)
+#[derive(Clone, Copy)]
+struct Initialization {
+    class: u32,
+    is_static: bool,
+    constructor_return: bool,
+}
+
+fn initialization_context(
+    ts: &TsCtx<'_>,
+    id: NodeId,
+    enclosing: Option<Initialization>,
+) -> Option<Initialization> {
+    let nodes = ts.semantic.nodes();
+    let element = nodes.parent_node(id);
+    let (is_static, constructor_return) = match (nodes.kind(id), element.kind()) {
+        (AstKind::Function(_), AstKind::MethodDefinition(method))
+            if method.kind == MethodDefinitionKind::Constructor && method.value.node_id() == id =>
         {
-            enclosing.insert(scope, (constructor, direct && !flags.is_arrow()));
+            (false, true)
         }
-    }
-    ts.nodes()
-        .filter_map(|node| {
-            let &(constructor, direct) = enclosing.get(&node.scope_id())?;
-            let changes_instance = match node.kind() {
-                AstKind::ReturnStatement(ret) => direct && ret.argument.is_some(),
+        (AstKind::Function(_) | AstKind::TSModuleBlock(_), _) => return None,
+        (_, AstKind::PropertyDefinition(field))
+            if field
+                .value
+                .as_ref()
+                .is_some_and(|value| value.node_id() == id) =>
+        {
+            (field.r#static, false)
+        }
+        (_, AstKind::AccessorProperty(field))
+            if field
+                .value
+                .as_ref()
+                .is_some_and(|value| value.node_id() == id) =>
+        {
+            (field.r#static, false)
+        }
+        (_, AstKind::StaticBlock(_)) => (true, false),
+        (AstKind::ArrowFunctionExpression(_), _) => {
+            return enclosing.map(|context| Initialization {
+                constructor_return: false,
+                ..context
+            });
+        }
+        _ => return enclosing,
+    };
+    let AstKind::Class(class) = nodes.parent_kind(nodes.parent_id(element.id())) else {
+        unreachable!();
+    };
+    Some(Initialization {
+        class: class.span.start,
+        is_static,
+        constructor_return,
+    })
+}
+
+fn changing_initializers(ts: &TsCtx<'_>) -> HashSet<(u32, bool)> {
+    let nodes = ts.semantic.nodes();
+    let mut contexts = vec![None; nodes.len()];
+    let mut changing = HashSet::new();
+    for (id, node) in ts.nodes_with_ids() {
+        let enclosing = contexts[nodes.parent_id(id).index()];
+        let context = initialization_context(ts, id, enclosing);
+        contexts[id.index()] = context;
+        if let Some(context) = context {
+            let changes_receiver = match node.kind() {
+                AstKind::ReturnStatement(ret) => {
+                    context.constructor_return && ret.argument.is_some()
+                }
                 kind => escapes_this(ts, kind),
             };
-            changes_instance.then_some(constructor)
-        })
-        .collect()
+            if changes_receiver {
+                changing.insert((context.class, context.is_static));
+            }
+        }
+    }
+    changing
 }
 
 fn escapes_this<'a>(ts: &TsCtx<'_>, kind: AstKind<'a>) -> bool {
@@ -200,14 +255,16 @@ pub(crate) struct ClassSource {
     declared: HashMap<SymbolId, u32>,
     exports: HashMap<String, u32>,
     base_specifiers: HashMap<NodeId, String>,
+    base_imports: HashMap<SymbolId, (NodeId, String)>,
 }
 
 impl ClassSource {
     pub(crate) fn new(ts: &TsCtx<'_>, path: Arc<str>) -> Self {
-        let changing = instance_changing_constructors(ts);
+        let changing = changing_initializers(ts);
         let mut classes = HashMap::new();
         let mut declared = HashMap::new();
         let mut base_specifiers = HashMap::new();
+        let mut base_imports = HashMap::new();
         for node in ts.nodes() {
             if let AstKind::Class(class) = node.kind()
                 && class.is_declaration()
@@ -227,10 +284,11 @@ impl ClassSource {
                         ts.record_string_work(specifier.len());
                         specifier.to_owned()
                     });
-                    Base::Imported {
-                        declaration,
-                        export: export.to_owned(),
-                    }
+                    base_imports.entry(binding).or_insert_with(|| {
+                        ts.record_string_work(export.len());
+                        (declaration, export.to_owned())
+                    });
+                    Base::Imported(binding)
                 });
                 classes.insert(
                     class.span.start,
@@ -293,6 +351,7 @@ impl ClassSource {
             declared,
             exports,
             base_specifiers,
+            base_imports,
         }
     }
 
@@ -329,6 +388,11 @@ impl ClassFile {
 
     pub(super) fn declared(&self, binding: SymbolId) -> Option<ClassAt> {
         self.0.declared(binding)
+    }
+
+    pub(super) fn base_import(&self, binding: SymbolId) -> (NodeId, &str) {
+        let (declaration, export) = &self.0.base_imports[&binding];
+        (*declaration, export)
     }
 
     pub(super) fn base_specifier(&self, declaration: NodeId) -> &str {
