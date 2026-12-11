@@ -8,7 +8,7 @@ use oxc::{
         AstKind,
         ast::{
             Class, ClassElement, ExportDefaultDeclarationKind, Expression, IdentifierReference,
-            MethodDefinitionKind, ModuleExportName, PropertyKey, Statement,
+            MethodDefinitionKind, ModuleExportName, PropertyDefinitionType, PropertyKey, Statement,
         },
     },
     syntax::{node::NodeId, scope::ScopeId, symbol::SymbolId},
@@ -55,7 +55,10 @@ impl ClassSummary {
                         .is_some_and(|param| !param.decorators.is_empty());
             }
             let (key, computed, is_static, is_accessor) = match element {
-                ClassElement::PropertyDefinition(field) => {
+                ClassElement::PropertyDefinition(field)
+                    if !field.declare
+                        && field.r#type != PropertyDefinitionType::TSAbstractPropertyDefinition =>
+                {
                     (&field.key, field.computed, field.r#static, false)
                 }
                 ClassElement::AccessorProperty(accessor) => {

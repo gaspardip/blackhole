@@ -1,6 +1,6 @@
 mod declarations;
 
-use super::RepositoryPaths;
+use super::{RepositoryPaths, relative_types::TypeFiles};
 use oxc_resolver::{
     FileMetadata, FileSystem, PackageJson, PackageType, ResolveError, ResolveOptions,
     ResolverGeneric, TsConfig, TsconfigDiscovery,
@@ -149,6 +149,7 @@ pub(super) struct Tree<'a, 'source> {
     pub(super) files: Arc<BTreeSet<PathBuf>>,
     pub(super) links: Arc<super::links::Links>,
     dirs: Arc<BTreeSet<PathBuf>>,
+    type_files: Arc<OnceLock<TypeFiles>>,
     pub(super) reader: Option<&'a Reader<'source>>,
     manifest_bytes: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
     manifests: Arc<ManifestCache<Arc<Manifest>>>,
@@ -174,23 +175,9 @@ impl<'a, 'source> Tree<'a, 'source> {
         self.files.contains(&Path::new("/").join(name))
     }
 
-    pub(super) fn type_file(&self, path: &str) -> Option<String> {
-        let probe = |stem: &str, extensions: &[&str]| {
-            extensions
-                .iter()
-                .map(|extension| format!("{stem}{extension}"))
-                .find(|name| self.contains(name))
-        };
-        if let Some((stem, aliases)) = TYPE_ALIASES
-            .iter()
-            .find_map(|(suffix, aliases)| Some((path.strip_suffix(suffix)?, aliases)))
-        {
-            return probe(stem, aliases);
-        }
-        self.contains(path)
-            .then(|| path.to_owned())
-            .or_else(|| probe(path, TYPE_EXTENSIONS))
-            .or_else(|| probe(&format!("{path}/index"), TYPE_EXTENSIONS))
+    pub(super) fn type_files(&self) -> &TypeFiles {
+        self.type_files
+            .get_or_init(|| TypeFiles::new(self.files.iter().map(PathBuf::as_path)))
     }
 
     fn nearest_manifest<T>(
@@ -439,8 +426,8 @@ pub(crate) const TS_ALIASES: &[(&str, &[&str])] = &[
 ];
 
 // TypeScript tries a declaration before JavaScript for an extensionless specifier.
-const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
-const TYPE_ALIASES: &[(&str, &[&str])] = &[
+pub(super) const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
+pub(super) const TYPE_ALIASES: &[(&str, &[&str])] = &[
     (".js", &[".ts", ".tsx", ".d.ts", ".js"]),
     (".jsx", &[".tsx", ".ts", ".d.ts", ".jsx"]),
     (".mjs", &[".mts", ".d.mts", ".mjs"]),

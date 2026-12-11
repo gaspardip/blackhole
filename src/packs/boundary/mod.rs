@@ -30,6 +30,7 @@ mod importer;
 mod imports;
 mod links;
 mod module_object;
+mod relative_types;
 mod resolver;
 mod specifier;
 mod values;
@@ -44,10 +45,12 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
+pub(crate) use relative_types::DirectoryId;
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
@@ -106,20 +109,22 @@ impl<'a, 'source> Boundary<'a, 'source> {
         &self,
         importer: &str,
         specifier: &str,
+        importer_directory: &OnceCell<Option<DirectoryId>>,
+        record_work: impl Fn(usize),
     ) -> Result<Option<String>, String> {
-        if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        if !(specifier.starts_with("./") || specifier.starts_with("../"))
+            || specifier.contains(['%', '?', '#'])
+        {
             return Ok(None);
         }
-        let path = unresolved(importer, specifier);
-        if Path::new(path.as_ref()).starts_with("..") {
-            return Ok(None);
-        }
-        Ok(self
+        let index = self
             .resolution
             .as_ref()
             .map_err(Clone::clone)?
             .tree
-            .type_file(&path))
+            .type_files();
+        let directory = importer_directory.get_or_init(|| index.importer_directory(importer));
+        Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -222,5 +227,36 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         }
         findings.report(import.offset as usize, Some(&note));
         last = Some(import.offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths};
+    use crate::config::Config;
+
+    #[test]
+    fn no_foreign_field_access_ignores_url_special_specifiers() {
+        let specifiers = ["./%6Dodel.mjs", "./model.mjs?v=1", "./model.mjs#model"];
+        let reader = Reader::new(|_| Ok(None));
+        let config = Config::default();
+        let boundary = Boundary::new(
+            Ok(RepositoryPaths {
+                files: specifiers
+                    .iter()
+                    .map(|specifier| Path::new("/").join(&specifier[2..]))
+                    .collect(),
+                ..RepositoryPaths::default()
+            }),
+            &reader,
+            config.import_policy(),
+        );
+        let directory = OnceCell::new();
+        assert_eq!(
+            specifiers.map(|specifier| boundary
+                .relative_type_target("app.ts", specifier, &directory, |_| {})
+                .unwrap()),
+            [None, None, None],
+        );
     }
 }

@@ -12,6 +12,7 @@ use super::{
     values::{Imported, import_binding, inner, is_written, unwrap_chain},
 };
 use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
+use crate::packs::boundary::DirectoryId;
 pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
@@ -41,6 +42,7 @@ struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     local: OnceCell<Arc<ClassSource>>,
+    importer_directory: OnceCell<Option<DirectoryId>>,
     receivers: HashMap<SymbolId, Receiver>,
     import_targets: RefCell<HashMap<&'ast str, ImportedSource>>,
     classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
@@ -91,10 +93,12 @@ impl Check<'_, '_, '_, '_> {
     }
 
     fn load_import(&self, specifier: &str) -> ImportedSource {
-        let path = self
-            .repo
-            .boundary
-            .relative_type_target(self.ts.path, specifier)?;
+        let path = self.repo.boundary.relative_type_target(
+            self.ts.path,
+            specifier,
+            &self.importer_directory,
+            |steps| self.ts.record_work(steps),
+        )?;
         match path.as_deref() {
             Some(path) if path == self.ts.path => Ok(Some(Arc::clone(self.local_source()))),
             Some(path) => self.repo.class_source(self.ts, path),
@@ -237,6 +241,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         ts,
         repo,
         local: OnceCell::new(),
+        importer_directory: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),
         import_targets: RefCell::default(),
@@ -292,6 +297,27 @@ mod tests {
         engine::scan,
         packs::boundary::{Reader, RepositoryPaths},
     };
+
+    #[test]
+    fn erased_fields_do_not_supply_own_fields() {
+        let source = br"
+            class Model { declare value: number }
+            abstract class Template { abstract value: number }
+            const model = new Model();
+            model.value = 1;
+            function update(template: Template) { template.value = 2; }
+        ";
+        let (hits, _) = crate::engine::run_with_work(
+            &[RULE],
+            &Config::default(),
+            [("app.ts", source.as_slice())],
+        );
+        assert!(
+            hits.is_empty(),
+            "{:?}",
+            hits.iter().map(|hit| &hit.note).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn relative_import_work_is_independent_of_directory_depth() {
