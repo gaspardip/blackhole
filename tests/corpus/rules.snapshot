@@ -686,7 +686,6 @@ rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:42 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:79 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:83 ts/no-flake-masking
-rules/ts/no-foreign-field-access/reject/ambient-runtime-base/tree/app.mts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/annotated-structural-alias.ts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/annotation-after-unknown-constructor.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/constructor-array-escape.ts:13:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
@@ -703,9 +702,12 @@ rules/ts/no-foreign-field-access/reject/constructor-returns.ts:30:8 ts/no-foreig
 rules/ts/no-foreign-field-access/reject/constructor-returns.ts:33:13 ts/no-foreign-field-access writes Replacement.value from outside Replacement; ask Replacement to change it
 rules/ts/no-foreign-field-access/reject/constructor-returns.ts:34:13 ts/no-foreign-field-access writes Replacement.count from outside Replacement; ask Replacement to change it
 rules/ts/no-foreign-field-access/reject/constructor-super-method-escape.ts:14:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
-rules/ts/no-foreign-field-access/reject/declaration-before-runtime/tree/app.mts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/declaration-file-supplies-class/tree/app.mts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/declaration-identity/tree/usage.ts:6:11 ts/no-foreign-field-access writes RecordState.value from outside RecordState; ask RecordState to change it
+rules/ts/no-foreign-field-access/reject/declared-field-over-ambient-base/tree/app.mts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/direct-import/tree/use.ts:3:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/imported-base-returns-replacement/tree/use.ts:4:7 ts/no-foreign-field-access writes Known.value from outside Known; ask Known to change it
+rules/ts/no-foreign-field-access/reject/imported-base-returns-replacement/tree/use.ts:7:9 ts/no-foreign-field-access writes Unknown.value from outside Unknown; ask Unknown to change it
 rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:11:9 ts/no-foreign-field-access writes Threshold.maximum from outside Threshold; ask Threshold to change it
 rules/ts/no-foreign-field-access/reject/imported-inheritance/tree/usage.ts:9:9 ts/no-foreign-field-access writes Balance.amount from outside Balance; ask Balance to change it
 rules/ts/no-foreign-field-access/reject/initializer-before-annotation.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
@@ -723,11 +725,9 @@ rules/ts/no-foreign-field-access/reject/numeric-keys.ts:6:6 ts/no-foreign-field-
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:7:6 ts/no-foreign-field-access writes Model.1e+21 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/private-accessor.ts:9:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
-rules/ts/no-foreign-field-access/reject/proven-constructor-heritage/tree/use.ts:4:7 ts/no-foreign-field-access writes Known.value from outside Known; ask Known to change it
-rules/ts/no-foreign-field-access/reject/proven-constructor-heritage/tree/use.ts:7:9 ts/no-foreign-field-access writes Unknown.value from outside Unknown; ask Unknown to change it
-rules/ts/no-foreign-field-access/reject/runtime-initialization.ts:22:9 ts/no-foreign-field-access writes DeletesField.cache from outside DeletesField; ask DeletesField to change it
-rules/ts/no-foreign-field-access/reject/runtime-initialization.ts:24:8 ts/no-foreign-field-access writes StoresReceiver.self from outside StoresReceiver; ask StoresReceiver to change it
-rules/ts/no-foreign-field-access/reject/runtime-initialization.ts:26:7 ts/no-foreign-field-access writes CallsMethod.cache from outside CallsMethod; ask CallsMethod to change it
+rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:22:9 ts/no-foreign-field-access writes DeletesField.cache from outside DeletesField; ask DeletesField to change it
+rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:24:8 ts/no-foreign-field-access writes StoresReceiver.self from outside StoresReceiver; ask StoresReceiver to change it
+rules/ts/no-foreign-field-access/reject/runtime-mutations-still-report.ts:26:7 ts/no-foreign-field-access writes CallsMethod.cache from outside CallsMethod; ask CallsMethod to change it
 rules/ts/no-foreign-field-access/reject/static-block-escape.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/static-field-escape.ts:5:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/heritage.ts:12:19 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token

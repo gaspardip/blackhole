@@ -265,14 +265,14 @@ fn decorated_classes_do_not_supply_fields() {
 }
 
 #[test]
-fn loop_head_initializer_does_not_prove_the_receiver() {
+fn loop_head_initializer_is_not_receiver_evidence() {
     let source = include_bytes!("../rules/ts/no-foreign-field-access/accept/for-in-initializer.js");
     let (hits, _) = findings_with_work([("app.js", source.as_slice())]);
     assert_eq!(hits.len(), 0);
 }
 
 #[test]
-fn imports_outside_the_checkout_do_not_prove_fields() {
+fn imports_outside_the_checkout_supply_no_fields() {
     let (hits, _) = findings_with_work([
         (
             "app.mjs",
@@ -293,7 +293,7 @@ fn imports_outside_the_checkout_do_not_prove_fields() {
 }
 
 #[test]
-fn bare_and_package_imports_do_not_prove_fields() {
+fn bare_and_package_imports_supply_no_fields() {
     let files: [(&str, &[u8]); 4] = [
         (
             "app.mts",
