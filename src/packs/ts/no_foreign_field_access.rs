@@ -180,20 +180,17 @@ impl Check<'_, '_, '_, '_> {
         let Some((at, name)) = property else {
             return;
         };
-        match self.foreign_owner(member, &name, frames) {
+        let note: Arc<str> = match self.foreign_owner(member, &name, frames) {
             Ok(Some(owner)) => {
                 let class = &owner.summary().name;
-                let note =
-                    format!("writes {class}.{name} from outside {class}; ask {class} to change it");
-                self.ts.record_string_work(note.len());
-                findings.report(at as usize, Some(&note));
+                format!("writes {class}.{name} from outside {class}; ask {class} to change it")
+                    .into()
             }
-            Ok(None) => {}
-            Err(note) => {
-                self.ts.record_string_work(note.len());
-                findings.report(at as usize, Some(&note));
-            }
-        }
+            Ok(None) => return,
+            Err(note) => note,
+        };
+        self.ts.record_string_work(note.len());
+        findings.report(at as usize, Some(&note));
     }
 }
 
