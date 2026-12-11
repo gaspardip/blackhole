@@ -76,7 +76,7 @@ impl Importer<'_, '_, '_> {
                 || (target != name && matches(target))
                 || (specifier::relative(&name)
                     && written != target
-                    && tree.files.contains(&Path::new("/").join(written.as_ref()))
+                    && tree.contains(&written)
                     && matches(&written))
             {
                 return Ok(Some(target.to_owned()));
@@ -135,7 +135,9 @@ fn crossing(
         let Some(dependency) = repo.dependency(&path)? else {
             continue;
         };
-        let source = &dependency.summary(repo, ts)?.exports;
+        let source = dependency
+            .exports(repo, ts)
+            .map_err(|note| note.to_string())?;
         if source.imports.is_empty() {
             continue;
         }

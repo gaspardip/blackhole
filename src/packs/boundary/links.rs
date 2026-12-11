@@ -21,6 +21,10 @@ impl Links {
         )
     }
 
+    pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.0.keys().map(PathBuf::as_path)
+    }
+
     pub fn follow<'a>(&self, path: &'a Path) -> Result<Cow<'a, Path>, &Path> {
         let mut real = Cow::Borrowed(path);
         let mut hops = 0;

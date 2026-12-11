@@ -1,7 +1,10 @@
 use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
+    packs::{
+        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths, TypeFileId},
+        ts::no_foreign_field_access::ClassSource,
+    },
     verdict::Change,
 };
 use globset::GlobSet;
@@ -16,7 +19,7 @@ use oxc::{
 };
 use std::{
     cell::{Cell, OnceCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io,
     num::NonZeroUsize,
     path::Path,
@@ -116,9 +119,12 @@ pub(crate) fn package_dir(path: &str) -> Option<&Path> {
         .filter(|_| path.file_name().is_some_and(|name| name == "package.json"))
 }
 
+type TypeDependencies = Mutex<HashMap<TypeFileId, Option<Arc<Dependency>>>>;
+
 pub struct RepoCtx<'a, 'source> {
     pub(crate) boundary: Boundary<'a, 'source>,
     dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
+    type_dependencies: TypeDependencies,
 }
 
 impl<'a, 'source> RepoCtx<'a, 'source> {
@@ -130,7 +136,27 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
         Self {
             boundary: Boundary::new(paths, reader, policy),
             dependencies: Mutex::default(),
+            type_dependencies: Mutex::default(),
         }
+    }
+
+    pub(crate) fn type_dependency(
+        &self,
+        id: TypeFileId,
+        ts: &TsCtx<'_>,
+    ) -> Result<Option<Arc<Dependency>>, String> {
+        let mut cached = self
+            .type_dependencies
+            .lock()
+            .map_err(|_| "type dependency cache lock poisoned")?;
+        if let Some(dependency) = cached.get(&id) {
+            return Ok(dependency.clone());
+        }
+        let path = self.boundary.type_file_path(id)?;
+        ts.record_string_work(path.len());
+        let dependency = self.dependency(&path)?;
+        cached.insert(id, dependency.clone());
+        Ok(dependency)
     }
 
     pub(crate) fn dependency(&self, path: &str) -> Result<Option<Arc<Dependency>>, String> {
@@ -174,19 +200,36 @@ impl ModuleSource {
 pub(crate) struct Dependency {
     path: Arc<str>,
     kind: SourceType,
-    summary: OnceLock<Result<DependencySummary, String>>,
+    summary: OnceLock<Result<DependencySummary, Arc<str>>>,
 }
 
-pub(crate) struct DependencySummary {
-    pub exports: ExportSource,
+struct DependencySummary {
+    exports: ExportSource,
+    classes: Arc<ClassSource>,
 }
 
 impl Dependency {
-    pub(crate) fn summary(
+    pub(crate) fn exports(
         &self,
         repo: &RepoCtx<'_, '_>,
         parent: &TsCtx<'_>,
-    ) -> Result<&DependencySummary, String> {
+    ) -> Result<&ExportSource, Arc<str>> {
+        Ok(&self.summary(repo, parent)?.exports)
+    }
+
+    pub(crate) fn classes(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+    ) -> Result<&Arc<ClassSource>, Arc<str>> {
+        Ok(&self.summary(repo, parent)?.classes)
+    }
+
+    fn summary(
+        &self,
+        repo: &RepoCtx<'_, '_>,
+        parent: &TsCtx<'_>,
+    ) -> Result<&DependencySummary, Arc<str>> {
         self.summary
             .get_or_init(|| {
                 let bytes = repo.boundary.read_dependency(&self.path)?;
@@ -194,8 +237,10 @@ impl Dependency {
                     let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
                     DependencySummary {
                         exports: ExportSource::new(ts, module),
+                        classes: Arc::new(ClassSource::new(ts, Arc::clone(&self.path))),
                     }
                 })
+                .map_err(Arc::from)
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -365,6 +410,7 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_explicit_return_types::RULE,
         crate::packs::ts::no_fixed_sleep::RULE,
         crate::packs::ts::no_flake_masking::RULE,
+        crate::packs::ts::no_foreign_field_access::RULE,
         crate::packs::ts::no_known_value_widening::RULE,
         crate::packs::ts::no_non_null_assertion::RULE,
         crate::packs::ts::no_object_parameters::RULE,
@@ -529,6 +575,7 @@ pub(crate) fn parse_dependency<T>(
     kind: SourceType,
     inspect: impl FnOnce(&TsCtx<'_>) -> T,
 ) -> Result<T, String> {
+    parent.record_work(bytes.len());
     let source = Source::new(bytes);
     let arena = Allocator::default();
     let ts = source
@@ -973,6 +1020,29 @@ fn run_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dependency_errors_share_their_message_across_importers() {
+        let reader = Reader::new(|_| Ok(Some(b"export class {".to_vec())));
+        let config = Config::default();
+        let repo = RepoCtx::new(
+            Ok(RepositoryPaths {
+                files: [Path::new("/broken.ts").to_owned()].into(),
+                ..RepositoryPaths::default()
+            }),
+            &reader,
+            config.import_policy(),
+        );
+        let arena = Allocator::default();
+        let kind = SourceType::ts();
+        let first = parse(&arena, "first.ts", "", kind).unwrap();
+        let second = parse(&arena, "second.ts", "", kind).unwrap();
+        let dependency = repo.dependency("broken.ts").unwrap().unwrap();
+        let first_error = dependency.classes(&repo, &first).err().unwrap();
+        let second_error = dependency.classes(&repo, &second).err().unwrap();
+        assert!(first_error.starts_with("broken.ts:"));
+        assert_eq!(first_error.as_ptr(), second_error.as_ptr());
+    }
+
     #[test]
     fn an_unlocated_diagnostic_starts_at_zero() {
         assert_eq!(

@@ -30,6 +30,7 @@ mod importer;
 mod imports;
 mod links;
 mod module_object;
+mod relative_types;
 mod resolver;
 mod specifier;
 mod values;
@@ -44,6 +45,7 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
+pub(crate) use relative_types::{DirectoryId, RelativeImporter, TypeFileId};
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
@@ -100,6 +102,53 @@ impl<'a, 'source> Boundary<'a, 'source> {
             policy,
             graph: std::sync::Mutex::default(),
         }
+    }
+
+    pub(crate) fn relative_type_target(
+        &self,
+        importer: &RelativeImporter<'_>,
+        specifier: &str,
+        record_work: impl Fn(usize),
+    ) -> Result<Option<TypeFileId>, String> {
+        record_work(specifier.len().max(1));
+        if !(specifier.starts_with("./") || specifier.starts_with("../"))
+            || specifier.contains("//")
+            || specifier.contains(|ch: char| {
+                matches!(ch, '%' | '?' | '#' | '\\') || ch.is_control() || ch.is_whitespace()
+            })
+            || importer.climbs_above_root(specifier, &record_work)
+        {
+            return Ok(None);
+        }
+        let index = self
+            .resolution
+            .as_ref()
+            .map_err(Clone::clone)?
+            .tree
+            .type_files();
+        let directory = importer
+            .directory
+            .get_or_init(|| index.importer_directory(importer.path, &record_work));
+        Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
+    }
+
+    pub(crate) fn type_file(&self, directory: DirectoryId, path: &str) -> Option<TypeFileId> {
+        self.resolution
+            .as_ref()
+            .ok()?
+            .tree
+            .type_files()
+            .file(directory, path)
+    }
+
+    pub(crate) fn type_file_path(&self, id: TypeFileId) -> Result<String, String> {
+        Ok(self
+            .resolution
+            .as_ref()
+            .map_err(Clone::clone)?
+            .tree
+            .type_files()
+            .path(id))
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -202,5 +251,79 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         }
         findings.report(import.offset as usize, Some(&note));
         last = Some(import.offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Boundary, Path, Reader, RelativeImporter, RepositoryPaths, TypeFileId};
+    use crate::config::Config;
+
+    fn relative_type_targets<const N: usize>(specifiers: [&str; N]) -> [Option<TypeFileId>; N] {
+        let reader = Reader::new(|_| Ok(None));
+        let config = Config::default();
+        let boundary = Boundary::new(
+            Ok(RepositoryPaths {
+                files: specifiers
+                    .iter()
+                    .map(|specifier| Path::new("/").join(&specifier[2..]))
+                    .collect(),
+                ..RepositoryPaths::default()
+            }),
+            &reader,
+            config.import_policy(),
+        );
+        let importer = RelativeImporter::new("app.ts");
+        specifiers.map(|specifier| {
+            boundary
+                .relative_type_target(&importer, specifier, |_| {})
+                .unwrap()
+        })
+    }
+
+    #[test]
+    fn no_foreign_field_access_ignores_url_special_specifiers() {
+        assert_eq!(
+            relative_type_targets(["./%6Dodel.mjs", "./mo?del.mjs", "./mo#del.mjs"]),
+            [None, None, None],
+        );
+    }
+
+    #[test]
+    fn no_foreign_field_access_rejects_unknown_specifiers_before_a_failed_inventory() {
+        let reader = Reader::new(|_| Ok(None));
+        let config = Config::default();
+        let boundary = Boundary::new(
+            Err(std::io::ErrorKind::PermissionDenied.into()),
+            &reader,
+            config.import_policy(),
+        );
+        let target = |importer, specifier| {
+            boundary.relative_type_target(&RelativeImporter::new(importer), specifier, |_| {})
+        };
+        assert_eq!(target("app.ts", "./dir//model.ts"), Ok(None));
+        assert_eq!(target("app.ts", "../model.ts"), Ok(None));
+        assert_eq!(target("app/use.ts", "./../../model.ts"), Ok(None));
+        assert_eq!(target("app/use.ts", "./sub/../../../model.ts"), Ok(None));
+        assert_eq!(
+            target("app/use.ts", "../model.ts"),
+            Err("permission denied".to_owned())
+        );
+    }
+
+    #[test]
+    fn no_foreign_field_access_ignores_node_rewritten_specifiers() {
+        assert_eq!(
+            relative_type_targets([
+                "./dir\\model.mjs",
+                "./dir//model.mjs",
+                "./mo\u{1}del.mjs",
+                "./mo del.mjs",
+                "./mo\u{3000}del.mjs",
+                "./mo\tdel.mjs",
+                "./mo\ndel.mjs",
+            ]),
+            [None; 7],
+        );
     }
 }

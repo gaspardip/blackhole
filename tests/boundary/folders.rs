@@ -1603,6 +1603,34 @@ fn bare_type_query_does_not_resolve_the_trimmed_package_subpath() {
 }
 
 #[test]
+fn type_packages_resolve_through_linked_module_and_scope_directories() {
+    let out = judge(
+        &[
+            ("blackhole.toml", FOLDERS),
+            (
+                "ui/deep/app.mts",
+                "import type {Model} from '@scope/first';\nimport type {Model as Second} from '@scope/second';",
+            ),
+            ("db/packages/first/index.d.ts", "export interface Model {}"),
+            ("db/packages/second/index.d.ts", "export interface Model {}"),
+            ("vendor/.keep", ""),
+        ],
+        &[
+            ("ui/node_modules", "../vendor"),
+            ("vendor/@scope", "../db/packages"),
+        ],
+        0,
+    );
+    assert_eq!(
+        lines_for(&out, "ui/deep/app.mts:"),
+        [
+            "ui/deep/app.mts:1:26 boundary/folder-imports [advisory] db/packages/first/index.d.ts",
+            "ui/deep/app.mts:2:36 boundary/folder-imports [advisory] db/packages/second/index.d.ts",
+        ]
+    );
+}
+
+#[test]
 fn type_package_deep_javascript_fallback_stays_within_read_budget() {
     let mut dir = "ui".to_owned();
     let mut manifests = vec!["node_modules/demo/package.json".to_owned()];
