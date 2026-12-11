@@ -1,4 +1,5 @@
 use super::resolver::{TYPE_ALIASES, TYPE_EXTENSIONS};
+use crate::engine::source_type;
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Clone, Copy)]
@@ -84,17 +85,21 @@ impl TypeFiles {
         directory
     }
 
-    pub(super) fn importer_directory(&self, importer: &str) -> Option<DirectoryId> {
+    pub(super) fn importer_directory(
+        &self,
+        importer: &str,
+        record_work: impl Fn(usize),
+    ) -> Option<DirectoryId> {
         let directory = importer.rsplit_once('/').map_or("", |(dir, _)| dir);
         directory
             .split_terminator('/')
+            .inspect(|_| record_work(1))
             .try_fold(ROOT, |parent, name| {
                 self.directories[parent.0].children.get(name).copied()
             })
     }
 
-    pub(super) fn file(&self, path: &str) -> Option<TypeFileId> {
-        let directory = self.importer_directory(path)?;
+    pub(super) fn file(&self, directory: DirectoryId, path: &str) -> Option<TypeFileId> {
         let name = path.rsplit('/').next()?;
         self.directories[directory.0].entries.get(name)?.file()
     }
@@ -179,6 +184,7 @@ impl TypeFiles {
             return probe(directory, stem, aliases);
         }
         literal
+            .filter(|_| source_type(name).is_some())
             .or_else(|| probe(directory, name, TYPE_EXTENSIONS))
             .or_else(|| {
                 record_work(1);
@@ -215,11 +221,13 @@ mod tests {
             .map(Path::new),
             std::iter::empty(),
         );
-        let directory = index.importer_directory("app/nested/use.ts").unwrap();
+        let directory = index
+            .importer_directory("app/nested/use.ts", |_| {})
+            .unwrap();
         for (specifier, expected) in [
             (".././model.mjs", Some("app/model.d.mts")),
             ("./sub//../model.mjs", None),
-            ("../module", Some("app/module")),
+            ("../module", Some("app/module.ts")),
             ("../group", Some("app/group.ts")),
             ("../group/", Some("app/group/index.d.ts")),
             ("../group/./", Some("app/group/index.d.ts")),
@@ -276,7 +284,7 @@ mod tests {
             &reader,
         );
         let index = tree.type_files();
-        let directory = index.importer_directory("app/use.ts").unwrap();
+        let directory = index.importer_directory("app/use.ts", |_| {}).unwrap();
         assert_eq!(
             [
                 "./model.mjs",

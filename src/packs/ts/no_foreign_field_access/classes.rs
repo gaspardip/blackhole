@@ -3,7 +3,7 @@ use crate::{
     engine::{RepoCtx, TsCtx},
     packs::{
         boundary::TypeFileId,
-        ts::values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
+        ts::values::{inner, is_written, symbol},
     },
 };
 use oxc::{
@@ -14,7 +14,7 @@ use oxc::{
             MethodDefinitionKind, ModuleExportName, PropertyDefinitionType, PropertyKey, Statement,
         },
     },
-    syntax::{node::NodeId, symbol::SymbolId},
+    syntax::symbol::SymbolId,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -26,7 +26,6 @@ use std::{
 struct Members {
     fields: HashSet<String>,
     accessors: HashSet<String>,
-    unresolved_accessor: bool,
 }
 
 pub(super) struct ClassSummary {
@@ -91,7 +90,9 @@ impl ClassSummary {
             let key = match key {
                 PropertyKey::PrivateIdentifier(_) => continue,
                 PropertyKey::StaticIdentifier(id) if !computed => Some(SlotKey::Identifier(id)),
-                key => key.as_expression().map(SlotKey::Expression),
+                key => key
+                    .as_expression()
+                    .map(|expr| SlotKey::Expression(inner(ts, expr))),
             };
             if let Some((_, name)) = key.and_then(SlotKey::read) {
                 let names = if is_accessor {
@@ -100,8 +101,6 @@ impl ClassSummary {
                     &mut side.fields
                 };
                 names.insert(name.into_owned());
-            } else if is_accessor {
-                side.unresolved_accessor = true;
             }
         }
         Self {
@@ -125,10 +124,7 @@ impl ClassSummary {
         } else {
             &self.instance
         };
-        !self.decorated
-            && side.fields.contains(name)
-            && !side.accessors.contains(name)
-            && !side.unresolved_accessor
+        !self.decorated && side.fields.contains(name) && !side.accessors.contains(name)
     }
 }
 
@@ -154,20 +150,19 @@ impl ClassSource {
                 }
             }
         }
-        let exported_class = |binding: SymbolId, at: NodeId| {
-            if blocks_identifier_resolution(ts, at) || is_written(ts, binding) {
+        let exported_class = |binding: SymbolId| {
+            if is_written(ts, binding) {
                 return None;
             }
             declared.get(&binding).copied()
         };
-        let exported_reference =
-            |id: &IdentifierReference<'_>| exported_class(symbol(ts, id)?, id.node_id.get());
+        let exported_reference = |id: &IdentifierReference<'_>| exported_class(symbol(ts, id)?);
         let mut exports = HashMap::new();
         for statement in ts.counted(ts.program.body.iter()) {
             match statement {
                 Statement::ExportDeclaration(export) => {
                     if let Some(id) = export.declaration.id()
-                        && let Some(class) = exported_class(id.symbol_id(), id.node_id.get())
+                        && let Some(class) = exported_class(id.symbol_id())
                     {
                         exports.insert(id.name.to_string(), class);
                     }
@@ -184,7 +179,7 @@ impl ClassSource {
                 Statement::ExportDefaultDeclaration(export) => {
                     let class = match &export.declaration {
                         ExportDefaultDeclarationKind::ClassDeclaration(class) => match &class.id {
-                            Some(id) => exported_class(id.symbol_id(), id.node_id.get()),
+                            Some(id) => exported_class(id.symbol_id()),
                             None => Some(class.span.start),
                         },
                         ExportDefaultDeclarationKind::Identifier(id) => exported_reference(id),
@@ -285,15 +280,8 @@ impl RepoCtx<'_, '_> {
 
 pub(super) fn unwritten_identifier(ts: &TsCtx<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
     if let Expression::Identifier(id) = inner(ts, expr) {
-        runtime_symbol(ts, id).filter(|&binding| !is_written(ts, binding))
+        symbol(ts, id).filter(|&binding| !is_written(ts, binding))
     } else {
         None
     }
-}
-
-pub(super) fn runtime_symbol(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Option<SymbolId> {
-    if blocks_identifier_resolution(ts, id.node_id.get()) {
-        return None;
-    }
-    symbol(ts, id)
 }

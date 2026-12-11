@@ -238,15 +238,21 @@ fn export_aliases_resolve_each_merged_symbol_once() {
             writeln!(aliases, "export {{ Model as Alias{n} }}").unwrap();
             aliases
         });
-        let source = format!(
-            "{merges}export class Model {{ value = 0 }}\n{aliases}const item = new Model()\nitem.value = 1\n"
+        let source = format!("{merges}class Model {{ value = 0 }}\n{aliases}");
+        let importer = format!(
+            "import {{ Alias{} as Model }} from './model'\n{INSTANCE}{WRITE}",
+            size - 1
         );
         let (hits, work) = run_with_work(
             std::slice::from_ref(rule),
             &Config::default(),
-            [("model.ts", source.as_bytes())],
+            [
+                ("model.ts", source.as_bytes()),
+                ("app.ts", importer.as_bytes()),
+            ],
         );
         assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "app.ts");
         work
     };
     let small = measure(128);
@@ -358,4 +364,94 @@ fn directory_package_manifests_make_index_fallback_unknown() {
         ),
     ];
     assert_eq!(measure_files(files).0, 0);
+}
+
+#[test]
+fn unrelated_eval_text_preserves_declared_receiver_evidence() {
+    assert_eq!(
+        measure(&format!(
+            "{MODEL}{INSTANCE}export const label = \"eval\"\n{WRITE}"
+        ))
+        .0,
+        1
+    );
+}
+
+#[test]
+fn wrapped_class_field_keys_name_a_slot() {
+    assert_eq!(
+        measure(&format!(
+            "class Model {{ [(<string>('value' satisfies string) as string)!] = 0 }}\n{INSTANCE}{WRITE}"
+        )).0,
+        1
+    );
+}
+
+#[test]
+fn only_accessors_for_the_written_slot_exclude_it() {
+    for (key, expected) in [("[('other')]", 1), ("[key]", 1), ("[('value')]", 0)] {
+        let source = format!(
+            "declare const key: string\nclass Model {{ value = 0; get {key}() {{ return 0 }} }}\n{INSTANCE}{WRITE}"
+        );
+        assert_eq!(measure(&source).0, expected, "{key}");
+    }
+}
+
+#[test]
+fn computed_class_keys_use_the_enclosing_function_receiver() {
+    let source = format!(
+        "{MODEL}function f(this: Model) {{
+            class Other extends Model {{
+                [this.value++]() {{}}
+                [this.value++] = 0
+                accessor [this.value++] = 0
+                field = this.value++
+            }}
+        }}"
+    );
+    let (hits, _) = findings_with_work([("app.ts", source.as_bytes())]);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [4, 5, 6]
+    );
+}
+
+#[test]
+fn extensionless_files_do_not_supply_or_shadow_class_evidence() {
+    let importer = b"import { Model } from './model'; const item = new Model(); item.value = 1";
+    let model = b"export class Model { value = 0 }";
+    let files = [
+        ("app.ts", importer.as_slice()),
+        ("model", model.as_slice()),
+        ("model.ts", model.as_slice()),
+    ];
+    assert_eq!(measure_files(files).0, 1);
+    assert_eq!(measure_files(files[..2].iter().copied()).0, 0);
+}
+
+#[test]
+fn exempt_writes_stay_silent_when_sibling_heritage_shares_a_cached_error() {
+    let mut source = format!(
+        "import {{ Broken }} from './broken'\n{MODEL}{INSTANCE}class Exempt extends Model {{ edit() {{"
+    );
+    for index in 0..64 {
+        writeln!(
+            source,
+            "class C{index} extends Broken {{ write() {{ {WRITE} }} }}"
+        )
+        .unwrap();
+    }
+    source.push_str("} }\nclass Foreign extends Broken { write() { item.value = 2 } }");
+    let (hits, _) = findings_with_work([
+        ("app.ts", source.as_bytes()),
+        ("broken.d.ts", b"export declare class Broken {".as_slice()),
+    ]);
+    assert_eq!(hits.iter().filter(|hit| hit.path == "app.ts").count(), 1);
+    assert!(hits.iter().any(|hit| {
+        hit.path == "app.ts"
+            && hit
+                .note
+                .as_ref()
+                .is_some_and(|note| note.contains("broken.d.ts"))
+    }));
 }

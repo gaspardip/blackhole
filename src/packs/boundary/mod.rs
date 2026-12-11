@@ -126,12 +126,18 @@ impl<'a, 'source> Boundary<'a, 'source> {
             .map_err(Clone::clone)?
             .tree
             .type_files();
-        let directory = importer_directory.get_or_init(|| index.importer_directory(importer));
+        let directory =
+            importer_directory.get_or_init(|| index.importer_directory(importer, &record_work));
         Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
     }
 
-    pub(crate) fn type_file(&self, path: &str) -> Option<TypeFileId> {
-        self.resolution.as_ref().ok()?.tree.type_files().file(path)
+    pub(crate) fn type_file(&self, directory: DirectoryId, path: &str) -> Option<TypeFileId> {
+        self.resolution
+            .as_ref()
+            .ok()?
+            .tree
+            .type_files()
+            .file(directory, path)
     }
 
     pub(crate) fn type_file_path(&self, id: TypeFileId) -> Result<String, String> {

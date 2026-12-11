@@ -2,14 +2,10 @@ mod bindings;
 mod classes;
 mod frames;
 
-use self::{
-    bindings::instance_candidates,
-    classes::{ClassAt, runtime_symbol},
-    frames::Frames,
-};
+use self::{bindings::instance_candidates, classes::ClassAt, frames::Frames};
 use super::{
     double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
-    values::{Imported, import_binding, inner, is_written, unwrap_chain},
+    values::{Imported, import_binding, inner, is_written, symbol, unwrap_chain},
 };
 use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
 use crate::packs::boundary::{DirectoryId, TypeFileId};
@@ -49,11 +45,11 @@ struct Check<'check, 'ast, 'tree, 'source> {
     import_directory: OnceCell<Option<DirectoryId>>,
     local_file: OnceCell<Option<TypeFileId>>,
     import_targets: RefCell<HashMap<TypeFileId, ImportedSource>>,
-    classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
+    classes: RefCell<HashMap<SymbolId, ClassResolution>>,
 }
 
 impl Check<'_, '_, '_, '_> {
-    fn resolve(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
+    fn resolve(&self, binding: SymbolId) -> ClassResolution {
         if let Some(class) = self.classes.borrow().get(&binding) {
             return class.clone();
         }
@@ -67,7 +63,7 @@ impl Check<'_, '_, '_, '_> {
             .get_or_init(|| Arc::new(ClassSource::new(self.ts, Arc::from(self.ts.path))))
     }
 
-    fn lookup(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
+    fn lookup(&self, binding: SymbolId) -> ClassResolution {
         let ts = self.ts;
         let source = self.local_source();
         if let Some(class) = source.declared(binding) {
@@ -103,16 +99,20 @@ impl Check<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        let local_file = self
-            .local_file
-            .get_or_init(|| repo.boundary.type_file(self.ts.path));
+        let local_file = self.local_file.get_or_init(|| {
+            self.import_directory
+                .get()
+                .copied()
+                .flatten()
+                .and_then(|directory| repo.boundary.type_file(directory, self.ts.path))
+        });
         if *local_file == Some(target) {
             return Ok(Some(Arc::clone(self.local_source())));
         }
         self.import_targets
             .borrow_mut()
             .entry(target)
-            .or_insert_with(|| repo.class_source(self.ts, target))
+            .or_insert_with(|| repo.class_source(self.ts, target).map_err(Arc::from))
             .clone()
     }
 
@@ -133,7 +133,7 @@ impl Check<'_, '_, '_, '_> {
     fn receiver(&mut self, member: &MemberExpression<'_>, frames: &Frames<'_>) -> Receiver {
         match inner(self.ts, member.object()) {
             Expression::Identifier(id) => {
-                let Some(binding) = runtime_symbol(self.ts, id) else {
+                let Some(binding) = symbol(self.ts, id) else {
                     return Ok(None);
                 };
                 if let Some(receiver) = self.receivers.get(&binding) {
@@ -153,7 +153,7 @@ impl Check<'_, '_, '_, '_> {
         member: &MemberExpression<'_>,
         name: &str,
         frames: &mut Frames<'_>,
-    ) -> Result<Option<ClassAt>, String> {
+    ) -> ClassResolution {
         let Some((owner, is_static)) = self.receiver(member, frames)? else {
             return Ok(None);
         };
@@ -197,7 +197,8 @@ impl Check<'_, '_, '_, '_> {
     }
 }
 
-type ImportedSource = Result<Option<Arc<ClassSource>>, String>;
+type ClassResolution = Result<Option<ClassAt>, Arc<str>>;
+type ImportedSource = Result<Option<Arc<ClassSource>>, Arc<str>>;
 
 fn class_import<'a>(
     ts: &TsCtx<'a>,
@@ -212,7 +213,7 @@ fn class_import<'a>(
     Some((import, export))
 }
 
-type Receiver = Result<Option<(ClassAt, bool)>, String>;
+type Receiver = Result<Option<(ClassAt, bool)>, Arc<str>>;
 
 enum SlotKey<'key, 'ast> {
     Identifier(&'key IdentifierName<'ast>),
@@ -401,7 +402,7 @@ mod tests {
         let (deep_hits, deep_work) = measure(256);
         assert_eq!((shallow_hits, deep_hits), (imports, imports));
         eprintln!("depth 1: {shallow_work} work, depth 256: {deep_work} work");
-        assert_eq!(deep_work - shallow_work, 255 * "nested/".len() as u64);
+        assert_eq!(deep_work - shallow_work, 255 * (2 + "nested/".len() as u64));
     }
 
     #[test]
