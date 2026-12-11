@@ -1,12 +1,54 @@
 use super::resolver::{TYPE_ALIASES, TYPE_EXTENSIONS};
 use crate::engine::source_type;
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{cell::OnceCell, collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Clone, Copy)]
 pub(crate) struct DirectoryId(usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TypeFileId(usize);
+
+pub(crate) struct RelativeImporter<'a> {
+    pub(super) path: &'a str,
+    depth: OnceCell<usize>,
+    pub(super) directory: OnceCell<Option<DirectoryId>>,
+}
+
+impl<'a> RelativeImporter<'a> {
+    pub(crate) fn new(path: &'a str) -> Self {
+        Self {
+            path,
+            depth: OnceCell::new(),
+            directory: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn path(&self) -> &'a str {
+        self.path
+    }
+
+    pub(crate) fn directory(&self) -> Option<DirectoryId> {
+        self.directory.get().copied().flatten()
+    }
+
+    pub(super) fn climbs_above_root(&self, specifier: &str, record_work: impl Fn(usize)) -> bool {
+        let mut depth = *self.depth.get_or_init(|| {
+            record_work(self.path.len());
+            self.path.matches('/').count()
+        });
+        for name in specifier.split('/') {
+            match name {
+                "" | "." => {}
+                ".." => match depth.checked_sub(1) {
+                    Some(parent) => depth = parent,
+                    None => return true,
+                },
+                _ => depth += 1,
+            }
+        }
+        false
+    }
+}
 
 #[derive(Default)]
 struct Directory {

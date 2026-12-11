@@ -8,7 +8,7 @@ use super::{
     values::{Imported, import_binding, inner, symbol, unwrap_chain},
 };
 use crate::engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx};
-use crate::packs::boundary::{DirectoryId, TypeFileId};
+use crate::packs::boundary::{RelativeImporter, TypeFileId};
 pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
@@ -42,7 +42,7 @@ struct Check<'check, 'ast, 'tree, 'source> {
     local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
     imports: RefCell<HashMap<NodeId, ImportedSource>>,
-    import_directory: OnceCell<Option<DirectoryId>>,
+    importer: RelativeImporter<'ast>,
     local_file: OnceCell<Option<TypeFileId>>,
     import_targets: RefCell<HashMap<TypeFileId, ImportedSource>>,
     classes: RefCell<HashMap<SymbolId, ClassResolution>>,
@@ -91,23 +91,18 @@ impl Check<'_, '_, '_, '_> {
 
     fn load_import(&self, specifier: &str) -> ImportedSource {
         let repo = self.repo;
-        let Some(target) = repo.boundary.relative_type_target(
-            self.ts.path,
-            specifier,
-            &self.import_directory,
-            |steps| {
-                self.ts.record_work(steps);
-            },
-        )?
+        let Some(target) =
+            repo.boundary
+                .relative_type_target(&self.importer, specifier, |steps| {
+                    self.ts.record_work(steps);
+                })?
         else {
             return Ok(None);
         };
         let local_file = self.local_file.get_or_init(|| {
-            self.import_directory
-                .get()
-                .copied()
-                .flatten()
-                .and_then(|directory| repo.boundary.type_file(directory, self.ts.path))
+            self.importer
+                .directory()
+                .and_then(|directory| repo.boundary.type_file(directory, self.importer.path()))
         });
         if *local_file == Some(target) {
             return Ok(Some(Arc::clone(self.local_source())));
@@ -268,7 +263,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         receivers: HashMap::new(),
         classes: RefCell::default(),
         imports: RefCell::default(),
-        import_directory: OnceCell::new(),
+        importer: RelativeImporter::new(ts.path),
         import_targets: RefCell::default(),
         local_file: OnceCell::new(),
     };
@@ -406,7 +401,11 @@ mod tests {
         assert_eq!((shallow_hits, deep_hits), (imports, imports));
         eprintln!("depth 1: {shallow_work} work, depth 256: {deep_work} work");
         let target_and_both_apps = 3 * "nested/".len() as u64;
-        assert_eq!(deep_work - shallow_work, 255 * (2 + target_and_both_apps));
+        let both_importer_depths = 2 * "nested/".len() as u64;
+        assert_eq!(
+            deep_work - shallow_work,
+            255 * (2 + target_and_both_apps + both_importer_depths)
+        );
     }
 
     #[test]

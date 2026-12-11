@@ -569,6 +569,24 @@ fn judged_path_bytes_count_as_work() {
 }
 
 #[test]
+fn importer_path_work_is_charged_once_per_file() {
+    let measure_importer = |depth: usize, imports: usize| {
+        let path = format!("{}app.ts", "directory/".repeat(depth));
+        let mut source = String::new();
+        for index in 0..imports {
+            writeln!(
+                source,
+                "import {{ Model as M{index} }} from './model{index}'; M{index}.value = 1;"
+            )
+            .unwrap();
+        }
+        measure_files([(path.as_str(), source.as_bytes())]).1
+    };
+    let path_cost = |imports| measure_importer(256, imports) - measure_importer(1, imports);
+    assert_eq!(path_cost(64), path_cost(1));
+}
+
+#[test]
 fn failed_dependency_parse_bytes_count_as_work() {
     let measure_dependency = |length: usize| {
         let comment = "x".repeat(length);

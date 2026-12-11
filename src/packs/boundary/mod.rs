@@ -45,12 +45,11 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
-pub(crate) use relative_types::{DirectoryId, TypeFileId};
+pub(crate) use relative_types::{DirectoryId, RelativeImporter, TypeFileId};
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
 use std::{
-    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
@@ -107,9 +106,8 @@ impl<'a, 'source> Boundary<'a, 'source> {
 
     pub(crate) fn relative_type_target(
         &self,
-        importer: &str,
+        importer: &RelativeImporter<'_>,
         specifier: &str,
-        importer_directory: &OnceCell<Option<DirectoryId>>,
         record_work: impl Fn(usize),
     ) -> Result<Option<TypeFileId>, String> {
         record_work(specifier.len().max(1));
@@ -118,7 +116,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
             || specifier.contains(|ch: char| {
                 matches!(ch, '%' | '?' | '#' | '\\') || ch.is_control() || ch.is_whitespace()
             })
-            || climbs_above_root(importer, specifier)
+            || importer.climbs_above_root(specifier, &record_work)
         {
             return Ok(None);
         }
@@ -128,8 +126,9 @@ impl<'a, 'source> Boundary<'a, 'source> {
             .map_err(Clone::clone)?
             .tree
             .type_files();
-        let directory =
-            importer_directory.get_or_init(|| index.importer_directory(importer, &record_work));
+        let directory = importer
+            .directory
+            .get_or_init(|| index.importer_directory(importer.path, &record_work));
         Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
     }
 
@@ -255,24 +254,9 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     }
 }
 
-fn climbs_above_root(importer: &str, specifier: &str) -> bool {
-    let mut depth = importer.matches('/').count();
-    for name in specifier.split('/') {
-        match name {
-            "" | "." => {}
-            ".." => match depth.checked_sub(1) {
-                Some(parent) => depth = parent,
-                None => return true,
-            },
-            _ => depth += 1,
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths, TypeFileId};
+    use super::{Boundary, Path, Reader, RelativeImporter, RepositoryPaths, TypeFileId};
     use crate::config::Config;
 
     fn relative_type_targets<const N: usize>(specifiers: [&str; N]) -> [Option<TypeFileId>; N] {
@@ -289,10 +273,10 @@ mod tests {
             &reader,
             config.import_policy(),
         );
-        let directory = OnceCell::new();
+        let importer = RelativeImporter::new("app.ts");
         specifiers.map(|specifier| {
             boundary
-                .relative_type_target("app.ts", specifier, &directory, |_| {})
+                .relative_type_target(&importer, specifier, |_| {})
                 .unwrap()
         })
     }
@@ -315,7 +299,7 @@ mod tests {
             config.import_policy(),
         );
         let target = |importer, specifier| {
-            boundary.relative_type_target(importer, specifier, &OnceCell::new(), |_| {})
+            boundary.relative_type_target(&RelativeImporter::new(importer), specifier, |_| {})
         };
         assert_eq!(target("app.ts", "./dir//model.ts"), Ok(None));
         assert_eq!(target("app.ts", "../model.ts"), Ok(None));
