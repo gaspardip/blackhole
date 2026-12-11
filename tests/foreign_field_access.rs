@@ -353,34 +353,27 @@ fn directory_package_manifests_make_index_fallback_unknown() {
     let files: [(&str, &[u8]); 5] = [
         (
             "app.ts",
-            include_bytes!(
-                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/app.ts"
-            ),
+            b"import { Model } from './model'
+import { Model as DirectoryModel } from './model/'
+const model = new Model()
+const directoryModel = new DirectoryModel()
+model.value = 1
+directoryModel.value = 1
+",
         ),
         (
             "model/package.json",
-            include_bytes!(
-                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/package.json"
-            ),
+            br#"{"main":"actual.js","types":"actual.ts"}"#,
         ),
         (
             "model/actual.ts",
-            include_bytes!(
-                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/actual.ts"
-            ),
+            b"export class Model { set value(next: number) { console.info(next) } }",
         ),
         (
             "model/actual.js",
-            include_bytes!(
-                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/actual.js"
-            ),
+            b"export class Model { set value(next) { console.info(next) } }",
         ),
-        (
-            "model/index.ts",
-            include_bytes!(
-                "../rules/ts/no-foreign-field-access/accept/directory-package-manifest/tree/model/index.ts"
-            ),
-        ),
+        ("model/index.ts", b"export class Model { value = 0 }"),
     ];
     assert_eq!(measure_files(files).0, 0);
 }
