@@ -118,6 +118,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
             || specifier.contains(|ch: char| {
                 matches!(ch, '%' | '?' | '#' | '\\') || ch.is_control() || ch.is_whitespace()
             })
+            || climbs_above_root(importer, specifier)
         {
             return Ok(None);
         }
@@ -254,6 +255,21 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     }
 }
 
+fn climbs_above_root(importer: &str, specifier: &str) -> bool {
+    let mut depth = importer.matches('/').count();
+    for name in specifier.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => match depth.checked_sub(1) {
+                Some(parent) => depth = parent,
+                None => return true,
+            },
+            _ => depth += 1,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Boundary, OnceCell, Path, Reader, RepositoryPaths, TypeFileId};
@@ -284,13 +300,13 @@ mod tests {
     #[test]
     fn no_foreign_field_access_ignores_url_special_specifiers() {
         assert_eq!(
-            relative_type_targets(["./%6Dodel.mjs", "./model.mjs?v=1", "./model.mjs#model"]),
+            relative_type_targets(["./%6Dodel.mjs", "./mo?del.mjs", "./mo#del.mjs"]),
             [None, None, None],
         );
     }
 
     #[test]
-    fn no_foreign_field_access_rejects_double_slash_before_a_failed_inventory() {
+    fn no_foreign_field_access_rejects_unknown_specifiers_before_a_failed_inventory() {
         let reader = Reader::new(|_| Ok(None));
         let config = Config::default();
         let boundary = Boundary::new(
@@ -298,9 +314,16 @@ mod tests {
             &reader,
             config.import_policy(),
         );
+        let target = |importer, specifier| {
+            boundary.relative_type_target(importer, specifier, &OnceCell::new(), |_| {})
+        };
+        assert_eq!(target("app.ts", "./dir//model.ts"), Ok(None));
+        assert_eq!(target("app.ts", "../model.ts"), Ok(None));
+        assert_eq!(target("app/use.ts", "./../../model.ts"), Ok(None));
+        assert_eq!(target("app/use.ts", "./sub/../../../model.ts"), Ok(None));
         assert_eq!(
-            boundary.relative_type_target("app.ts", "./dir//model.ts", &OnceCell::new(), |_| {}),
-            Ok(None),
+            target("app/use.ts", "../model.ts"),
+            Err("permission denied".to_owned())
         );
     }
 
@@ -310,11 +333,13 @@ mod tests {
             relative_type_targets([
                 "./dir\\model.mjs",
                 "./dir//model.mjs",
+                "./mo\u{1}del.mjs",
+                "./mo del.mjs",
+                "./mo\u{3000}del.mjs",
                 "./mo\tdel.mjs",
                 "./mo\ndel.mjs",
-                "./model.mjs "
             ]),
-            [None, None, None, None, None],
+            [None; 7],
         );
     }
 }

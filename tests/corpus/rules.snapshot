@@ -725,6 +725,7 @@ rules/ts/no-foreign-field-access/reject/initializer-before-annotation.ts:4:6 ts/
 rules/ts/no-foreign-field-access/reject/initializer-options-escape.ts:10:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/instance-accessor-escape.ts:7:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/instance-field-escape.ts:6:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/instantiated-class-receiver.ts:2:18 ts/no-foreign-field-access writes Model.count from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:3:14 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:4:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:5:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
