@@ -575,6 +575,7 @@ pub(crate) fn parse_dependency<T>(
     kind: SourceType,
     inspect: impl FnOnce(&TsCtx<'_>) -> T,
 ) -> Result<T, String> {
+    parent.record_work(bytes.len());
     let source = Source::new(bytes);
     let arena = Allocator::default();
     let ts = source

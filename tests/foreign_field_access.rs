@@ -474,3 +474,56 @@ fn exempt_writes_stay_silent_when_sibling_heritage_shares_a_cached_error() {
                 .is_some_and(|note| note.contains("broken.d.ts"))
     }));
 }
+
+#[test]
+fn array_assignment_holes_count_as_work() {
+    let measure_holes = |holes: usize| {
+        let commas = ",".repeat(holes);
+        measure(&format!("{MODEL}{INSTANCE};[{commas}item.value] = [];"))
+    };
+    let (small_hits, small_work) = measure_holes(1);
+    let (large_hits, large_work) = measure_holes(262_144);
+    assert_eq!((small_hits, large_hits), (1, 1));
+    assert!(
+        large_work >= small_work + 262_143,
+        "{small_work} -> {large_work}"
+    );
+}
+
+#[test]
+fn absent_bracket_keys_count_as_work() {
+    let measure_key = |length: usize| {
+        let key = "x".repeat(length);
+        measure(&format!("{MODEL}{INSTANCE}item['{key}'] = 1;"))
+    };
+    let (small_hits, small_work) = measure_key(1);
+    let (large_hits, large_work) = measure_key(1_048_576);
+    assert_eq!((small_hits, large_hits), (0, 0));
+    assert!(
+        large_work >= small_work + 1_048_575,
+        "{small_work} -> {large_work}"
+    );
+}
+
+#[test]
+fn failed_dependency_parse_bytes_count_as_work() {
+    let measure_dependency = |length: usize| {
+        let comment = "x".repeat(length);
+        let model = format!("/*{comment}*/ export declare class Model {{");
+        measure_files([
+            (
+                "app.ts",
+                b"import { Model } from './model'; const item = new Model(); item.value = 1;"
+                    .as_slice(),
+            ),
+            ("model.d.ts", model.as_bytes()),
+        ])
+    };
+    let (small_hits, small_work) = measure_dependency(1);
+    let (large_hits, large_work) = measure_dependency(1_048_576);
+    assert_eq!((small_hits, large_hits), (1, 1));
+    assert!(
+        large_work >= small_work + 1_048_575,
+        "{small_work} -> {large_work}"
+    );
+}

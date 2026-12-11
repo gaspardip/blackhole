@@ -689,6 +689,7 @@ rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:83 ts/no-flak
 rules/ts/no-foreign-field-access/reject/annotated-structural-alias.ts:4:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/annotation-after-unknown-constructor.ts:4:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/bigint-accessor.js:7:6 ts/no-foreign-field-access writes Model.1 from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/canceled-import-segment/tree/app.mts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/constructor-array-escape.ts:13:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/constructor-assigns-this.ts:9:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/constructor-defines-setter.ts:8:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it

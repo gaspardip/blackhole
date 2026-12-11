@@ -125,25 +125,36 @@ impl TypeFiles {
             return None;
         }
         let directory_only = matches!(specifier.rsplit('/').next(), Some("" | "." | ".."));
-        let mut components = specifier
-            .split('/')
-            .inspect(|_| record_work(1))
-            .filter(|part| !matches!(*part, "" | "."))
-            .peekable();
-        while let Some(name) = components.next() {
-            let current = &self.directories[directory.0];
-            if name == ".." {
-                directory = current.parent.as_ref()?.0;
-            } else if directory_only || components.peek().is_some() {
-                if matches!(current.entries.get(name), Some(Entry::Link)) {
-                    return None;
+        let mut components = Vec::new();
+        for name in specifier.split('/') {
+            record_work(1);
+            match name {
+                "" | "." => {}
+                ".." => {
+                    if components.pop().is_none() {
+                        directory = self.directories[directory.0].parent.as_ref()?.0;
+                    }
                 }
-                directory = *current.children.get(name)?;
-            } else {
-                return self.probe_target(directory, name, &record_work)?.file();
+                _ => components.push(name),
             }
         }
-        self.index(directory, &record_work)?.file()
+        let file = if directory_only {
+            None
+        } else {
+            components.pop()
+        };
+        for name in components {
+            record_work(1);
+            let current = &self.directories[directory.0];
+            if matches!(current.entries.get(name), Some(Entry::Link)) {
+                return None;
+            }
+            directory = *current.children.get(name)?;
+        }
+        match file {
+            Some(name) => self.probe_target(directory, name, &record_work)?.file(),
+            None => self.index(directory, &record_work)?.file(),
+        }
     }
 
     fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&Entry> {
@@ -236,7 +247,8 @@ mod tests {
             ("./", Some("app/nested/index.ts")),
             ("../nested/.", Some("app/nested/index.ts")),
             ("./..", None),
-            ("../missing/../model.mjs", None),
+            ("../missing/../model.mjs", Some("app/model.d.mts")),
+            ("../missing/../../app/model.mjs", Some("app/model.d.mts")),
             ("../../../app/model.mjs", None),
         ] {
             assert_eq!(
@@ -291,14 +303,18 @@ mod tests {
                 "./other.mjs",
                 "./module",
                 "./group",
-                "./folder/../module.js",
+                "./folder/index.js",
                 "./package/",
                 "./package/."
             ]
             .map(|specifier| index.target(directory, specifier, |_| {})),
             [None; 7],
         );
-        for (specifier, expected) in [("./safe", "app/safe.ts"), ("./package", "app/package.ts")] {
+        for (specifier, expected) in [
+            ("./safe", "app/safe.ts"),
+            ("./folder/../safe", "app/safe.ts"),
+            ("./package", "app/package.ts"),
+        ] {
             assert_eq!(
                 index
                     .target(directory, specifier, |_| {})

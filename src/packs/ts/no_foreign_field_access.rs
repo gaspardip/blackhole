@@ -155,6 +155,7 @@ impl Check<'_, '_, '_, '_> {
         let Some((owner, is_static)) = self.receiver(member, frames)? else {
             return Ok(None);
         };
+        self.ts.record_string_work(name.len());
         if owner.summary().owns_field(name, is_static) && frames.is_foreign(self, &owner)? {
             Ok(Some(owner))
         } else {
@@ -275,6 +276,9 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     for node in ts.nodes() {
         let kind = node.kind();
         frames.advance(ts, node);
+        if let AstKind::ArrayAssignmentTarget(array) = kind {
+            ts.record_work(array.elements.len());
+        }
         let write = match kind {
             AstKind::ForInStatement(statement) => statement
                 .left
