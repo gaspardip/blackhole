@@ -5,33 +5,163 @@ use blackhole_check::{
     engine::{registry, run_with_work},
 };
 
-#[test]
-fn unfinished_ancestor_walks_leave_writes_unjudged() {
+fn measure(source: &str) -> (usize, u64) {
     let rule = registry()
         .iter()
         .find(|rule| rule.id == "ts/no-foreign-field-access")
         .unwrap();
-    let outside = "class Model { value = 0 }\nconst item = new Model()\n";
-    let writes = "item.value = 1\n".repeat(768);
-    let deep = format!(
-        "{outside}{}{writes}{}",
-        "{\n".repeat(640),
-        "}\n".repeat(640)
-    );
-    let shallow = format!("{outside}item.value = 1\n");
-    let (hits, _) = run_with_work(
+    let (hits, work) = run_with_work(
         std::slice::from_ref(rule),
         &Config::default(),
-        [
-            ("deep.ts", deep.as_bytes()),
-            ("shallow.ts", shallow.as_bytes()),
-        ],
+        [("writes.ts", source.as_bytes())],
     );
-    let counted = hits.iter().filter(|hit| hit.path == "deep.ts").count();
-    assert!((1..768).contains(&counted), "judged {counted} deep writes");
-    assert_eq!(
-        hits.iter().filter(|hit| hit.path == "shallow.ts").count(),
-        1
+    (hits.len(), work)
+}
+
+fn assert_linear_writes(build: impl Fn(usize) -> String, writes: impl Fn(usize) -> usize) {
+    let (small_hits, small_work) = measure(&build(128));
+    let (large_hits, large_work) = measure(&build(512));
+    eprintln!(
+        "128: {small_hits} hits, {small_work} work; 512: {large_hits} hits, {large_work} work"
+    );
+    assert_eq!(small_hits, writes(128));
+    assert_eq!(large_hits, writes(512));
+    assert!(large_work <= small_work * 6);
+}
+
+const MODEL: &str = "class Model { value = 0 }\n";
+const INSTANCE: &str = "const item = new Model()\n";
+const WRITE: &str = "item.value = 1\n";
+
+fn parens(expression: &str, depth: usize) -> String {
+    format!("{}{expression}{}", "(".repeat(depth), ")".repeat(depth))
+}
+
+fn blocks(writes: &str, depth: usize) -> String {
+    format!("{}{writes}{}", "{\n".repeat(depth), "}\n".repeat(depth))
+}
+
+#[test]
+fn deep_blocks_judge_every_write_with_linear_work() {
+    let rule = registry()
+        .iter()
+        .find(|rule| rule.id == "ts/no-foreign-field-access")
+        .unwrap();
+    let shallow = format!("{MODEL}{INSTANCE}{WRITE}");
+    let measure_deep = |writes, depth| {
+        let deep = format!("{MODEL}{INSTANCE}{}", blocks(&WRITE.repeat(writes), depth));
+        let (hits, work) = run_with_work(
+            std::slice::from_ref(rule),
+            &Config::default(),
+            [
+                ("deep.ts", deep.as_bytes()),
+                ("shallow.ts", shallow.as_bytes()),
+            ],
+        );
+        assert_eq!(
+            hits.iter().filter(|hit| hit.path == "shallow.ts").count(),
+            1
+        );
+        (
+            hits.iter().filter(|hit| hit.path == "deep.ts").count(),
+            work,
+        )
+    };
+    let (small_hits, small_work) = measure_deep(192, 160);
+    let (large_hits, large_work) = measure_deep(768, 640);
+    eprintln!(
+        "192: {small_hits} hits, {small_work} work; 768: {large_hits} hits, {large_work} work"
+    );
+    assert_eq!(small_hits, 192);
+    assert_eq!(large_hits, 768);
+    assert!(large_work <= small_work * 6);
+}
+
+#[test]
+fn repeated_writes_resolve_parenthesized_initializers_once() {
+    assert_linear_writes(
+        |n| {
+            format!(
+                "{MODEL}const item = {}\n{}",
+                parens("new Model()", n),
+                WRITE.repeat(n)
+            )
+        },
+        |n| n,
+    );
+}
+
+#[test]
+fn repeated_writes_resolve_parenthesized_constructors_once() {
+    assert_linear_writes(
+        |n| {
+            format!(
+                "{MODEL}const item = new {}()\n{}",
+                parens("Model", n),
+                WRITE.repeat(n)
+            )
+        },
+        |n| n,
+    );
+}
+
+#[test]
+fn repeated_writes_inside_nested_blocks_have_linear_work() {
+    assert_linear_writes(
+        |n| format!("{MODEL}{INSTANCE}{}", blocks(&WRITE.repeat(n), n / 4)),
+        |n| n,
+    );
+}
+
+#[test]
+fn typed_this_writes_inside_nested_blocks_have_linear_work() {
+    assert_linear_writes(
+        |n| {
+            format!(
+                "{MODEL}function update(this: Model) {{\n{}}}",
+                blocks(&"this.value = 1\n".repeat(n), n / 4)
+            )
+        },
+        |n| n,
+    );
+}
+
+fn nested_classes(depth: usize, heritage: &str, each_level: &str, innermost: &str) -> String {
+    let mut source = format!("{MODEL}{INSTANCE}class Base {{}}\n");
+    for level in 0..depth {
+        writeln!(
+            source,
+            "class C{level}{heritage} {{ update() {{\n{each_level}"
+        )
+        .unwrap();
+    }
+    format!("{source}{innermost}{}", "} }\n".repeat(depth))
+}
+
+#[test]
+fn repeated_writes_inside_nested_classes_have_linear_work() {
+    assert_linear_writes(|n| nested_classes(n / 4, "", "", &WRITE.repeat(n)), |n| n);
+}
+
+#[test]
+fn a_write_at_each_nested_class_level_has_linear_work() {
+    assert_linear_writes(
+        |n| nested_classes(n / 4, " extends Base", WRITE, ""),
+        |n| n / 4,
+    );
+}
+
+#[test]
+fn repeated_writes_resolve_parenthesized_heritage_once() {
+    assert_linear_writes(
+        |n| {
+            format!(
+                "{MODEL}{INSTANCE}class Base {{}}\nclass Unrelated extends {} {{ update() {{\n{}}} }}",
+                parens("Base", n),
+                WRITE.repeat(n)
+            )
+        },
+        |n| n,
     );
 }
 

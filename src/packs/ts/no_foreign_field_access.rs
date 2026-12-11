@@ -1,9 +1,11 @@
 mod bindings;
 mod classes;
+mod frames;
 
 use self::{
-    bindings::{instance_candidates, typed_this},
-    classes::{ClassAt, runtime_symbol, unwritten_identifier},
+    bindings::instance_candidates,
+    classes::{ClassAt, runtime_symbol},
+    frames::Frames,
 };
 use super::{
     double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
@@ -17,17 +19,11 @@ pub(crate) use classes::ClassSource;
 use oxc::{
     ast::{
         AstKind,
-        ast::{Expression, MemberExpression, SimpleAssignmentTarget},
+        ast::{Expression, IdentifierName, MemberExpression, SimpleAssignmentTarget},
     },
-    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
+    syntax::{number::ToJsString, symbol::SymbolId},
 };
-use std::{
-    borrow::Cow,
-    cell::{OnceCell, RefCell},
-    collections::HashMap,
-    ops::ControlFlow,
-    sync::Arc,
-};
+use std::{borrow::Cow, cell::OnceCell, collections::HashMap, ops::ControlFlow, sync::Arc};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-foreign-field-access",
@@ -42,10 +38,9 @@ struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     charge: &'check dyn Fn() -> Result<(), String>,
-    walk: &'check dyn Fn() -> bool,
     module: ModuleSource,
     local: OnceCell<Arc<ClassSource>>,
-    annotations: RefCell<HashMap<NodeId, Option<SymbolId>>>,
+    receivers: HashMap<SymbolId, Receiver>,
 }
 
 impl Check<'_, '_, '_, '_> {
@@ -80,108 +75,72 @@ impl Check<'_, '_, '_, '_> {
         self.repo.imported_class(ts, &path, export)
     }
 
-    fn receiver(&self, member: &MemberExpression<'_>) -> Result<Option<(ClassAt, bool)>, String> {
-        let ts = self.ts;
-        match inner(ts, member.object()) {
+    fn binding_receiver(&self, binding: SymbolId) -> Receiver {
+        if !is_written(self.ts, binding)
+            && let Some(class) = self.resolve(binding)?
+        {
+            return Ok(Some((class, true)));
+        }
+        for candidate in instance_candidates(self.ts, binding) {
+            if let Some(class) = self.resolve(candidate)? {
+                return Ok(Some((class, false)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn receiver(&mut self, member: &MemberExpression<'_>, frames: &Frames<'_>) -> Receiver {
+        match inner(self.ts, member.object()) {
             Expression::Identifier(id) => {
-                let Some(binding) = runtime_symbol(ts, id) else {
+                let Some(binding) = runtime_symbol(self.ts, id) else {
                     return Ok(None);
                 };
-                if !is_written(ts, binding)
-                    && let Some(class) = self.resolve(binding)?
-                {
-                    return Ok(Some((class, true)));
+                if let Some(receiver) = self.receivers.get(&binding) {
+                    return receiver.clone();
                 }
-                for candidate in instance_candidates(self, binding) {
-                    if let Some(class) = self.resolve(candidate)? {
-                        return Ok(Some((class, false)));
-                    }
-                }
-                Ok(None)
+                let receiver = self.binding_receiver(binding);
+                self.receivers.insert(binding, receiver.clone());
+                receiver
             }
-            Expression::ThisExpression(this) => {
-                let Some(binding) = typed_this(self, this.node_id.get()) else {
-                    return Ok(None);
-                };
-                Ok(self.resolve(binding)?.map(|class| (class, false)))
-            }
+            Expression::ThisExpression(_) => frames.this_receiver(self),
             _ => Ok(None),
         }
     }
 
-    fn judged(&self, member: &MemberExpression<'_>, owner: &ClassAt) -> Result<bool, String> {
-        let ts = self.ts;
-        let nodes = ts.semantic.nodes();
-        let mut bases = Vec::new();
-        for node in nodes.ancestors(member.node_id()) {
-            if !(self.walk)() {
-                return Ok(false);
-            }
-            let AstKind::ClassBody(_) = node.kind() else {
-                continue;
-            };
-            let AstKind::Class(class) = nodes.parent_kind(node.id()) else {
-                continue;
-            };
-            if owner.is(ts.path, class.span.start) {
-                return Ok(false);
-            }
-            bases.extend(class.heritage_expression());
-        }
-        let mut error = None;
-        let mut unknown = false;
-        for base in bases {
-            let resolved =
-                unwritten_identifier(ts, base).map_or(Ok(None), |binding| self.resolve(binding));
-            match resolved {
-                Ok(Some(base)) if base.same_declaration(owner) => return Ok(false),
-                Ok(Some(base)) if !base.summary().has_extends => {}
-                Ok(_) => unknown = true,
-                Err(note) => {
-                    error.get_or_insert(note);
-                }
-            }
-        }
-        error.map_or(Ok(!unknown), Err)
-    }
-
     fn foreign_owner(
-        &self,
+        &mut self,
         member: &MemberExpression<'_>,
         name: &str,
+        frames: &mut Frames<'_>,
     ) -> Result<Option<ClassAt>, String> {
-        let Some((owner, is_static)) = self.receiver(member)? else {
+        let Some((owner, is_static)) = self.receiver(member, frames)? else {
             return Ok(None);
         };
-        if owner.summary().owns_field(name, is_static) && self.judged(member, &owner)? {
+        if owner.summary().owns_field(name, is_static) && frames.is_foreign(self, &owner)? {
             Ok(Some(owner))
         } else {
             Ok(None)
         }
     }
 
-    fn inspect(&self, member: &MemberExpression<'_>, findings: &mut Findings) {
+    fn inspect(
+        &mut self,
+        member: &MemberExpression<'_>,
+        frames: &mut Frames<'_>,
+        findings: &mut Findings,
+    ) {
         let property = match member {
-            MemberExpression::StaticMemberExpression(m) => Some((
-                m.property.span.start,
-                Cow::Borrowed(m.property.name.as_str()),
-            )),
-            MemberExpression::ComputedMemberExpression(m) => match inner(self.ts, &m.expression) {
-                Expression::StringLiteral(literal) => literal
-                    .value
-                    .as_str()
-                    .map(|name| (literal.span.start, Cow::Borrowed(name))),
-                Expression::NumericLiteral(literal) => {
-                    Some((literal.span.start, Cow::Owned(literal.value.to_js_string())))
-                }
-                _ => None,
-            },
-            MemberExpression::PrivateFieldExpression(_) => None,
-        };
+            MemberExpression::StaticMemberExpression(m) => SlotKey::Identifier(&m.property),
+            MemberExpression::ComputedMemberExpression(m) => {
+                SlotKey::Expression(inner(self.ts, &m.expression))
+            }
+            MemberExpression::PrivateFieldExpression(_) => return,
+        }
+        .read();
         let Some((at, name)) = property else {
             return;
         };
-        match self.foreign_owner(member, &name) {
+        match self.foreign_owner(member, &name, frames) {
             Ok(Some(owner)) => {
                 let class = &owner.summary().name;
                 findings.report(
@@ -193,6 +152,29 @@ impl Check<'_, '_, '_, '_> {
             }
             Ok(None) => {}
             Err(note) => findings.report(at as usize, Some(&note)),
+        }
+    }
+}
+
+type Receiver = Result<Option<(ClassAt, bool)>, String>;
+
+enum SlotKey<'key, 'ast> {
+    Identifier(&'key IdentifierName<'ast>),
+    Expression(&'key Expression<'ast>),
+}
+
+impl<'key> SlotKey<'key, '_> {
+    fn read(self) -> Option<(u32, Cow<'key, str>)> {
+        match self {
+            Self::Identifier(id) => Some((id.span.start, Cow::Borrowed(id.name.as_str()))),
+            Self::Expression(Expression::StringLiteral(literal)) => literal
+                .value
+                .as_str()
+                .map(|name| (literal.span.start, Cow::Borrowed(name))),
+            Self::Expression(Expression::NumericLiteral(literal)) => {
+                Some((literal.span.start, Cow::Owned(literal.value.to_js_string())))
+            }
+            Self::Expression(_) => None,
         }
     }
 }
@@ -223,19 +205,18 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         return;
     }
     let charge = ts.work_budget();
-    let ancestry = ts.work_budget();
-    let walk = || ancestry().is_ok();
-    let check = Check {
+    let mut check = Check {
         ts,
         repo,
         charge: &charge,
-        walk: &walk,
         module: ModuleSource::new(Arc::from(ts.path), ts),
         local: OnceCell::new(),
-        annotations: RefCell::default(),
+        receivers: HashMap::new(),
     };
+    let mut frames = Frames::default();
     for node in ts.nodes() {
         let kind = node.kind();
+        frames.advance(ts, node);
         let write = match kind {
             AstKind::ForInStatement(statement) => statement
                 .left
@@ -256,7 +237,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
                             .as_simple_assignment_target()
                             .and_then(|target| assignment_member(ts, target))
                         {
-                            check.inspect(member, findings);
+                            check.inspect(member, &mut frames, findings);
                         }
                     }
                     ControlFlow::Continue(())
@@ -268,7 +249,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
             None => None,
         };
         if let Some(member) = member {
-            check.inspect(member, findings);
+            check.inspect(member, &mut frames, findings);
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::{Check, classes::unwritten_identifier};
+use super::classes::unwritten_identifier;
 use crate::{
     engine::TsCtx,
     packs::ts::{
@@ -11,18 +11,13 @@ use oxc::{
         AstKind,
         ast::{Expression, TSType, TSTypeAnnotation, TSTypeName},
     },
-    syntax::{node::NodeId, symbol::SymbolId},
+    syntax::symbol::SymbolId,
 };
 
-fn annotated(check: &Check<'_, '_, '_, '_>, annotation: &TSTypeAnnotation<'_>) -> Option<SymbolId> {
-    *check
-        .annotations
-        .borrow_mut()
-        .entry(annotation.node_id.get())
-        .or_insert_with(|| annotation_symbol(check.ts, annotation))
-}
-
-fn annotation_symbol(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Option<SymbolId> {
+pub(super) fn annotation_symbol(
+    ts: &TsCtx<'_>,
+    annotation: &TSTypeAnnotation<'_>,
+) -> Option<SymbolId> {
     let mut types = vec![&annotation.type_annotation];
     let mut reference = None;
     while let Some(ty) = types.pop() {
@@ -41,30 +36,10 @@ fn annotation_symbol(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Optio
     symbol(ts, reference?)
 }
 
-pub(super) fn typed_this(check: &Check<'_, '_, '_, '_>, id: NodeId) -> Option<SymbolId> {
-    for node in check.ts.semantic.nodes().ancestors(id) {
-        if !(check.walk)() {
-            return None;
-        }
-        match node.kind() {
-            AstKind::Function(function) => {
-                return annotated(
-                    check,
-                    function.this_param.as_ref()?.type_annotation.as_ref()?,
-                );
-            }
-            AstKind::ClassBody(_) => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
 pub(super) fn instance_candidates(
-    check: &Check<'_, '_, '_, '_>,
+    ts: &TsCtx<'_>,
     binding: SymbolId,
 ) -> impl Iterator<Item = SymbolId> {
-    let ts = check.ts;
     if !ts
         .semantic
         .scoping()
@@ -81,7 +56,7 @@ pub(super) fn instance_candidates(
             .and(param.type_annotation.as_deref());
         return None
             .into_iter()
-            .chain(annotation.and_then(|ty| annotated(check, ty)));
+            .chain(annotation.and_then(|ty| annotation_symbol(ts, ty)));
     }
     let Some(direct) = direct_binding(declaration) else {
         return None.into_iter().chain(None);
@@ -105,5 +80,5 @@ pub(super) fn instance_candidates(
     };
     constructor
         .into_iter()
-        .chain(direct.annotation.and_then(|ty| annotated(check, ty)))
+        .chain(direct.annotation.and_then(|ty| annotation_symbol(ts, ty)))
 }

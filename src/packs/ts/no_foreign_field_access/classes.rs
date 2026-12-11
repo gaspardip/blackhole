@@ -1,3 +1,4 @@
+use super::SlotKey;
 use crate::{
     engine::{RepoCtx, TsCtx},
     packs::ts::values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
@@ -10,7 +11,7 @@ use oxc::{
             MethodDefinitionKind, ModuleExportName, PropertyKey, Statement,
         },
     },
-    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
+    syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -66,20 +67,18 @@ impl ClassSummary {
             } else {
                 &mut instance
             };
-            let name = match key {
-                PropertyKey::StaticIdentifier(id) if !computed => Some(id.name.to_string()),
-                PropertyKey::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
-                PropertyKey::NumericLiteral(literal) => Some(literal.value.to_js_string()),
-                _ => None,
+            let key = match key {
+                PropertyKey::StaticIdentifier(id) if !computed => Some(SlotKey::Identifier(id)),
+                key => key.as_expression().map(SlotKey::Expression),
             };
-            if let Some(name) = name {
+            if let Some((_, name)) = key.and_then(SlotKey::read) {
                 let names = if is_accessor {
                     &mut side.accessors
                 } else {
                     &mut side.fields
                 };
-                names.insert(name);
-            } else if is_accessor && computed {
+                names.insert(name.into_owned());
+            } else if is_accessor {
                 side.unresolved_accessor = true;
             }
         }
@@ -180,6 +179,9 @@ impl ClassSource {
     }
 }
 
+pub(super) type ClassKey = (Arc<str>, u32);
+
+#[derive(Clone)]
 pub(super) struct ClassAt {
     pub source: Arc<ClassSource>,
     pub offset: u32,
@@ -190,12 +192,12 @@ impl ClassAt {
         &self.source.classes[&self.offset]
     }
 
-    pub(super) fn is(&self, path: &str, offset: u32) -> bool {
-        self.offset == offset && self.source.path.as_ref() == path
+    pub(super) fn key(&self) -> ClassKey {
+        (Arc::clone(&self.source.path), self.offset)
     }
 
-    pub(super) fn same_declaration(&self, other: &Self) -> bool {
-        self.is(&other.source.path, other.offset)
+    pub(super) fn is_local(&self, path: &str) -> bool {
+        self.source.path.as_ref() == path
     }
 }
 
