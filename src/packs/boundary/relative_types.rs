@@ -68,6 +68,7 @@ impl TypeFiles {
         specifier: &str,
         record_work: impl Fn(usize),
     ) -> Option<String> {
+        let directory_only = matches!(specifier.rsplit('/').next(), Some("" | "." | ".."));
         let mut components = specifier
             .split('/')
             .inspect(|_| record_work(1))
@@ -77,17 +78,21 @@ impl TypeFiles {
             let current = &self.directories[directory.0];
             if name == ".." {
                 directory = current.parent.as_ref()?.0;
-            } else if components.peek().is_some() {
+            } else if directory_only || components.peek().is_some() {
                 directory = *current.children.get(name)?;
             } else {
-                return self.probe_target(directory, name, record_work).cloned();
+                return self.probe_target(directory, name, &record_work).cloned();
             }
         }
-        let (parent, name) = self.directories[directory.0]
-            .parent
-            .as_ref()
-            .map_or((ROOT, ""), |(parent, name)| (*parent, name.as_str()));
-        self.probe_target(parent, name, record_work).cloned()
+        self.index(directory, &record_work).cloned()
+    }
+
+    fn index(&self, directory: DirectoryId, record_work: impl Fn(usize)) -> Option<&String> {
+        let files = &self.directories[directory.0].files;
+        TYPE_EXTENSIONS.iter().find_map(|extension| {
+            record_work(1);
+            files.get(&format!("index{extension}"))
+        })
     }
 
     fn probe_target(
@@ -115,12 +120,10 @@ impl TypeFiles {
             .or_else(|| probe(directory, name, TYPE_EXTENSIONS))
             .or_else(|| {
                 record_work(1);
-                let child = if name.is_empty() {
-                    directory
-                } else {
-                    *self.directories[directory.0].children.get(name)?
-                };
-                probe(child, "index", TYPE_EXTENSIONS)
+                self.index(
+                    *self.directories[directory.0].children.get(name)?,
+                    &record_work,
+                )
             })
     }
 }
@@ -140,6 +143,9 @@ mod tests {
                 "/app/module.ts",
                 "/app/group/index.d.ts",
                 "/app/group/index.js",
+                "/app/group.ts",
+                "/app/nested.ts",
+                "/app/nested/index.ts",
             ]
             .into_iter()
             .map(Path::new),
@@ -148,10 +154,14 @@ mod tests {
         for (specifier, expected) in [
             (".././model.mjs", Some("app/model.d.mts")),
             ("../module", Some("app/module")),
-            ("../group", Some("app/group/index.d.ts")),
+            ("../group", Some("app/group.ts")),
             ("../group/", Some("app/group/index.d.ts")),
             ("../group/./", Some("app/group/index.d.ts")),
-            ("../group/../group", Some("app/group/index.d.ts")),
+            ("../group/../group", Some("app/group.ts")),
+            ("../group/", Some("app/group/index.d.ts")),
+            ("./", Some("app/nested/index.ts")),
+            ("../nested/.", Some("app/nested/index.ts")),
+            ("./..", None),
             ("../missing/../model.mjs", None),
             ("../../../app/model.mjs", None),
         ] {
