@@ -44,7 +44,7 @@ pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
-use resolver::{Charge, Loaders, TYPE_ALIASES, TYPE_EXTENSIONS, Tree};
+use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
 pub(crate) use specifier::{relative, unresolved};
 use std::{
@@ -114,26 +114,12 @@ impl<'a, 'source> Boundary<'a, 'source> {
         if Path::new(path.as_ref()).starts_with("..") {
             return Ok(None);
         }
-        let files = &self.resolution.as_ref().map_err(Clone::clone)?.tree.files;
-        let exists = |name: &str| files.contains(&Path::new("/").join(name));
-        let probe = |stem: &str, extensions: &[&str]| {
-            extensions
-                .iter()
-                .map(|extension| format!("{stem}{extension}"))
-                .find(|name| exists(name))
-        };
-        for (suffix, aliases) in TYPE_ALIASES {
-            if let Some(stem) = path.strip_suffix(suffix) {
-                return Ok(probe(stem, aliases));
-            }
-        }
-        Ok(exists(&path)
-            .then(|| path.to_string())
-            .or_else(|| probe(&path, TYPE_EXTENSIONS))
-            .or_else(|| {
-                let index = Path::new(path.as_ref()).join("index");
-                probe(index.to_str()?, TYPE_EXTENSIONS)
-            }))
+        Ok(self
+            .resolution
+            .as_ref()
+            .map_err(Clone::clone)?
+            .tree
+            .type_file(&path))
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {

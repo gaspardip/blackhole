@@ -170,6 +170,29 @@ impl<'a, 'source> Tree<'a, 'source> {
             ..Self::default()
         }
     }
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.files.contains(&Path::new("/").join(name))
+    }
+
+    pub(super) fn type_file(&self, path: &str) -> Option<String> {
+        let probe = |stem: &str, extensions: &[&str]| {
+            extensions
+                .iter()
+                .map(|extension| format!("{stem}{extension}"))
+                .find(|name| self.contains(name))
+        };
+        if let Some((stem, aliases)) = TYPE_ALIASES
+            .iter()
+            .find_map(|(suffix, aliases)| Some((path.strip_suffix(suffix)?, aliases)))
+        {
+            return probe(stem, aliases);
+        }
+        self.contains(path)
+            .then(|| path.to_owned())
+            .or_else(|| probe(path, TYPE_EXTENSIONS))
+            .or_else(|| probe(&format!("{path}/index"), TYPE_EXTENSIONS))
+    }
+
     fn nearest_manifest<T>(
         file: &Path,
         mut read: impl FnMut(&Path) -> Result<Option<T>, String>,
@@ -416,8 +439,8 @@ pub(crate) const TS_ALIASES: &[(&str, &[&str])] = &[
 ];
 
 // TypeScript tries a declaration before JavaScript for an extensionless specifier.
-pub(super) const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
-pub(super) const TYPE_ALIASES: &[(&str, &[&str])] = &[
+const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
+const TYPE_ALIASES: &[(&str, &[&str])] = &[
     (".js", &[".ts", ".tsx", ".d.ts", ".js"]),
     (".jsx", &[".tsx", ".ts", ".d.ts", ".jsx"]),
     (".mjs", &[".mts", ".d.mts", ".mjs"]),

@@ -76,7 +76,7 @@ impl Importer<'_, '_, '_> {
                 || (target != name && matches(target))
                 || (specifier::relative(&name)
                     && written != target
-                    && tree.files.contains(&Path::new("/").join(written.as_ref()))
+                    && tree.contains(&written)
                     && matches(&written))
             {
                 return Ok(Some(target.to_owned()));
