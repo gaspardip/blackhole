@@ -129,7 +129,7 @@ pub(in crate::packs::ts) fn const_initializer<'a>(
     v.init.as_ref()
 }
 
-fn blocks_identifier_resolution(ctx: &TsCtx<'_>, id: NodeId) -> bool {
+pub(in crate::packs::ts) fn blocks_identifier_resolution(ctx: &TsCtx<'_>, id: NodeId) -> bool {
     has_eval_mention(ctx) || inside_with(ctx, id)
 }
 

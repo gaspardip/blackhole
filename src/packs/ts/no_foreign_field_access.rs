@@ -3,11 +3,11 @@ mod classes;
 
 use self::{
     bindings::{instance_candidates, typed_this},
-    classes::{ClassAt, class_declaration, unwritten_identifier},
+    classes::{ClassAt, class_declaration, runtime_symbol, unwritten_identifier},
 };
 use super::{
     double_mutations::{Leaf, WriteTarget, for_each_assignment_leaf, write_target},
-    values::{Imported, import_binding, inner, is_written, symbol, unwrap_chain},
+    values::{Imported, import_binding, inner, is_written, unwrap_chain},
 };
 use crate::{
     engine::{Family, Findings, Gate, ModuleSource, RepoCtx, Rule, Run, TsCtx},
@@ -19,9 +19,9 @@ use oxc::{
         AstKind,
         ast::{Expression, MemberExpression, SimpleAssignmentTarget},
     },
-    syntax::symbol::SymbolId,
+    syntax::{number::ToJsString, symbol::SymbolId},
 };
-use std::{cell::OnceCell, ops::ControlFlow, sync::Arc};
+use std::{borrow::Cow, cell::OnceCell, ops::ControlFlow, sync::Arc};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-foreign-field-access",
@@ -36,6 +36,7 @@ struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     charge: &'check dyn Fn() -> Result<(), String>,
+    walk: &'check dyn Fn() -> bool,
     module: ModuleSource,
     local: OnceCell<Arc<ClassSource>>,
 }
@@ -76,7 +77,7 @@ impl Check<'_, '_, '_, '_> {
         let ts = self.ts;
         match inner(ts, member.object()) {
             Expression::Identifier(id) => {
-                let Some(binding) = symbol(ts, id) else {
+                let Some(binding) = runtime_symbol(ts, id) else {
                     return Ok(None);
                 };
                 if !is_written(ts, binding)
@@ -92,7 +93,7 @@ impl Check<'_, '_, '_, '_> {
                 Ok(None)
             }
             Expression::ThisExpression(this) => {
-                let Some(binding) = typed_this(ts, this.node_id.get()) else {
+                let Some(binding) = typed_this(ts, this.node_id.get(), self.walk) else {
                     return Ok(None);
                 };
                 Ok(self.resolve(binding)?.map(|class| (class, false)))
@@ -104,7 +105,11 @@ impl Check<'_, '_, '_, '_> {
     fn judged(&self, member: &MemberExpression<'_>, owner: &ClassAt) -> Result<bool, String> {
         let ts = self.ts;
         let nodes = ts.semantic.nodes();
-        for node in ts.bounded_ancestors(member.node_id()) {
+        let mut bases = Vec::new();
+        for node in nodes.ancestors(member.node_id()) {
+            if !(self.walk)() {
+                return Ok(false);
+            }
             let AstKind::ClassBody(_) = node.kind() else {
                 continue;
             };
@@ -114,20 +119,22 @@ impl Check<'_, '_, '_, '_> {
             if owner.is(ts.path, class.span.start) {
                 return Ok(false);
             }
-            let Some(base) = class.heritage_expression() else {
-                continue;
-            };
+            bases.extend(class.heritage_expression());
+        }
+        let mut error = None;
+        for base in bases {
             let Some(binding) = unwritten_identifier(ts, base) else {
                 return Ok(false);
             };
-            let Some(base) = self.resolve(binding)? else {
-                return Ok(false);
-            };
-            if base.same_declaration(owner) || base.summary().has_extends {
-                return Ok(false);
+            match self.resolve(binding) {
+                Ok(Some(base)) if !base.same_declaration(owner) && !base.summary().has_extends => {}
+                Ok(_) => return Ok(false),
+                Err(note) => {
+                    error.get_or_insert(note);
+                }
             }
         }
-        Ok(true)
+        error.map_or(Ok(true), Err)
     }
 
     fn foreign_owner(
@@ -147,14 +154,18 @@ impl Check<'_, '_, '_, '_> {
 
     fn inspect(&self, member: &MemberExpression<'_>, findings: &mut Findings) {
         let property = match member {
-            MemberExpression::StaticMemberExpression(m) => {
-                Some((m.property.span.start, m.property.name.as_str()))
-            }
+            MemberExpression::StaticMemberExpression(m) => Some((
+                m.property.span.start,
+                Cow::Borrowed(m.property.name.as_str()),
+            )),
             MemberExpression::ComputedMemberExpression(m) => match inner(self.ts, &m.expression) {
                 Expression::StringLiteral(literal) => literal
                     .value
                     .as_str()
-                    .map(|name| (literal.span.start, name)),
+                    .map(|name| (literal.span.start, Cow::Borrowed(name))),
+                Expression::NumericLiteral(literal) => {
+                    Some((literal.span.start, Cow::Owned(literal.value.to_js_string())))
+                }
                 _ => None,
             },
             MemberExpression::PrivateFieldExpression(_) => None,
@@ -162,7 +173,7 @@ impl Check<'_, '_, '_, '_> {
         let Some((at, name)) = property else {
             return;
         };
-        match self.foreign_owner(member, name) {
+        match self.foreign_owner(member, &name) {
             Ok(Some(owner)) => {
                 let class = &owner.summary().name;
                 findings.report(
@@ -182,7 +193,7 @@ fn expression_member<'a>(
     ts: &TsCtx<'_>,
     expression: &'a Expression<'a>,
 ) -> Option<&'a MemberExpression<'a>> {
-    match unwrap_chain(ts, expression).unwrap_or_else(|expr| expr) {
+    match unwrap_chain(ts, expression).ok()? {
         Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
         expr => expr.as_member_expression(),
     }
@@ -204,10 +215,13 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         return;
     }
     let charge = ts.work_budget();
+    let ancestry = ts.work_budget();
+    let walk = || ancestry().is_ok();
     let check = Check {
         ts,
         repo,
         charge: &charge,
+        walk: &walk,
         module: ModuleSource::new(Arc::from(ts.path), ts),
         local: OnceCell::new(),
     };

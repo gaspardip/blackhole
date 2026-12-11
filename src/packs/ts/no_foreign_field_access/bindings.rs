@@ -33,8 +33,11 @@ fn annotated(ts: &TsCtx<'_>, annotation: &TSTypeAnnotation<'_>) -> Option<Symbol
     symbol(ts, reference?)
 }
 
-pub(super) fn typed_this(ts: &TsCtx<'_>, id: NodeId) -> Option<SymbolId> {
-    for node in ts.bounded_ancestors(id) {
+pub(super) fn typed_this(ts: &TsCtx<'_>, id: NodeId, walk: &dyn Fn() -> bool) -> Option<SymbolId> {
+    for node in ts.semantic.nodes().ancestors(id) {
+        if !walk() {
+            return None;
+        }
         match node.kind() {
             AstKind::Function(function) => {
                 return annotated(ts, function.this_param.as_ref()?.type_annotation.as_ref()?);

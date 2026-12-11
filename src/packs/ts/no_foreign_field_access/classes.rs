@@ -2,7 +2,9 @@ use crate::{
     engine::{RepoCtx, TsCtx},
     packs::ts::{
         function_types::bindings::declarations,
-        values::{inner, is_written, static_name, symbol},
+        values::{
+            inner, is_written, member_values::blocks_identifier_resolution, static_name, symbol,
+        },
     },
 };
 use oxc::{
@@ -10,10 +12,10 @@ use oxc::{
         AstKind,
         ast::{
             Class, ClassElement, ExportDefaultDeclarationKind, Expression, IdentifierReference,
-            MethodDefinitionKind, ModuleExportName, Statement,
+            MethodDefinitionKind, ModuleExportName, PropertyKey, Statement,
         },
     },
-    syntax::symbol::SymbolId,
+    syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -69,15 +71,18 @@ impl ClassSummary {
             } else {
                 &mut instance
             };
-            if let Some(name) = static_name(ts, key)
-                && let Some(name) = name.as_js_str().as_str()
-            {
+            let name = match key {
+                PropertyKey::NumericLiteral(literal) => Some(literal.value.to_js_string()),
+                key => static_name(ts, key)
+                    .and_then(|name| name.as_js_str().as_str().map(str::to_owned)),
+            };
+            if let Some(name) = name {
                 let names = if is_accessor {
                     &mut side.accessors
                 } else {
                     &mut side.fields
                 };
-                names.insert(name.to_owned());
+                names.insert(name);
             } else if is_accessor && computed {
                 side.unresolved_accessor = true;
             }
@@ -102,28 +107,21 @@ impl ClassSummary {
     }
 }
 
-struct ExportedClass {
-    offset: u32,
-    unwritten: bool,
+fn exported_class(ts: &TsCtx<'_>, binding: SymbolId, at: NodeId) -> Option<u32> {
+    if blocks_identifier_resolution(ts, at) || is_written(ts, binding) {
+        return None;
+    }
+    class_declaration(ts, binding)
 }
 
-impl ExportedClass {
-    fn binding(ts: &TsCtx<'_>, binding: SymbolId) -> Option<Self> {
-        Some(Self {
-            offset: class_declaration(ts, binding)?,
-            unwritten: !is_written(ts, binding),
-        })
-    }
-
-    fn reference(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Option<Self> {
-        Self::binding(ts, symbol(ts, id)?)
-    }
+fn exported_reference(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Option<u32> {
+    exported_class(ts, symbol(ts, id)?, id.node_id.get())
 }
 
 pub(crate) struct ClassSource {
     path: Arc<str>,
     classes: BTreeMap<u32, ClassSummary>,
-    exports: BTreeMap<String, ExportedClass>,
+    exports: BTreeMap<String, u32>,
 }
 
 impl ClassSource {
@@ -142,7 +140,7 @@ impl ClassSource {
             match statement {
                 Statement::ExportDeclaration(export) => {
                     if let Some(id) = export.declaration.id()
-                        && let Some(class) = ExportedClass::binding(ts, id.symbol_id())
+                        && let Some(class) = exported_class(ts, id.symbol_id(), id.node_id.get())
                     {
                         exports.insert(id.name.to_string(), class);
                     }
@@ -150,7 +148,7 @@ impl ClassSource {
                 Statement::ExportNamedDeclaration(export) => {
                     for specifier in ts.counted(export.specifiers.iter()) {
                         if let ModuleExportName::IdentifierReference(local) = &specifier.local
-                            && let Some(class) = ExportedClass::reference(ts, local)
+                            && let Some(class) = exported_reference(ts, local)
                         {
                             exports.insert(specifier.exported.name().to_string(), class);
                         }
@@ -158,18 +156,11 @@ impl ClassSource {
                 }
                 Statement::ExportDefaultDeclaration(export) => {
                     let class = match &export.declaration {
-                        ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-                            Some(ExportedClass {
-                                offset: class.span.start,
-                                unwritten: class
-                                    .id
-                                    .as_ref()
-                                    .is_none_or(|id| !is_written(ts, id.symbol_id())),
-                            })
-                        }
-                        ExportDefaultDeclarationKind::Identifier(id) => {
-                            ExportedClass::reference(ts, id)
-                        }
+                        ExportDefaultDeclarationKind::ClassDeclaration(class) => match &class.id {
+                            Some(id) => exported_class(ts, id.symbol_id(), id.node_id.get()),
+                            None => Some(class.span.start),
+                        },
+                        ExportDefaultDeclarationKind::Identifier(id) => exported_reference(ts, id),
                         _ => None,
                     };
                     if let Some(class) = class {
@@ -217,23 +208,26 @@ impl RepoCtx<'_, '_> {
             return Ok(None);
         };
         let source = dependency.classes(self, ts)?;
-        Ok(source
-            .exports
-            .get(export)
-            .filter(|class| class.unwritten)
-            .map(|class| ClassAt {
-                source: Arc::clone(source),
-                offset: class.offset,
-            }))
+        Ok(source.exports.get(export).map(|&offset| ClassAt {
+            source: Arc::clone(source),
+            offset,
+        }))
     }
 }
 
 pub(super) fn unwritten_identifier(ts: &TsCtx<'_>, expr: &Expression<'_>) -> Option<SymbolId> {
     if let Expression::Identifier(id) = inner(ts, expr) {
-        symbol(ts, id).filter(|&binding| !is_written(ts, binding))
+        runtime_symbol(ts, id).filter(|&binding| !is_written(ts, binding))
     } else {
         None
     }
+}
+
+pub(super) fn runtime_symbol(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+    if blocks_identifier_resolution(ts, id.node_id.get()) {
+        return None;
+    }
+    symbol(ts, id)
 }
 
 pub(super) fn class_declaration(ts: &TsCtx<'_>, binding: SymbolId) -> Option<u32> {

@@ -696,10 +696,16 @@ rules/ts/no-foreign-field-access/reject/loop-heads.ts:3:14 ts/no-foreign-field-a
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:4:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:5:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/merged-class.ts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/numeric-keys.ts:6:6 ts/no-foreign-field-access writes Model.1e-7 from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/numeric-keys.ts:7:6 ts/no-foreign-field-access writes Model.1e+21 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/heritage.ts:12:19 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts:1:7 core/unparseable Unexpected token
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/use.ts:3:9 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token
 rules/ts/no-foreign-field-access/reject/unrelated-base.ts:4:32 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:3:15 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:3:20 ts/no-non-null-assertion
+rules/ts/no-foreign-field-access/reject/wrapped-targets.ts:4:8 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:10:24 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:11:25 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
 rules/ts/no-foreign-field-access/reject/writes.spec.ts:12:26 ts/no-foreign-field-access writes Counter.amount from outside Counter; ask Counter to change it
