@@ -95,6 +95,7 @@ impl ClassSummary {
                     .map(|expr| SlotKey::Expression(inner(ts, expr))),
             };
             if let Some((_, name)) = key.and_then(SlotKey::read) {
+                ts.record_string_work(name.len());
                 let names = if is_accessor {
                     &mut side.accessors
                 } else {

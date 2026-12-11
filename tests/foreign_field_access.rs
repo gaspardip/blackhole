@@ -506,6 +506,23 @@ fn absent_bracket_keys_count_as_work() {
 }
 
 #[test]
+fn declared_class_keys_count_as_work() {
+    let measure_key = |length: usize| {
+        let key = "k".repeat(length);
+        measure(&format!(
+            "class Model {{ ['{key}'] = 0 }} const item = new Model(); item.miss = 1;"
+        ))
+    };
+    let (small_hits, small_work) = measure_key(1);
+    let (large_hits, large_work) = measure_key(1_048_576);
+    assert_eq!((small_hits, large_hits), (0, 0));
+    assert!(
+        large_work >= small_work + 1_048_575,
+        "{small_work} -> {large_work}"
+    );
+}
+
+#[test]
 fn failed_dependency_parse_bytes_count_as_work() {
     let measure_dependency = |length: usize| {
         let comment = "x".repeat(length);
