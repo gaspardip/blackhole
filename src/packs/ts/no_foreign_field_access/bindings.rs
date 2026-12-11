@@ -11,7 +11,7 @@ use oxc::{
         AstKind,
         ast::{Expression, TSType, TSTypeAnnotation, TSTypeName},
     },
-    syntax::symbol::SymbolId,
+    syntax::{node::NodeId, symbol::SymbolId},
 };
 
 pub(super) fn annotation_symbol(
@@ -48,7 +48,8 @@ pub(super) fn instance_candidates(
     {
         return None.into_iter().chain(None);
     }
-    let declaration = ts.semantic.symbol_declaration(binding).kind();
+    let node = ts.semantic.symbol_declaration(binding);
+    let declaration = node.kind();
     if let AstKind::CatchParameter(param) = declaration {
         let annotation = param
             .pattern
@@ -72,7 +73,8 @@ pub(super) fn instance_candidates(
     let constructor = match initializer {
         Some(Expression::NewExpression(new))
             if matches!(declaration, AstKind::VariableDeclarator(_))
-                && !is_written(ts, binding) =>
+                && !is_written(ts, binding)
+                && !declared_in_iteration_head(ts, node.id()) =>
         {
             unwritten_identifier(ts, &new.callee)
         }
@@ -81,4 +83,15 @@ pub(super) fn instance_candidates(
     constructor
         .into_iter()
         .chain(direct.annotation.and_then(|ty| annotation_symbol(ts, ty)))
+}
+
+fn declared_in_iteration_head(ts: &TsCtx<'_>, declarator: NodeId) -> bool {
+    let nodes = ts.semantic.nodes();
+    let declaration = nodes.parent_id(declarator);
+    let left = match nodes.parent_kind(declaration) {
+        AstKind::ForInStatement(statement) => &statement.left,
+        AstKind::ForOfStatement(statement) => &statement.left,
+        _ => return false,
+    };
+    left.node_id() == declaration
 }

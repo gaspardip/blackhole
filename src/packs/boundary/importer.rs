@@ -1,5 +1,5 @@
 use super::{
-    Import, Kind, NON_LITERAL, Resolution,
+    Import, Kind, NON_LITERAL, Resolution, TypeImport,
     resolver::{Charge, Conditions, NodeTarget, TypeImportTarget},
     specifier,
 };
@@ -18,13 +18,14 @@ pub(super) struct Target {
     pub package: Option<String>,
 }
 
-pub(super) struct Importer<'a, 'tree, 'source> {
+pub(crate) struct Importer<'a, 'tree, 'source> {
     resolution: &'a Result<Resolution<'tree, 'source>, String>,
     path: Result<Cow<'a, Path>, String>,
     extension: Option<String>,
     module: OnceCell<Result<ModuleFormat, String>>,
     verbatim: OnceCell<Result<bool, String>>,
     has_module_syntax: bool,
+    visit_scope: &'a dyn Fn(),
     pub javascript: bool,
 }
 
@@ -49,8 +50,14 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
             module: OnceCell::new(),
             verbatim: OnceCell::new(),
             has_module_syntax,
+            visit_scope: &|| {},
             javascript,
         }
+    }
+
+    pub(super) fn with_scope_visitor(mut self, visit_scope: &'a dyn Fn()) -> Self {
+        self.visit_scope = visit_scope;
+        self
     }
 
     pub(super) fn resolution(&self) -> Result<&Resolution<'tree, 'source>, String> {
@@ -71,7 +78,9 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
                 module_format(self.extension.as_deref(), self.has_module_syntax, || {
                     if scope() {
                         let path = self.path()?;
-                        self.resolution()?.tree.package_scope(path)
+                        self.resolution()?
+                            .tree
+                            .package_scope(path, self.visit_scope)
                     } else {
                         Ok(None)
                     }
@@ -156,10 +165,6 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
             false,
             charge,
             |name, mode| {
-                // Node reads a leading `/` from the machine's root.
-                if name.starts_with('/') {
-                    return Ok(None);
-                }
                 let run = match tree.node_target(loaders, path, name, mode, charge)? {
                     NodeTarget::Refused => return Ok(None),
                     NodeTarget::File(file) => file,
@@ -179,14 +184,17 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
         )
     }
 
-    pub(super) fn agreed_type_target(
+    pub(crate) fn type_target(
         &self,
-        import: &Import,
+        import: TypeImport<'_>,
         charge: &Charge<'_>,
     ) -> Result<Option<String>, String> {
+        let Some(import) = import.repository_import() else {
+            return Ok(None);
+        };
         let path = self.path()?;
         let Resolution { tree, loaders } = self.resolution()?;
-        self.agree_readings([import], true, charge, |name, mode| {
+        self.agree_readings([&import], true, charge, |name, mode| {
             let target = self.package_target(name, mode, charge, || {
                 tree.source_target(loaders, path, name, mode, self.javascript, charge)
             })?;

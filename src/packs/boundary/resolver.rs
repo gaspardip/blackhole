@@ -214,9 +214,14 @@ impl<'a, 'source> Tree<'a, 'source> {
         })
     }
 
-    pub(super) fn package_scope(&self, file: &Path) -> Result<Option<PackageType>, String> {
+    pub(super) fn package_scope(
+        &self,
+        file: &Path,
+        visit: impl Fn(),
+    ) -> Result<Option<PackageType>, String> {
         let lookup = || {
             Self::nearest_manifest(file, |path| {
+                visit();
                 self.cached_manifest(path, &self.package_types, |bytes| {
                     PackageJson::parse(self, path.to_owned(), path.to_owned(), bytes)
                         .map(|manifest| manifest.r#type())
@@ -263,6 +268,9 @@ impl<'a, 'source> Tree<'a, 'source> {
         javascript: bool,
         charge: &Charge<'_>,
     ) -> Result<Option<String>, String> {
+        if super::specifier::outside_checkout(file, name) {
+            return Ok(None);
+        }
         let reader = self.reader.expect("repository context has a reader");
         reader.bounded(|| {
             if name.contains('?') && !name.starts_with('#') {
@@ -291,6 +299,9 @@ impl<'a, 'source> Tree<'a, 'source> {
         mode: Conditions,
         charge: &Charge<'_>,
     ) -> Result<NodeTarget, String> {
+        if super::specifier::outside_checkout(file, name) {
+            return Ok(NodeTarget::Refused);
+        }
         let reader = self.reader.expect("repository context has a reader");
         reader.bounded(|| {
             // `require` reads `?` as part of the file name.
@@ -566,10 +577,6 @@ fn exact_target(
         return Ok(None);
     };
     let target = |candidate: &Path| tree.repository_file(candidate);
-    if name.starts_with('/') {
-        charge()?;
-        return target(Path::new(name));
-    }
     if super::specifier::relative(name) {
         charge()?;
         let relative = super::specifier::unresolved(repository_name(file)?, name);

@@ -391,3 +391,54 @@ function write(imported: Imported, required: Required) {
         Some("writes Model.value from outside Model; ask Model to change it")
     );
 }
+
+#[test]
+fn loop_head_initializer_does_not_prove_the_receiver() {
+    let source = include_bytes!("../rules/ts/no-foreign-field-access/accept/for-in-initializer.js");
+    let (hits, _) = findings_with_work([("app.js", source.as_slice())]);
+    assert_eq!(hits.len(), 0);
+}
+
+#[test]
+fn imports_outside_the_checkout_do_not_prove_fields() {
+    let (hits, _) = findings_with_work([
+        (
+            "app.mjs",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/outside-checkout/tree/app.mjs"
+            )
+            .as_slice(),
+        ),
+        (
+            "model.mjs",
+            include_bytes!(
+                "../rules/ts/no-foreign-field-access/accept/outside-checkout/tree/model.mjs"
+            )
+            .as_slice(),
+        ),
+    ]);
+    assert_eq!(hits.len(), 0);
+}
+
+#[test]
+fn distinct_missing_imports_share_the_package_scope_walk() {
+    let measure = |imports, depth| {
+        let path = format!("{}app.ts", "nested/".repeat(depth));
+        let mut source = String::new();
+        for index in 0..imports {
+            writeln!(
+                source,
+                "import {{ Model as Model{index} }} from './missing{index}'\nconst item{index} = new Model{index}()\nitem{index}.value = 1"
+            )
+            .unwrap();
+        }
+        let (hits, work) = findings_with_work([(path.as_str(), source.as_bytes())]);
+        assert_eq!(hits.len(), 0);
+        work
+    };
+    let depth = 256;
+    let one_walk = measure(1, depth) - measure(1, 0);
+    let many_walks = measure(64, depth) - measure(64, 0);
+    assert!(one_walk >= u64::try_from(depth).unwrap(), "{one_walk}");
+    assert_eq!(many_walks, one_walk);
+}

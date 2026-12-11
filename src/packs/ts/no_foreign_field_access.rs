@@ -12,8 +12,8 @@ use super::{
     values::{Imported, import_binding, inner, is_written, unwrap_chain},
 };
 use crate::{
-    engine::{Family, Findings, Gate, ModuleSource, RepoCtx, Rule, Run, TsCtx},
-    packs::boundary::TypeImport,
+    engine::{Family, Findings, Gate, RepoCtx, Rule, Run, TsCtx},
+    packs::boundary::{Importer, TypeImport},
 };
 pub(crate) use classes::ClassSource;
 use oxc::{
@@ -28,6 +28,7 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     ops::ControlFlow,
+    path::Path,
     rc::Rc,
     sync::Arc,
 };
@@ -45,7 +46,7 @@ struct Check<'check, 'ast, 'tree, 'source> {
     ts: &'check TsCtx<'ast>,
     repo: &'check RepoCtx<'tree, 'source>,
     charge: &'check dyn Fn() -> Result<(), String>,
-    module: ModuleSource,
+    importer: Importer<'check, 'tree, 'source>,
     local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
     import_declarations: RefCell<HashMap<NodeId, ImportedSource>>,
@@ -65,7 +66,7 @@ impl Check<'_, '_, '_, '_> {
 
     fn local_source(&self) -> &Arc<ClassSource> {
         self.local
-            .get_or_init(|| Arc::new(ClassSource::new(self.ts, Arc::clone(&self.module.path))))
+            .get_or_init(|| Arc::new(ClassSource::new(self.ts, Arc::from(self.ts.path))))
     }
 
     fn lookup(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
@@ -102,14 +103,9 @@ impl Check<'_, '_, '_, '_> {
     }
 
     fn load_import(&self, reading: TypeImport<'_>) -> Result<Option<Arc<ClassSource>>, String> {
-        let path = self
-            .repo
-            .boundary
-            .type_target(&self.module, reading, self.charge)?;
+        let path = self.importer.type_target(reading, self.charge)?;
         match path.as_deref() {
-            Some(path) if path == self.module.path.as_ref() => {
-                Ok(Some(Arc::clone(self.local_source())))
-            }
+            Some(path) if path == self.ts.path => Ok(Some(Arc::clone(self.local_source()))),
             Some(path) => self.repo.class_source(self.ts, path),
             None => Ok(None),
         }
@@ -246,12 +242,14 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     if ts.program.source_type.is_typescript_definition() {
         return;
     }
+    let rooted = Path::new("/").join(ts.path);
     let charge = ts.work_budget();
+    let visit_scope = || ts.record_work(1);
     let mut check = Check {
         ts,
         repo,
         charge: &charge,
-        module: ModuleSource::new(Arc::from(ts.path), ts),
+        importer: repo.boundary.type_importer(&rooted, ts, &visit_scope),
         local: OnceCell::new(),
         receivers: HashMap::new(),
         classes: RefCell::default(),

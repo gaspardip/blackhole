@@ -36,12 +36,13 @@ mod values;
 
 use crate::{
     config::ImportPolicy,
-    engine::{ModuleSource, RepoCtx, TsCtx},
+    engine::{RepoCtx, TsCtx},
 };
 pub use cycles::CYCLES;
 pub(crate) use folder::ExportSource;
 pub use folder::FOLDER;
-use importer::{Importer, ReadingMode};
+pub(crate) use importer::Importer;
+use importer::ReadingMode;
 pub(crate) use imports::{Import, TypeImport, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
 use resolver::{Charge, Loaders, Tree};
@@ -102,23 +103,19 @@ impl<'a, 'source> Boundary<'a, 'source> {
         }
     }
 
-    pub(crate) fn type_target(
-        &self,
-        source: &ModuleSource,
-        import: TypeImport<'_>,
-        charge: &Charge<'_>,
-    ) -> Result<Option<String>, String> {
-        let Some(import) = import.repository_import() else {
-            return Ok(None);
-        };
-        let rooted = Path::new("/").join(source.path.as_ref());
+    pub(crate) fn type_importer<'path>(
+        &'path self,
+        rooted: &'path Path,
+        ts: &TsCtx<'_>,
+        visit_scope: &'path dyn Fn(),
+    ) -> Importer<'path, 'a, 'source> {
         Importer::new(
             &self.resolution,
-            &rooted,
-            source.has_module_syntax,
-            source.javascript,
+            rooted,
+            ts.has_module_syntax,
+            ts.program.source_type.is_javascript(),
         )
-        .agreed_type_target(&import, charge)
+        .with_scope_visitor(visit_scope)
     }
 
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
