@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use blackhole_check::{
     config::Config,
     engine::{registry, run_with_work},
@@ -81,6 +83,34 @@ fn repeated_writes_resolve_each_merged_symbol_once() {
             [("merges.ts", source.as_bytes())],
         );
         assert!(hits.is_empty());
+        work
+    };
+    let small = measure(128);
+    let large = measure(512);
+    assert!(large <= small * 6, "work grew from {small} to {large}");
+}
+
+#[test]
+fn export_aliases_resolve_each_merged_symbol_once() {
+    let rule = registry()
+        .iter()
+        .find(|rule| rule.id == "ts/no-foreign-field-access")
+        .unwrap();
+    let measure = |size: usize| {
+        let merges = "interface Model {}\n".repeat(size);
+        let aliases = (0..size).fold(String::new(), |mut aliases, n| {
+            writeln!(aliases, "export {{ Model as Alias{n} }}").unwrap();
+            aliases
+        });
+        let source = format!(
+            "{merges}export class Model {{ value = 0 }}\n{aliases}const item = new Model()\nitem.value = 1\n"
+        );
+        let (hits, work) = run_with_work(
+            std::slice::from_ref(rule),
+            &Config::default(),
+            [("model.ts", source.as_bytes())],
+        );
+        assert_eq!(hits.len(), 1);
         work
     };
     let small = measure(128);

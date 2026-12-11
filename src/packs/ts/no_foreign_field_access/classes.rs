@@ -1,9 +1,6 @@
 use crate::{
     engine::{RepoCtx, TsCtx},
-    packs::ts::{
-        function_types::bindings::declarations,
-        values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
-    },
+    packs::ts::values::{inner, is_written, member_values::blocks_identifier_resolution, symbol},
 };
 use oxc::{
     ast::{
@@ -16,7 +13,7 @@ use oxc::{
     syntax::{node::NodeId, number::ToJsString, symbol::SymbolId},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
 };
 
@@ -106,40 +103,41 @@ impl ClassSummary {
     }
 }
 
-fn exported_class(ts: &TsCtx<'_>, binding: SymbolId, at: NodeId) -> Option<u32> {
-    if blocks_identifier_resolution(ts, at) || is_written(ts, binding) {
-        return None;
-    }
-    class_declaration(ts, binding)
-}
-
-fn exported_reference(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Option<u32> {
-    exported_class(ts, symbol(ts, id)?, id.node_id.get())
-}
-
 pub(crate) struct ClassSource {
     path: Arc<str>,
     classes: BTreeMap<u32, ClassSummary>,
+    declared: HashMap<SymbolId, u32>,
     exports: BTreeMap<String, u32>,
 }
 
 impl ClassSource {
     pub(crate) fn new(ts: &TsCtx<'_>, path: Arc<str>) -> Self {
-        let classes = ts
-            .nodes()
-            .filter_map(|node| match node.kind() {
-                AstKind::Class(class) if class.is_declaration() => {
-                    Some((class.span.start, ClassSummary::new(ts, class)))
+        let mut classes = BTreeMap::new();
+        let mut declared = HashMap::new();
+        for node in ts.nodes() {
+            if let AstKind::Class(class) = node.kind()
+                && class.is_declaration()
+            {
+                classes.insert(class.span.start, ClassSummary::new(ts, class));
+                if let Some(id) = &class.id {
+                    declared.entry(id.symbol_id()).or_insert(class.span.start);
                 }
-                _ => None,
-            })
-            .collect();
+            }
+        }
+        let exported_class = |binding: SymbolId, at: NodeId| {
+            if blocks_identifier_resolution(ts, at) || is_written(ts, binding) {
+                return None;
+            }
+            declared.get(&binding).copied()
+        };
+        let exported_reference =
+            |id: &IdentifierReference<'_>| exported_class(symbol(ts, id)?, id.node_id.get());
         let mut exports = BTreeMap::new();
         for statement in ts.counted(ts.program.body.iter()) {
             match statement {
                 Statement::ExportDeclaration(export) => {
                     if let Some(id) = export.declaration.id()
-                        && let Some(class) = exported_class(ts, id.symbol_id(), id.node_id.get())
+                        && let Some(class) = exported_class(id.symbol_id(), id.node_id.get())
                     {
                         exports.insert(id.name.to_string(), class);
                     }
@@ -147,7 +145,7 @@ impl ClassSource {
                 Statement::ExportNamedDeclaration(export) => {
                     for specifier in ts.counted(export.specifiers.iter()) {
                         if let ModuleExportName::IdentifierReference(local) = &specifier.local
-                            && let Some(class) = exported_reference(ts, local)
+                            && let Some(class) = exported_reference(local)
                         {
                             exports.insert(specifier.exported.name().to_string(), class);
                         }
@@ -156,10 +154,10 @@ impl ClassSource {
                 Statement::ExportDefaultDeclaration(export) => {
                     let class = match &export.declaration {
                         ExportDefaultDeclarationKind::ClassDeclaration(class) => match &class.id {
-                            Some(id) => exported_class(ts, id.symbol_id(), id.node_id.get()),
+                            Some(id) => exported_class(id.symbol_id(), id.node_id.get()),
                             None => Some(class.span.start),
                         },
-                        ExportDefaultDeclarationKind::Identifier(id) => exported_reference(ts, id),
+                        ExportDefaultDeclarationKind::Identifier(id) => exported_reference(id),
                         _ => None,
                     };
                     if let Some(class) = class {
@@ -172,8 +170,13 @@ impl ClassSource {
         Self {
             path,
             classes,
+            declared,
             exports,
         }
+    }
+
+    pub(super) fn declared(&self, binding: SymbolId) -> Option<u32> {
+        self.declared.get(&binding).copied()
     }
 }
 
@@ -227,18 +230,4 @@ pub(super) fn runtime_symbol(ts: &TsCtx<'_>, id: &IdentifierReference<'_>) -> Op
         return None;
     }
     symbol(ts, id)
-}
-
-pub(super) fn class_declaration(ts: &TsCtx<'_>, binding: SymbolId) -> Option<u32> {
-    let nodes = ts.semantic.nodes();
-    declarations(ts, binding).find_map(|(id, _)| class_start(nodes.kind(id)))
-}
-
-fn class_start(kind: AstKind<'_>) -> Option<u32> {
-    if let AstKind::Class(class) = kind
-        && class.is_declaration()
-    {
-        return Some(class.span.start);
-    }
-    None
 }
