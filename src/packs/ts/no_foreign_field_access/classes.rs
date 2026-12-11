@@ -68,6 +68,7 @@ impl ClassSummary {
                 &mut instance
             };
             let key = match key {
+                PropertyKey::PrivateIdentifier(_) => continue,
                 PropertyKey::StaticIdentifier(id) if !computed => Some(SlotKey::Identifier(id)),
                 key => key.as_expression().map(SlotKey::Expression),
             };

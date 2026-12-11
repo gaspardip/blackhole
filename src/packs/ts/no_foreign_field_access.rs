@@ -23,7 +23,13 @@ use oxc::{
     },
     syntax::{number::ToJsString, symbol::SymbolId},
 };
-use std::{borrow::Cow, cell::OnceCell, collections::HashMap, ops::ControlFlow, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    ops::ControlFlow,
+    sync::Arc,
+};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-foreign-field-access",
@@ -41,10 +47,20 @@ struct Check<'check, 'ast, 'tree, 'source> {
     module: ModuleSource,
     local: OnceCell<Arc<ClassSource>>,
     receivers: HashMap<SymbolId, Receiver>,
+    classes: RefCell<HashMap<SymbolId, Result<Option<ClassAt>, String>>>,
 }
 
 impl Check<'_, '_, '_, '_> {
     fn resolve(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
+        if let Some(class) = self.classes.borrow().get(&binding) {
+            return class.clone();
+        }
+        let class = self.lookup(binding);
+        self.classes.borrow_mut().insert(binding, class.clone());
+        class
+    }
+
+    fn lookup(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
         let ts = self.ts;
         let source = self
             .local
@@ -212,6 +228,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         module: ModuleSource::new(Arc::from(ts.path), ts),
         local: OnceCell::new(),
         receivers: HashMap::new(),
+        classes: RefCell::default(),
     };
     let mut frames = Frames::default();
     for node in ts.nodes() {

@@ -702,6 +702,7 @@ rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/use.ts:6:21 ts/no-fo
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:6:6 ts/no-foreign-field-access writes Model.1e-7 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:7:6 ts/no-foreign-field-access writes Model.1e+21 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/private-accessor.ts:9:6 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/heritage.ts:12:19 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts:1:7 core/unparseable Unexpected token
 rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/use.ts:3:9 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/unparseable-dependency/tree/model.ts: Unexpected token
