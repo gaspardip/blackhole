@@ -62,3 +62,28 @@ fn repeated_writes_scan_each_annotation_once() {
         );
     }
 }
+
+#[test]
+fn repeated_writes_resolve_each_merged_symbol_once() {
+    let rule = registry()
+        .iter()
+        .find(|rule| rule.id == "ts/no-foreign-field-access")
+        .unwrap();
+    let measure = |size: usize| {
+        let merges = "interface Model {}\n".repeat(size);
+        let writes = "item.value = 1\n".repeat(size);
+        let source = format!(
+            "interface Model {{ value: number }}\n{merges}function edit(item: Model) {{\n{writes}}}"
+        );
+        let (hits, work) = run_with_work(
+            std::slice::from_ref(rule),
+            &Config::default(),
+            [("merges.ts", source.as_bytes())],
+        );
+        assert!(hits.is_empty());
+        work
+    };
+    let small = measure(128);
+    let large = measure(512);
+    assert!(large <= small * 6, "work grew from {small} to {large}");
+}

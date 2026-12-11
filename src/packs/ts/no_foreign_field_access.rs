@@ -46,12 +46,18 @@ struct Check<'check, 'ast, 'tree, 'source> {
     module: ModuleSource,
     local: OnceCell<Arc<ClassSource>>,
     annotations: RefCell<HashMap<NodeId, Option<SymbolId>>>,
+    declarations: RefCell<HashMap<SymbolId, Option<u32>>>,
 }
 
 impl Check<'_, '_, '_, '_> {
     fn resolve(&self, binding: SymbolId) -> Result<Option<ClassAt>, String> {
         let ts = self.ts;
-        if let Some(offset) = class_declaration(ts, binding) {
+        let declared = *self
+            .declarations
+            .borrow_mut()
+            .entry(binding)
+            .or_insert_with(|| class_declaration(ts, binding));
+        if let Some(offset) = declared {
             let source = self
                 .local
                 .get_or_init(|| Arc::new(ClassSource::new(ts, Arc::clone(&self.module.path))));
@@ -233,6 +239,7 @@ fn check(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
         module: ModuleSource::new(Arc::from(ts.path), ts),
         local: OnceCell::new(),
         annotations: RefCell::default(),
+        declarations: RefCell::default(),
     };
     for node in ts.nodes() {
         let kind = node.kind();
