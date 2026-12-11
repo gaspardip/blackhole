@@ -129,19 +129,20 @@ impl Check<'_, '_, '_, '_> {
             bases.extend(class.heritage_expression());
         }
         let mut error = None;
+        let mut unknown = false;
         for base in bases {
-            let Some(binding) = unwritten_identifier(ts, base) else {
-                return Ok(false);
-            };
-            match self.resolve(binding) {
-                Ok(Some(base)) if !base.same_declaration(owner) && !base.summary().has_extends => {}
-                Ok(_) => return Ok(false),
+            let resolved =
+                unwritten_identifier(ts, base).map_or(Ok(None), |binding| self.resolve(binding));
+            match resolved {
+                Ok(Some(base)) if base.same_declaration(owner) => return Ok(false),
+                Ok(Some(base)) if !base.summary().has_extends => {}
+                Ok(_) => unknown = true,
                 Err(note) => {
                     error.get_or_insert(note);
                 }
             }
         }
-        error.map_or(Ok(true), Err)
+        error.map_or(Ok(!unknown), Err)
     }
 
     fn foreign_owner(

@@ -696,6 +696,9 @@ rules/ts/no-foreign-field-access/reject/loop-heads.ts:3:14 ts/no-foreign-field-a
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:4:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/loop-heads.ts:5:13 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/merged-class.ts:3:7 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
+rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/broken.ts:1:7 core/unparseable Unexpected token
+rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/use.ts:13:21 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/broken.ts: Unexpected token
+rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/use.ts:6:21 ts/no-foreign-field-access rules/ts/no-foreign-field-access/reject/mixed-heritage/tree/broken.ts: Unexpected token
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:6:6 ts/no-foreign-field-access writes Model.1e-7 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/numeric-keys.ts:7:6 ts/no-foreign-field-access writes Model.1e+21 from outside Model; ask Model to change it
 rules/ts/no-foreign-field-access/reject/parameter-default.ts:7:9 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it

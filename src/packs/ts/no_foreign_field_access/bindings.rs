@@ -65,6 +65,14 @@ pub(super) fn instance_candidates(
     binding: SymbolId,
 ) -> impl Iterator<Item = SymbolId> {
     let ts = check.ts;
+    if !ts
+        .semantic
+        .scoping()
+        .symbol_redeclarations(binding)
+        .is_empty()
+    {
+        return None.into_iter().chain(None);
+    }
     let declaration = ts.semantic.symbol_declaration(binding).kind();
     if let AstKind::CatchParameter(param) = declaration {
         let annotation = param
