@@ -25,12 +25,12 @@ def request(host: str, method: str, path: str, bearer: str, key: str) -> str:
             "Accept": "application/json",
             "Authorization": f"Bearer {bearer}",
         })
-        result = connection.getresponse()
-        if not 200 <= result.status < 300:
-            raise Rejected(result.status)
-        body = result.read(65537)
-        if len(body) > 65536:
-            raise ValueError("large response")
+        with connection.getresponse() as result:
+            if not 200 <= result.status < 300:
+                raise Rejected(result.status)
+            body = result.read(65537)
+            if len(body) > 65536 or result.length:
+                raise ValueError("large or incomplete response")
         data = json.loads(body)
         if not isinstance(data, dict):
             raise ValueError("expected object")

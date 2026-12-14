@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from http.client import HTTPResponse
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -14,6 +15,15 @@ ENV = {
 }
 IDENTITY = b'{"value":"github-private"}'
 TOKEN = b'{"token":"npm-private"}'
+
+
+def response(status: int, body: bytes, missing: int = 0) -> HTTPResponse:
+    header = f"HTTP/1.1 {status} test\r\nContent-Length: {len(body) + missing}\r\n\r\n"
+    socket = Mock()
+    socket.makefile.return_value = io.BytesIO(header.encode() + body)
+    result = HTTPResponse(socket)
+    result.begin()
+    return result
 
 
 class PublisherCheck(unittest.TestCase):
@@ -38,8 +48,11 @@ class PublisherCheck(unittest.TestCase):
         for job in (release, release.split("\n  publish:\n", 1)[1]):
             self.assertTrue(job.startswith("    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')\n"))
         self.assertIn("python3 -I tools/release_tag.py", release)
+        self.assertIn("\n  packaging:\n    needs: validate\n", release)
+        self.assertIn("\n  proof:\n    needs: packaging\n", release)
+        self.assertIn("\n  name-guard:\n    needs: [validate, packaging]\n", release)
 
-    def run_check(self, expected: str, *replies: tuple[int, bytes] | Exception,
+    def run_check(self, expected: str, *replies: tuple[int, bytes] | HTTPResponse | Exception,
                   env: dict[str, str] = ENV) -> list[Mock]:
         import npm_oidc
 
@@ -49,9 +62,7 @@ class PublisherCheck(unittest.TestCase):
             if isinstance(reply, Exception):
                 connection.getresponse.side_effect = reply
             else:
-                status, body = reply
-                response = io.BytesIO(body)
-                connection.getresponse.return_value = Mock(status=status, read=response.read)
+                connection.getresponse.return_value = response(*reply) if isinstance(reply, tuple) else reply
             connections.append(connection)
         output = io.StringIO()
         with patch.dict(os.environ, env, clear=True), redirect_stderr(output), redirect_stdout(output), \
@@ -77,6 +88,11 @@ class PublisherCheck(unittest.TestCase):
             "POST", "/-/npm/v1/oidc/token/exchange/package/@gaspardip%2fblackhole",
             headers={"Accept": "application/json", "Authorization": "Bearer github-private"},
         )
+
+    def test_truncation_after_valid_json_is_a_failed_exchange(self) -> None:
+        self.run_check("GitHub identity failed\n", response(200, IDENTITY, missing=32))
+        self.run_check("GitHub identity succeeded\nnpm exchange failed\n",
+                       (200, IDENTITY), response(200, TOKEN, missing=32))
 
     def test_refuse_missing_credentials_and_untrusted_urls_before_connecting(self) -> None:
         for url in ("", "http://" + HOST, "https://fakeactions.githubusercontent.com", "https://" + HOST + "@evil.invalid",
