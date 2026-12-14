@@ -72,11 +72,11 @@ def live_pull(number: int, token: str, api_url: str) -> dict:
 
 def pages(path: str, token: str, api_url: str) -> Iterator[dict]:
     for page in range(1, 101):
-        rows = request_json(api_url, f"{path}?per_page=100&page={page}", token)
+        rows, more = request_json(api_url, f"{path}?per_page=100&page={page}", token)
         if not isinstance(rows, list) or len(rows) > 100 or not all(isinstance(r, dict) for r in rows):
             raise ValueError("invalid GitHub page")
         yield from rows
-        if len(rows) < 100:
+        if len(rows) < 100 and not more:
             return
     raise ValueError("incomplete GitHub pagination")
 
@@ -148,13 +148,13 @@ def app_jwt(app_id: str, private_key: str) -> str:
 
 
 def github(api_url: str, path: str, token: str, body: dict | None = None) -> dict:
-    result = request_json(api_url, path, token, body)
+    result, _ = request_json(api_url, path, token, body)
     if not isinstance(result, dict):
         raise ValueError("invalid GitHub object")
     return result
 
 
-def request_json(api_url: str, path: str, token: str, body: dict | None = None) -> object:
+def request_json(api_url: str, path: str, token: str, body: dict | None = None) -> tuple[object, bool]:
     data = json.dumps(body).encode() if body is not None else None
     request = Request(api_url + path, data=data, headers={
         "Accept": "application/vnd.github+json",
@@ -171,13 +171,17 @@ def request_json(api_url: str, path: str, token: str, body: dict | None = None) 
     with response:
         if response.status != (201 if body is not None else 200) or response.url != request.full_url:
             raise RuntimeError("unexpected GitHub response")
-        return json.load(response)
+        links = response.headers.get_all("Link", [])
+        more = any(re.search(r';\s*rel\s*=\s*"?next\b', link, re.IGNORECASE) for link in links)
+        return json.load(response), more
 
 
 def publish(snapshot: Snapshot, verdict: Verdict, *, app_id: str, private_key: str,
             read_token: str, details_url: str, api_url: str = "https://api.github.com") -> int:
     if not re.fullmatch(r"[1-9][0-9]*", app_id):
         raise ValueError("expected a numeric GitHub App ID")
+    changed = (verdict.job_result == "success" and verdict.conclusion == "success"
+               and bool(verdict.evidence) and not confirmed(snapshot, verdict.evidence, read_token, api_url))
     pull = live_pull(snapshot.number, read_token, api_url)
     if pull["head"]["sha"] != snapshot.head:
         raise ValueError("PR no longer matches the event head and target branch")
@@ -197,8 +201,7 @@ def publish(snapshot: Snapshot, verdict: Verdict, *, app_id: str, private_key: s
         summary = "The tip of main changed while the judge ran. Update the branch and rerun the judge."
     elif verdict.judged_on != datetime.now(timezone.utc).date().isoformat():
         summary = "Judged on another day. Re-run the whole judge."
-    elif verdict.conclusion == "success" and verdict.evidence and not confirmed(
-            snapshot, verdict.evidence, read_token, api_url):
+    elif changed:
         summary = "The review evidence changed or could not be confirmed. Refresh the judge."
     elif verdict.conclusion == "success":
         conclusion = "success"

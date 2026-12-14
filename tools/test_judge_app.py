@@ -41,6 +41,8 @@ class JudgeApp(unittest.TestCase):
     def setUp(self) -> None:
         self.requests: list[tuple[str, str, str, dict | None]] = []
         self.responses: dict[str, tuple[int, object]] = {}
+        self.links: dict[str, str] = {}
+        self.advance_on = ""
         self.pull = {
             "number": 7,
             "user": {"login": "opener"},
@@ -53,6 +55,8 @@ class JudgeApp(unittest.TestCase):
 
         class GitHub(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                if self.path == fixture.advance_on:
+                    fixture.main = "e" * 40
                 replies = {
                     f"{judge_app.REPO}/pulls/7": fixture.pull,
                     f"{judge_app.REPO}/installation": {"id": 42},
@@ -74,6 +78,8 @@ class JudgeApp(unittest.TestCase):
 
             def reply(self, status: int, body: object) -> None:
                 self.send_response(status)
+                if self.path in fixture.links:
+                    self.send_header("Link", fixture.links[self.path])
                 self.end_headers()
                 self.wfile.write(json.dumps(body).encode())
 
@@ -128,6 +134,21 @@ class JudgeApp(unittest.TestCase):
                 self.responses[self.permission] = status, data
                 self.publish("success", "success", evidence=evidence.digest())
                 self.assert_failure_check("review evidence")
+
+    def test_rechecks_main_after_reading_the_last_permission(self) -> None:
+        self.reviews()
+        evidence = judge_app.review_input(judge_app.Snapshot(7, HEAD, BASE), "read-token", self.api_url)
+        self.advance_on = self.permission
+        self.publish("success", "success", evidence=evidence.digest())
+        self.assert_failure_check("tip of main changed")
+
+    def test_short_review_page_does_not_hide_a_dismissal(self) -> None:
+        reviews = self.reviews()
+        self.links[self.review_page + "1"] = '<https://example.invalid/elsewhere>; rel="next"'
+        self.responses[self.review_page + "2"] = 200, [{**reviews[0], "state": "DISMISSED"}]
+        evidence = judge_app.review_input(judge_app.Snapshot(7, HEAD, BASE), "read-token", self.api_url)
+        self.assertEqual(evidence.approvals["reviews"], [])
+        self.assertIn(("GET", self.review_page + "2", "Bearer read-token", None), self.requests)
 
     def test_reads_every_page_and_does_not_count_a_missing_collaborator(self) -> None:
         reviews = self.reviews()
@@ -214,6 +235,23 @@ class JudgeApp(unittest.TestCase):
                 self.assertEqual(passed.conclusion, "success")
                 self.assertEqual(passed.summary, "blackhole ci: green")
                 self.assertRegex(passed.evidence, r"^[0-9a-f]{64}$")
+                if name == "test-file-deleted":
+                    self.main = base
+                    reviews[0] = {**approved, "state": "DISMISSED"}
+                    reviews.append({**approved, "user": {"login": "committer", "type": "User"}})
+                    self.responses[f"{judge_app.REPO}/collaborators/committer/permission"] = 200, {"permission": "admin"}
+                    with patch.dict(os.environ, {"PR_HEAD_SHA": base}):
+                        snapshot = judge_app.live_snapshot("7", base, "read-token", self.api_url)
+                        current = run()
+                    with patch.object(judge_app, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = datetime(2026, 11, 18, tzinfo=timezone.utc)
+                        for verdict in (passed, current):
+                            judge_app.publish(snapshot, verdict, app_id="19", private_key=self.private_key,
+                                              read_token="read-token", details_url=DETAILS, api_url=self.api_url)
+                            check = self.requests[-1][3]
+                            self.assertEqual(check["head_sha"], head)
+                            self.assertEqual(check["conclusion"], "failure" if verdict is passed else "action_required")
+                    reviews[:] = [approved]
                 self.responses[self.commits][1].append({"sha": base, "author": {"login": "someone"},
                                                        "committer": {"login": "other"}})
                 self.assertEqual(run().conclusion, initial)
@@ -263,12 +301,8 @@ class JudgeApp(unittest.TestCase):
         self.assertNotIn("JUDGE_APP_PRIVATE_KEY", judge)
         self.assertIn("JUDGE_APP_PRIVATE_KEY", publish)
         self.assertNotIn("client_payload.", publish)
-        with patch.dict(os.environ, {"PR_HEAD_SHA": "c" * 40}):
-            snapshot = judge_app.live_snapshot("7", BASE, "read-token", self.api_url)
-        self.assertEqual(snapshot, judge_app.Snapshot(7, HEAD, BASE))
-        self.publish("success", "action_required", summary=WAITING)
-        self.assertEqual(self.requests[-1][3]["head_sha"], HEAD)
-        self.assertEqual(self.requests[-1][3]["conclusion"], "action_required")
+        self.assertIn("PR_HEAD_SHA: ${{ steps.snapshot.outputs.head }}", judge)
+        self.assertIn("PR_HEAD_SHA: ${{ needs.judge.outputs.head }}", publish)
         for invalid in ("0", "-1", "7\n8", "true", "7/commits"):
             with self.assertRaises(ValueError):
                 judge_app.live_snapshot(invalid, BASE, "read-token", self.api_url)
