@@ -79,11 +79,24 @@ fn verify(tree: &str) -> Result<()> {
     }
     let snapshot = source.join("tests/corpus").join(format!("{tree}.snapshot"));
     if std::env::var("BLACKHOLE_BLESS").as_deref() == Ok("1") {
+        if !cfg!(feature = "development-rules") {
+            return Err("update the corpus with --features development-rules".into());
+        }
         fs::write(snapshot, actual)?;
         return Ok(());
     }
     // A checkout with core.autocrlf turns the snapshot's line endings into CRLF.
     let expected = fs::read_to_string(&snapshot)?.replace("\r\n", "\n");
+    #[cfg(not(feature = "development-rules"))]
+    let expected: String = expected
+        .split_inclusive('\n')
+        .filter(|line| {
+            !matches!(
+                line.split_whitespace().nth(1),
+                Some("boundary/no-import-cycles" | "ts/no-foreign-field-access")
+            )
+        })
+        .collect();
     if expected == actual {
         return Ok(());
     }

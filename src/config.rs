@@ -76,6 +76,7 @@ impl Config {
             bans: self.banned_imports(),
             folder_origins: &self.folder_origins,
             folder_denies: &self.folder_denies,
+            #[cfg(feature = "development-rules")]
             exclude: &self.exclude,
         }
     }
@@ -86,6 +87,7 @@ pub(crate) struct ImportPolicy<'a> {
     pub bans: &'a [String],
     pub folder_origins: &'a GlobSet,
     pub folder_denies: &'a [GlobSet],
+    #[cfg(feature = "development-rules")]
     pub exclude: &'a GlobSet,
 }
 

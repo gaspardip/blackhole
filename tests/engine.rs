@@ -6,6 +6,17 @@ mod rule_runner;
 use blackhole_check::engine::{Family, FileCtx, Finding, Findings, Gate, Rule, Run, registry, run};
 use rule_runner::run_rule;
 
+#[test]
+fn release_two_rules_require_a_development_build() {
+    for id in ["boundary/no-import-cycles", "ts/no-foreign-field-access"] {
+        assert_eq!(
+            registry().iter().any(|rule| rule.id == id),
+            cfg!(feature = "development-rules"),
+            "{id}"
+        );
+    }
+}
+
 fn mark(ctx: &FileCtx<'_>, findings: &mut Findings) {
     for (offset, _) in ctx.text.rmatch_indices('x') {
         findings.report(offset, Some("marker"));

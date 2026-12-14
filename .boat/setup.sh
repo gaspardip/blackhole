@@ -9,3 +9,5 @@ have=$(git --version | awk '{print $3}')
 [[ $(printf '%s\n' 2.45 "$have" | sort -V | head -1) == 2.45 ]] || { echo "git $have is older than 2.45" >&2; exit 1; }
 cargo clippy --locked --all-targets
 cargo test --locked --no-run
+cargo clippy --locked --all-targets --features development-rules
+cargo test --locked --no-run --features development-rules

@@ -1,3 +1,5 @@
+#![cfg(feature = "development-rules")]
+
 use std::fmt::Write as _;
 
 use blackhole_check::{

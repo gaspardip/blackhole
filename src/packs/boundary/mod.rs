@@ -24,12 +24,14 @@ fn check(path: &str, text: &str, limit: usize, findings: &mut Findings) {
 }
 
 mod bases;
+#[cfg(feature = "development-rules")]
 mod cycles;
 mod folder;
 mod importer;
 mod imports;
 mod links;
 mod module_object;
+#[cfg(feature = "development-rules")]
 mod relative_types;
 mod resolver;
 mod specifier;
@@ -39,12 +41,14 @@ use crate::{
     config::ImportPolicy,
     engine::{RepoCtx, TsCtx},
 };
+#[cfg(feature = "development-rules")]
 pub use cycles::CYCLES;
 pub(crate) use folder::ExportSource;
 pub use folder::FOLDER;
 use importer::{Importer, ReadingMode};
 pub(crate) use imports::{Import, runtime_specifiers};
 use imports::{Kind, collect as collect_imports};
+#[cfg(feature = "development-rules")]
 pub(crate) use relative_types::{DirectoryId, RelativeImporter, TypeFileId};
 use resolver::{Charge, Loaders, Tree};
 pub(crate) use resolver::{Reader, TS_ALIASES, TS_EXTENSIONS};
@@ -78,9 +82,11 @@ struct Resolution<'a, 'source> {
 
 pub(crate) struct Boundary<'a, 'source> {
     resolution: Result<Resolution<'a, 'source>, String>,
+    #[cfg(feature = "development-rules")]
     /// The class of the inventory error, so a rule that stops the scan on it keeps that class.
     inventory_fault: crate::Fault,
     policy: ImportPolicy<'a>,
+    #[cfg(feature = "development-rules")]
     graph: std::sync::Mutex<cycles::Graph>,
 }
 
@@ -90,6 +96,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
         reader: &'a Reader<'source>,
         policy: ImportPolicy<'a>,
     ) -> Self {
+        #[cfg(feature = "development-rules")]
         let inventory_fault = paths.as_ref().err().map_or(crate::Fault::Red, crate::fault);
         let resolution = paths.map_err(|error| error.to_string()).map(|paths| {
             let tree = Tree::from_paths(paths, reader);
@@ -98,12 +105,15 @@ impl<'a, 'source> Boundary<'a, 'source> {
         });
         Self {
             resolution,
+            #[cfg(feature = "development-rules")]
             inventory_fault,
             policy,
+            #[cfg(feature = "development-rules")]
             graph: std::sync::Mutex::default(),
         }
     }
 
+    #[cfg(feature = "development-rules")]
     pub(crate) fn relative_type_target(
         &self,
         importer: &RelativeImporter<'_>,
@@ -132,6 +142,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
         Ok(directory.and_then(|dir| index.target(dir, specifier, record_work)))
     }
 
+    #[cfg(feature = "development-rules")]
     pub(crate) fn type_file(&self, directory: DirectoryId, path: &str) -> Option<TypeFileId> {
         self.resolution
             .as_ref()
@@ -141,6 +152,7 @@ impl<'a, 'source> Boundary<'a, 'source> {
             .file(directory, path)
     }
 
+    #[cfg(feature = "development-rules")]
     pub(crate) fn type_file_path(&self, id: TypeFileId) -> Result<String, String> {
         Ok(self
             .resolution
@@ -254,7 +266,7 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "development-rules"))]
 mod tests {
     use super::{Boundary, Path, Reader, RelativeImporter, RepositoryPaths, TypeFileId};
     use crate::config::Config;

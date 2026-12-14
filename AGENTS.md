@@ -41,7 +41,7 @@ A private list of names must never appear in this repository: file contents, fil
 - Tests come first: a new behaviour starts as a failing test.
 
 Each rule needs a unique id, reject and accept fixtures, a root-cause fix and provenance.
-Run `BLACKHOLE_BLESS=1 ~/.agents/bin/heavy run -- cargo test --test fixtures` to update expectations, then review the diff.
+Run `BLACKHOLE_BLESS=1 ~/.agents/bin/heavy run -- cargo test --test fixtures --features development-rules` to update expectations, then review the diff. Use the same feature for corpus snapshots.
 Explain any changed line in `tests/corpus/*.snapshot` in the pull request.
 
 The ledger at `.blackhole/ledger` records existing findings by rule and path.
@@ -56,3 +56,4 @@ Standard repository judge files and base-configured `[guard] paths` also require
 These changes are protected: a change to `.github/`, `blackhole.toml` or anything under `.blackhole/` except the ledger; a change to the ledger that leaves it unreadable or allowing more than the base does once renames are followed; a file that arrives under an excluded path while a judged one leaves. A protected change waits for a person (exit 3) unless `--approvals <file>` shows an approval of the head commit by someone with write access who wrote none of the change: that person's last review in the file, comments aside, must approve the head. See [GitHub judge](README.md#github-judge) for how this repository publishes its verdict.
 Exit codes: 0 green, 1 red (the author's to fix), 3 waiting (only a person clears it: the `protected` and `tests` gates), 75 no verdict (the tool could not judge), 2 usage. Anything the checkout can cause is red and names the path and the fix; mark `no_verdict` only for causes outside it (git cannot start, the tool's own output, fetched commits), where the error is created. An unmarked error is red unless its kind is a resource failure.
 Add an evasion case with base/ and head/ trees, an expect file listing every gate, red or waiting, in sorted order (or green), and optional approvals.json. The harness derives the exit code from the gate classes. A case-level lcov.info supplies external coverage evidence at reports/lcov.info for the head. Use .keep for an empty tree.
+When a development rule changes the verdict, keep its full verdict in `expect` and put the release verdict in `expect-v1`. Both builds run every case.

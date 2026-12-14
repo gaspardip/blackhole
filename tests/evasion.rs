@@ -8,7 +8,14 @@ fn run(case: &Path) -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();
     let (base, head) = trees::revisions(case, root)?;
-    let expected = fs::read_to_string(case.join("expect"))?;
+    let v1 = case.join("expect-v1");
+    let expected = fs::read_to_string(
+        if !cfg!(feature = "development-rules") && v1.try_exists()? {
+            v1
+        } else {
+            case.join("expect")
+        },
+    )?;
     let mut lines = expected.lines();
     let gates = lines.next().ok_or("missing verdict")?;
     let day = lines

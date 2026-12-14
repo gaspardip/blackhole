@@ -7,7 +7,7 @@ use oxc::ast::{
     AstKind,
     ast::{
         AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty, Expression,
-        IdentifierReference, MemberExpression, SimpleAssignmentTarget,
+        IdentifierReference, MemberExpression,
     },
 };
 
@@ -70,7 +70,8 @@ pub(super) fn for_each_assignment_leaf<'a>(
 
 pub(super) enum WriteTarget<'a> {
     Assignment(&'a AssignmentTarget<'a>),
-    Update(&'a SimpleAssignmentTarget<'a>),
+    #[cfg(feature = "development-rules")]
+    Update(&'a oxc::ast::ast::SimpleAssignmentTarget<'a>),
     Delete(&'a Expression<'a>),
 }
 
@@ -79,6 +80,7 @@ pub(super) fn write_target(kind: AstKind<'_>) -> Option<WriteTarget<'_>> {
         AstKind::AssignmentExpression(assignment) => {
             Some(WriteTarget::Assignment(&assignment.left))
         }
+        #[cfg(feature = "development-rules")]
         AstKind::UpdateExpression(update) => Some(WriteTarget::Update(&update.argument)),
         AstKind::UnaryExpression(unary) if unary.operator.is_delete() => {
             Some(WriteTarget::Delete(&unary.argument))
@@ -106,7 +108,9 @@ pub(super) fn writes<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> bool {
         Some(WriteTarget::Delete(expression)) => expression
             .get_member_expr()
             .is_some_and(|m| protected_member(ctx, m)),
-        Some(WriteTarget::Update(_)) | None => false,
+        #[cfg(feature = "development-rules")]
+        Some(WriteTarget::Update(_)) => false,
+        None => false,
     }
 }
 

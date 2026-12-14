@@ -1,5 +1,7 @@
 # ts/no-foreign-field-access
 
+Only builds with the `development-rules` Cargo feature run this rule.
+
 A class owns changes to its fields. Ask it to make the change through a method so it can enforce its invariants.
 
 The rule reports a write from outside a class when the receiver's declaration identifies that class and the class body declares the field on the receiver's side. The rule reads declarations, so it still reports a write when runtime code installs a setter, deletes the field, mocks the module or passes a structural lookalike to an annotated parameter.
