@@ -2,13 +2,28 @@
 set -eu
 
 binary=$(node --input-type=commonjs -e '
-  const { realpathSync } = require("node:fs")
+  const { createHash } = require("node:crypto")
+  const { accessSync, constants, readFileSync, realpathSync, statSync } = require("node:fs")
   const { dirname, join } = require("node:path")
   const target = process.platform + "-" + process.arch
   if (process.platform === "linux" && !process.report.getReport().header.glibcVersionRuntime) {
     console.error("blackhole: the Linux binary requires glibc")
     process.exit(1)
   }
-  console.log(join(dirname(realpathSync(process.argv[1])), "native", target, "blackhole"))
+  try {
+    const root = dirname(realpathSync(process.argv[1]))
+    const path = join(root, "native", target, "blackhole")
+    const file = statSync(path)
+    if (!file.isFile() || !file.size) throw new Error("missing or empty executable")
+    accessSync(path, constants.R_OK | constants.X_OK)
+    const expected = require(join(root, "package.json")).nativeSha256[target]
+    if (createHash("sha256").update(readFileSync(path)).digest("hex") !== expected) {
+      throw new Error("checksum mismatch")
+    }
+    console.log(path)
+  } catch (error) {
+    console.error("blackhole: cannot verify " + target + " binary (" + (error.code || error.message) + "); reinstall the package")
+    process.exit(126)
+  }
 ' -- "$0")
 exec "$binary" "$@"

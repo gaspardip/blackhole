@@ -1,6 +1,7 @@
 """Stage built Cargo targets in a new directory ready for pnpm pack."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
@@ -24,11 +25,14 @@ def stage(target_dir: Path, package: Path, smoke_target: str | None) -> None:
     crate, = metadata["packages"]
     package.mkdir()
     targets = {smoke_target: TARGETS[smoke_target]} if smoke_target else TARGETS
+    digests: dict[str, str] = {}
     for triple, (os_name, cpu) in targets.items():
-        binary = package / "native" / f"{os_name}-{cpu}" / "blackhole"
+        platform = f"{os_name}-{cpu}"
+        binary = package / "native" / platform / "blackhole"
         binary.parent.mkdir(parents=True)
         shutil.copyfile(target_dir / triple / "release" / "blackhole", binary)
         binary.chmod(0o755)
+        digests[platform] = hashlib.sha256(binary.read_bytes()).hexdigest()
     launcher = package / "blackhole"
     shutil.copyfile(ROOT / "npm" / launcher.name, launcher)
     launcher.chmod(0o755)
@@ -41,6 +45,7 @@ def stage(target_dir: Path, package: Path, smoke_target: str | None) -> None:
         "license": crate["license"],
         "repository": crate["repository"],
         "bin": {"blackhole": launcher.name},
+        "nativeSha256": digests,
         "engines": {"node": ">=24"},
         "os": sorted({os_name for os_name, _ in targets.values()}),
         "cpu": sorted({cpu for _, cpu in targets.values()}),
