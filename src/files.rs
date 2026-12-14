@@ -317,19 +317,108 @@ mod checked_reads {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_display_name_of_a_deleted_file_cannot_substitute_for_its_descriptor() {
-        use std::os::fd::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let file = fs::File::create(root.join("gone")).unwrap();
         fs::remove_file(root.join("gone")).unwrap();
         fs::write(root.join("gone (deleted)"), "other").unwrap();
+        let error = read_descriptor(root, &file).unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_decoy_cannot_hide_an_unlinked_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = fs::File::create(root.join("gone")).unwrap();
+        fs::remove_file(root.join("gone")).unwrap();
+        fs::create_dir(root.join("gone (deleted)")).unwrap();
+        let error = read_descriptor(root, &file).unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_regular_decoy_does_not_turn_a_directory_descriptor_into_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("gone")).unwrap();
+        let folder = fs::File::open(root.join("gone")).unwrap();
+        fs::remove_dir(root.join("gone")).unwrap();
+        fs::write(root.join("gone (deleted)"), "other").unwrap();
+        assert_eq!(read_descriptor(root, &folder).unwrap(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pipe_descriptor_is_nonregular_even_when_its_display_name_is_absent() {
+        let (pipe, _writer) = std::io::pipe().unwrap();
+        assert_nonregular(&pipe);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_socket_descriptor_is_nonregular_even_when_its_display_name_is_absent() {
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_nonregular(&socket);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_nonregular(file: &impl std::os::fd::AsRawFd) {
+        let dir = tempfile::tempdir().unwrap();
+        let error = read_descriptor(dir.path(), file).unwrap_err();
+        assert_eq!(error.to_string(), "expected a regular file");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_descriptor(
+        root: &super::Path,
+        file: &impl std::os::fd::AsRawFd,
+    ) -> io::Result<Option<Vec<u8>>> {
         symlink(
             format!("/proc/self/fd/{}", file.as_raw_fd()),
             root.join("alias"),
-        )
-        .unwrap();
-        let error = super::read(root, "alias").unwrap_err();
-        assert_eq!(error.to_string(), "use a regular file with a stable path");
+        )?;
+        super::read(root, "alias")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_source_link_counts_toward_the_limit_before_skipping_a_directory_or_missing_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("folder")).unwrap();
+        for end in ["folder", "missing"] {
+            let mut previous = end.to_owned();
+            for n in 1..=41 {
+                let link = format!("{end}-{n}");
+                symlink(&previous, root.join(&link)).unwrap();
+                previous = link;
+            }
+            assert_eq!(super::read(root, &format!("{end}-40")).unwrap(), None);
+            let error = super::read(root, &previous).unwrap_err();
+            assert_eq!(
+                error.raw_os_error(),
+                Some(rustix::io::Errno::LOOP.raw_os_error())
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_can_use_a_chain_in_a_search_only_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("file"), "initial").unwrap();
+        symlink("file", sub.join("relay")).unwrap();
+        symlink("relay", sub.join("source")).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o111)).unwrap();
+        let read = super::read(root, "sub/source");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(read.unwrap().unwrap(), b"initial");
     }
 
     #[cfg(target_os = "linux")]
