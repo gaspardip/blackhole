@@ -81,10 +81,15 @@ def pages(path: str, token: str, api_url: str) -> Iterator[dict]:
     raise ValueError("incomplete GitHub pagination")
 
 
-def review_input(snapshot: Snapshot, token: str, api_url: str) -> Evidence:
+def verified_pull(snapshot: Snapshot, token: str, api_url: str) -> dict:
     pull = live_pull(snapshot.number, token, api_url)
     if pull["head"]["sha"] != snapshot.head:
-        raise ValueError("PR changed while collecting reviews")
+        raise ValueError("PR no longer matches the event head and target branch")
+    return pull
+
+
+def review_input(snapshot: Snapshot, token: str, api_url: str) -> Evidence:
+    pull = verified_pull(snapshot, token, api_url)
     authors = {login(pull.get("user"))}
     path = f"{REPO}/pulls/{snapshot.number}"
     commits = []
@@ -180,19 +185,17 @@ def publish(snapshot: Snapshot, verdict: Verdict, *, app_id: str, private_key: s
             read_token: str, details_url: str, api_url: str = "https://api.github.com") -> int:
     if not re.fullmatch(r"[1-9][0-9]*", app_id):
         raise ValueError("expected a numeric GitHub App ID")
-    changed = (verdict.job_result == "success" and verdict.conclusion == "success"
-               and bool(verdict.evidence) and not confirmed(snapshot, verdict.evidence, read_token, api_url))
-    pull = live_pull(snapshot.number, read_token, api_url)
-    if pull["head"]["sha"] != snapshot.head:
-        raise ValueError("PR no longer matches the event head and target branch")
-    tip = github(api_url, f"{REPO}/git/ref/heads/main", read_token)["object"]["sha"]
-
+    verified_pull(snapshot, read_token, api_url)
     jwt = app_jwt(app_id, private_key)
     installation = github(api_url, f"{REPO}/installation", jwt)["id"]
     token = github(api_url, f"/app/installations/{installation}/access_tokens", jwt, {
         "repositories": ["blackhole"], "permissions": {"checks": "write"},
     })["token"]
 
+    changed = (verdict.job_result == "success" and verdict.conclusion == "success"
+               and bool(verdict.evidence) and not confirmed(snapshot, verdict.evidence, read_token, api_url))
+    verified_pull(snapshot, read_token, api_url)
+    tip = github(api_url, f"{REPO}/git/ref/heads/main", read_token)["object"]["sha"]
     conclusion = "failure"
     title = "blackhole ci failed"
     if verdict.job_result != "success":
