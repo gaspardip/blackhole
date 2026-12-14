@@ -43,6 +43,7 @@ class JudgeApp(unittest.TestCase):
         self.responses: dict[str, tuple[int, object]] = {}
         self.links: dict[str, str] = {}
         self.advance_on = ""
+        self.dismiss_on_mint: dict | None = None
         self.pull = {
             "number": 7,
             "user": {"login": "opener"},
@@ -72,6 +73,8 @@ class JudgeApp(unittest.TestCase):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fixture.requests.append(("POST", self.path, self.headers["Authorization"], body))
                 if self.path == "/app/installations/42/access_tokens":
+                    if fixture.dismiss_on_mint is not None:
+                        fixture.dismiss_on_mint["state"] = "DISMISSED"
                     self.reply(201, {"token": "installation-token"})
                 else:
                     self.reply(201, {"id": 93, "app": {"id": 19}})
@@ -134,6 +137,13 @@ class JudgeApp(unittest.TestCase):
                 self.responses[self.permission] = status, data
                 self.publish("success", "success", evidence=evidence.digest())
                 self.assert_failure_check("review evidence")
+
+    def test_dismissal_during_token_minting_blocks_the_approved_head(self) -> None:
+        reviews = self.reviews()
+        evidence = judge_app.review_input(judge_app.Snapshot(7, HEAD, BASE), "read-token", self.api_url)
+        self.dismiss_on_mint = reviews[0]
+        self.publish("success", "success", evidence=evidence.digest())
+        self.assert_failure_check("review evidence")
 
     def test_rechecks_main_after_reading_the_last_permission(self) -> None:
         self.reviews()
@@ -322,8 +332,9 @@ class JudgeApp(unittest.TestCase):
         before = int(time.time())
         self.assertEqual(self.publish("success", "success"), 93)
         after = int(time.time())
-        pull, main, installation, mint, check = self.requests
+        pull, installation, mint, verified, main, check = self.requests
         self.assertEqual(pull, ("GET", f"{judge_app.REPO}/pulls/7", "Bearer read-token", None))
+        self.assertEqual(verified, pull)
         self.assertEqual(main, ("GET", f"{judge_app.REPO}/git/ref/heads/main", "Bearer read-token", None))
         self.assertEqual(installation[:2], ("GET", f"{judge_app.REPO}/installation"))
         self.assertEqual(mint, (
