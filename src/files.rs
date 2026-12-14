@@ -112,7 +112,9 @@ pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn linked_source(path: &Path, target: &Path) -> io::Result<PathBuf> {
+fn link_path(path: &Path, target: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
     let mut captured = path.with_file_name(target);
     if captured.as_os_str().len() >= libc::PATH_MAX as usize && target.is_relative() {
         let mut dir = path.parent().expect("source has a name").to_owned();
@@ -126,27 +128,61 @@ fn linked_source(path: &Path, target: &Path) -> io::Result<PathBuf> {
             dir = fs::canonicalize(dir.join(part))?;
         }
         captured = dir.join(rest.as_path());
-    }
-    match fs::canonicalize(&captured) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if fs::metadata(&captured)?.is_file() {
-                return Err(io::Error::other("use a regular file with a stable path"));
-            }
-            Err(error)
+        let bytes = target.as_os_str().as_bytes();
+        if bytes.ends_with(b"/") || bytes.ends_with(b"/.") {
+            captured.push("");
         }
-        result => result,
     }
+    Ok(captured)
+}
+
+#[cfg(unix)]
+fn linked_source(path: &Path, target: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
+    let first = link_path(path, target)?;
+    let mut at = first.clone();
+    for _ in 0..40 {
+        match fs::read_link(&at) {
+            Ok(next) => at = link_path(&at, &next)?,
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                if at == first {
+                    let named = fs::symlink_metadata(&at)?;
+                    return Ok((at, named));
+                }
+                let expected = fs::metadata(&first)?;
+                let named = fs::symlink_metadata(&at)?;
+                if named.is_dir() && expected.is_file() {
+                    return Err(io::ErrorKind::IsADirectory.into());
+                }
+                if !same(&expected, &named) {
+                    return Err(io::Error::other("use a regular file with a stable path"));
+                }
+                return Ok((at, named));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if at != first && fs::metadata(&first)?.is_file() {
+                    return Err(io::Error::other("use a regular file with a stable path"));
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::from_raw_os_error(libc::ELOOP))
 }
 
 #[cfg(unix)]
 fn source(path: PathBuf) -> io::Result<(PathBuf, fs::Metadata, bool)> {
-    let (path, link) = match fs::read_link(&path) {
-        Ok(target) => (linked_source(&path, &target)?, true),
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => (path, false),
-        Err(error) => return Err(error),
-    };
-    let meta = fs::symlink_metadata(&path)?;
-    Ok((path, meta, link))
+    match fs::read_link(&path) {
+        Ok(target) => {
+            let (at, meta) = linked_source(&path, &target)?;
+            Ok((at, meta, true))
+        }
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+            let meta = fs::symlink_metadata(&path)?;
+            Ok((path, meta, false))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(not(unix))]
@@ -300,9 +336,12 @@ mod checked_reads {
         let captured = fs::read_link(&path).unwrap();
         symlink("other", dir.path().join("new")).unwrap();
         fs::rename(dir.path().join("new"), &path).unwrap();
-        let resolved = linked_source(&path, &captured).unwrap();
-        assert_eq!(resolved, fs::canonicalize(&original).unwrap());
-        let named = fs::symlink_metadata(&resolved).unwrap();
+        let (resolved, named) = linked_source(&path, &captured).unwrap();
+        assert_eq!(
+            fs::canonicalize(&resolved).unwrap(),
+            fs::canonicalize(&original).unwrap()
+        );
+        assert_eq!(read_regular(&resolved, &named).unwrap(), b"initial");
         fs::remove_file(&original).unwrap();
         assert_eq!(
             read_regular(&resolved, &named).unwrap_err().kind(),
@@ -323,6 +362,60 @@ mod checked_reads {
         let target = format!("{}file", "./".repeat(2040));
         symlink(target, root.join("alias")).unwrap();
         assert_eq!(super::read(root, "alias").unwrap().unwrap(), b"initial");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_trailing_directory_requirement_survives_a_long_relative_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("file"), "initial").unwrap();
+        for (name, suffix) in [("slash", "/"), ("dot", "/.")] {
+            symlink(
+                format!("{}file{suffix}", "./".repeat(2040)),
+                root.join(name),
+            )
+            .unwrap();
+            assert_eq!(super::read(root, name).unwrap(), None);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_display_name_of_a_deleted_file_cannot_substitute_for_its_descriptor() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = fs::File::create(root.join("gone")).unwrap();
+        fs::remove_file(root.join("gone")).unwrap();
+        fs::write(root.join("gone (deleted)"), "other").unwrap();
+        symlink(
+            format!("/proc/self/fd/{}", file.as_raw_fd()),
+            root.join("alias"),
+        )
+        .unwrap();
+        let error = super::read(root, "alias").unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_short_link_can_reach_beyond_the_absolute_path_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let component = "a".repeat(250);
+        let mut parent = root.to_owned();
+        for _ in 0..15 {
+            parent.push(&component);
+            fs::create_dir(&parent).unwrap();
+        }
+        symlink(parent, root.join("jump")).unwrap();
+        let tail = format!("jump/{component}/{component}/file");
+        let file = root.join(&tail);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "deep").unwrap();
+        symlink(tail, root.join("alias")).unwrap();
+        assert_eq!(super::read(root, "alias").unwrap().unwrap(), b"deep");
     }
 
     #[test]
