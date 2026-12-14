@@ -1,5 +1,9 @@
-use crate::engine::{Finding, Gate, Rule, registry};
-use std::{collections::BTreeMap, fmt::Write, io};
+use crate::engine::{Finding, Gate, Rule, UNPARSEABLE, registry};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    io,
+};
 
 pub type Key = (String, String);
 pub type Counts = BTreeMap<Key, usize>;
@@ -102,6 +106,17 @@ pub fn excess(counts: &Counts, allowed: &Counts) -> Counts {
         .filter(|&(key, &n)| n > allowed.get(key).copied().unwrap_or(0))
         .map(|(key, &n)| (key.clone(), n))
         .collect()
+}
+
+pub(crate) fn stale_rows(ledger: &Counts, actual: &Counts) -> (Counts, BTreeSet<String>) {
+    let unread: BTreeSet<_> = actual
+        .keys()
+        .filter(|(rule, _)| rule == UNPARSEABLE.id)
+        .map(|(_, path)| path.clone())
+        .collect();
+    let mut stale = excess(ledger, actual);
+    stale.retain(|(_, path), _| !unread.contains(path));
+    (stale, unread)
 }
 
 /// The base counts, each under the path a rename gave its file.
