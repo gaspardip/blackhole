@@ -340,6 +340,7 @@ impl<'a> TsCtx<'a> {
 #[derive(Default)]
 pub struct Findings {
     hits: Vec<(usize, Option<String>, Option<Elsewhere>)>,
+    #[cfg(feature = "development-rules")]
     failure: Option<io::Error>,
 }
 
@@ -371,7 +372,11 @@ impl Findings {
     }
 }
 
-pub(crate) struct Elsewhere {
+#[cfg(not(feature = "development-rules"))]
+type Elsewhere = std::convert::Infallible;
+
+#[cfg(feature = "development-rules")]
+struct Elsewhere {
     path: String,
     bytes: Vec<u8>,
 }
@@ -624,8 +629,7 @@ fn collect<'r>(
         text: source.text(),
         comments: ts.as_deref().map(|ts| ts.comments),
     };
-    let mut hits = Vec::new();
-    for rule in rules {
+    rules.iter().try_fold(Vec::new(), |mut hits, rule| {
         let mut findings = Findings::default();
         match rule.run {
             Run::File(check) => check(&ctx, &mut findings),
@@ -661,6 +665,7 @@ fn collect<'r>(
             }
             Run::Diff(_) | Run::Structure(_) => (),
         }
+        #[cfg(feature = "development-rules")]
         if let Some(error) = findings.failure {
             return Err(error);
         }
@@ -670,8 +675,8 @@ fn collect<'r>(
                 .into_iter()
                 .map(|(at, note, elsewhere)| (at, rule, note, elsewhere)),
         );
-    }
-    Ok(hits)
+        Ok(hits)
+    })
 }
 
 pub(crate) fn parser_thread<T: Send>(
@@ -722,17 +727,15 @@ impl Source {
         Ok(())
     }
 
-    fn locate(&self, path: &str, hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
-        let mut here: Vec<Hit<'_>> = Vec::with_capacity(hits.len());
-        for (offset, rule, note, elsewhere) in hits {
-            match elsewhere {
-                Some(Elsewhere { path, bytes }) => {
-                    Source::new(&bytes).locate(&path, vec![(offset, rule, note, None)], result);
-                }
-                None => here.push((offset, rule, note, None)),
-            }
-        }
-        let mut hits = here;
+    fn locate(&self, path: &str, mut hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
+        #[cfg(feature = "development-rules")]
+        hits.retain_mut(|(offset, rule, note, elsewhere)| {
+            let Some(Elsewhere { path, bytes }) = elsewhere.take() else {
+                return true;
+            };
+            Source::new(&bytes).locate(&path, vec![(*offset, *rule, note.take(), None)], result);
+            false
+        });
         hits.sort_by_key(|(offset, _, _, _)| *offset);
         if self.nul.is_some() {
             // Text rules see stripped offsets. Line rules and encoding errors use decoded offsets.
