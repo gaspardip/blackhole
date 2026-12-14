@@ -1,8 +1,11 @@
+import hashlib
 import json
 import os
 import platform
 import re
+import selectors
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -31,10 +34,10 @@ class Distribution(unittest.TestCase):
             check=check, capture_output=True, text=True,
         )
 
-    def write_input(self, triple: str) -> None:
+    def write_input(self, triple: str, content: bytes | None = None) -> None:
         binary = self.root / triple / "release" / "blackhole"
         binary.parent.mkdir(parents=True)
-        binary.write_text(triple)
+        binary.write_bytes(triple.encode() if content is None else content)
 
     def test_crate_contains_only_rust_sources_and_package_metadata(self) -> None:
         files = subprocess.check_output(
@@ -65,6 +68,58 @@ class Distribution(unittest.TestCase):
             else:
                 self.assertGreater(result.returncode, 0, result.stderr)
 
+    def test_launcher_rejects_a_damaged_native_executable(self) -> None:
+        for target in BINARIES:
+            self.write_input(target, b"#!/bin/sh\necho original\n")
+        self.stage()
+        link = self.root / "linked cli"
+        link.symlink_to(self.package / "blackhole")
+        binaries = list((self.package / "native").glob("*/blackhole"))
+        self.assertEqual(subprocess.check_output([link]), b"original\n")
+        if os.geteuid() != 0:
+            for binary in binaries:
+                binary.chmod(0o111)
+            result = subprocess.run([link], capture_output=True)
+            self.assertEqual(result.returncode, 126, result)
+            self.assertIn(b"blackhole: cannot verify", result.stderr)
+            for binary in binaries:
+                binary.chmod(0o755)
+        for damage in [b"#!/bin/sh\necho tampered\n", b"echo sentinel\nexit 0\n", b"", None]:
+            with self.subTest(damage=damage):
+                for binary in binaries:
+                    if damage is None:
+                        binary.rename(binary.with_suffix(".missing"))
+                    else:
+                        binary.write_bytes(damage)
+                if damage and damage.startswith(b"#!"):
+                    self.assertEqual(subprocess.check_output([binaries[0]]), b"tampered\n")
+                result = subprocess.run([link, "--version"], capture_output=True)
+                self.assertEqual(result.returncode, 126, result)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"blackhole: cannot verify", result.stderr)
+
+    def test_launcher_preserves_native_pid_arguments_stdin_and_status(self) -> None:
+        for target in BINARIES:
+            self.write_input(target, b'#!/bin/sh\necho "$$"\nread -r line\necho "$1:$line"\nexit 42\n')
+        self.stage()
+        cli = self.package / "blackhole"
+        result = subprocess.run([cli, "two words"], input=b"hello\n", capture_output=True)
+        self.assertEqual(result.returncode, 42, result)
+        self.assertEqual(result.stdout.splitlines()[1:], [b"two words:hello"])
+        with subprocess.Popen([cli], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as child:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(child.stdout, selectors.EVENT_READ)
+                    self.assertTrue(ready.select(timeout=10))
+                    self.assertEqual(child.stdout.readline(), f"{child.pid}\n".encode())
+                child.terminate()
+                self.assertEqual(child.wait(timeout=10), -signal.SIGTERM)
+            finally:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_release_stages_each_native_executable_and_notices(self) -> None:
         for triple in BINARIES:
             self.write_input(triple)
@@ -77,6 +132,7 @@ class Distribution(unittest.TestCase):
             binary = self.package / "native" / platform / "blackhole"
             self.assertEqual(binary.read_text(), triple)
             self.assertTrue(binary.stat().st_mode & 0o111)
+            self.assertEqual(manifest["nativeSha256"][platform], hashlib.sha256(triple.encode()).hexdigest())
         for notice in ["LICENSE", "THIRD_PARTY_NOTICES.md"]:
             self.assertEqual((self.package / notice).read_bytes(), (ROOT / notice).read_bytes())
 

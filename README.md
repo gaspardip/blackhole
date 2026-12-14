@@ -253,7 +253,10 @@ the name anywhere else.
 `cargo package --locked` to build and verify the crate.
 
 The npm package `@gaspardip/blackhole` bundles the same CLI and requires
-Node.js 24 or later. Both distributions require Git 2.45 or later on the user's PATH.
+Node.js 24 or later. Keep the bundled binary readable and executable.
+The launcher verifies its SHA-256 checksum before each run. If verification
+fails, reinstall the package. Both distributions require Git 2.45 or later
+on the user's PATH.
 The prebuilt targets are:
 
 | Platform | x64 | Arm64 |
