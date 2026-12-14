@@ -306,6 +306,16 @@ the tested npm tarball, verified crate and `SHA256SUMS` for release.
    Use a `v*` tag ruleset to restrict creation to the maintainer and a separate ruleset to block updates and deletions for everyone.
    Set the `release` environment deployment policy to allow only `v*` tags.
    Turn off "Allow administrators to bypass configured protection rules" on the `release` environment.
+   Before the next tag, check the saved npm publisher for `@gaspardip/blackhole`
+   against step 1. With maintainer approval, temporarily allow the exact
+   `main` branch in the same environment. Keep required review enabled.
+   Send a repository dispatch to `gaspardip/blackhole` with only
+   `{"event_type":"blackhole-npm-oidc-check"}`. Verify the protected
+   `main` revision before approving the environment request. The job
+   requests a GitHub identity and exchanges it for an npm token, then
+   discards the token. It never publishes. Restore the tag-only policy
+   even if the job fails. Require both stages to succeed and confirm
+   the restored policy before tagging. A dry run cannot prove authentication.
 3. Once, for the adopter that soaks each candidate: create a GitHub App with
    no webhook and repository permissions Contents, Pull requests and Workflows
    (read and write), and install it only on that repository. In the `release` environment, add its ID, its private key and
