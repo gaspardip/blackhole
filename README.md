@@ -165,6 +165,12 @@ The hooks also do not catch these cases:
 
 ## Exit codes
 
+On Unix, local checks read ordinary source links under the link's name.
+A link to an unlinked file held open by another process blocks the check.
+Give the target a regular file path. Policy files must be regular files.
+The final open refuses symlinks. This does not protect against a concurrent
+replacement of a parent directory.
+
 `check`, `ledger`, `ci` and `object` end in one of five states, and each state
 has one next move.
 
