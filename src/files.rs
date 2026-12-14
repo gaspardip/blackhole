@@ -352,6 +352,18 @@ mod checked_reads {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_loop_at_the_display_name_cannot_hide_a_directory_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("gone")).unwrap();
+        let folder = fs::File::open(root.join("gone")).unwrap();
+        fs::remove_dir(root.join("gone")).unwrap();
+        symlink("gone (deleted)", root.join("gone (deleted)")).unwrap();
+        assert_eq!(read_descriptor(root, &folder).unwrap(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_pipe_descriptor_is_nonregular_even_when_its_display_name_is_absent() {
         let (pipe, _writer) = std::io::pipe().unwrap();
         assert_nonregular(&pipe);
@@ -386,21 +398,45 @@ mod checked_reads {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_source_link_counts_toward_the_limit_before_skipping_a_directory_or_missing_path() {
+        assert_link_limit("sub", 39);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn directory_components_count_toward_the_kernel_link_limit() {
+        assert_link_limit("parent", 38);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_link_limit(parent: &str, allowed: usize) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        fs::create_dir(root.join("folder")).unwrap();
-        for end in ["folder", "missing"] {
-            let mut previous = end.to_owned();
-            for n in 1..=41 {
-                let link = format!("{end}-{n}");
-                symlink(&previous, root.join(&link)).unwrap();
-                previous = link;
+        fs::create_dir(root.join("sub")).unwrap();
+        symlink("sub", root.join("parent")).unwrap();
+        fs::write(root.join("sub/file"), "original").unwrap();
+        fs::create_dir(root.join("sub/folder")).unwrap();
+        for end in ["file", "folder", "missing"] {
+            let mut target = end.to_owned();
+            for n in 1..=allowed + 1 {
+                let name = format!("{end}-{n}");
+                symlink(target, root.join("sub").join(&name)).unwrap();
+                target = name;
             }
-            assert_eq!(super::read(root, &format!("{end}-40")).unwrap(), None);
-            let error = super::read(root, &previous).unwrap_err();
+            let valid = format!("{end}-valid");
+            symlink(format!("{parent}/{end}-{allowed}"), root.join(&valid)).unwrap();
             assert_eq!(
-                error.raw_os_error(),
+                super::read(root, &valid).unwrap(),
+                (end == "file").then(|| b"original".to_vec())
+            );
+            symlink(format!("{parent}/{target}"), root.join(end)).unwrap();
+            let expected = fs::metadata(root.join(end)).unwrap_err();
+            assert_eq!(
+                expected.raw_os_error(),
                 Some(rustix::io::Errno::LOOP.raw_os_error())
+            );
+            assert_eq!(
+                super::read(root, end).unwrap_err().raw_os_error(),
+                expected.raw_os_error()
             );
         }
     }

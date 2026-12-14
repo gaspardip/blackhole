@@ -1,7 +1,7 @@
 use super::{Path, PathBuf, fs, io, not_regular, read_checked};
 use rustix::{
     fd::{AsFd, BorrowedFd, OwnedFd},
-    fs::{AtFlags, CWD, FileType, Mode, OFlags, Stat, fstat, openat, readlinkat, statat},
+    fs::{AtFlags, CWD, FileType, Mode, OFlags, Stat, fstat, openat, readlinkat, stat, statat},
     io::Errno,
 };
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
@@ -89,7 +89,10 @@ impl Target {
         Ok(statat(self.dir(), &self.path, flags)?)
     }
 
-    fn locate(&self) -> io::Result<(Option<Self>, Stat)> {
+    fn locate(
+        &self,
+        inspect: &impl Fn(&Self, AtFlags) -> io::Result<Stat>,
+    ) -> io::Result<(Option<Self>, Stat)> {
         let mut next = None;
         for _ in 0..40 {
             let at = next.as_ref().unwrap_or(self);
@@ -99,7 +102,7 @@ impl Target {
                     next = Some(Self::capture(at.dir(), &at.path, payload)?);
                 }
                 Err(Errno::INVAL) => {
-                    let named = at.inspect(AtFlags::SYMLINK_NOFOLLOW)?;
+                    let named = inspect(at, AtFlags::SYMLINK_NOFOLLOW)?;
                     return Ok((next, named));
                 }
                 Err(error) => return Err(error.into()),
@@ -108,14 +111,19 @@ impl Target {
         Err(Errno::LOOP.into())
     }
 
-    fn resolve(self, classify: impl FnOnce(&Self) -> io::Result<Stat>) -> io::Result<(Self, Stat)> {
-        let frozen = match self.locate() {
+    fn resolve(
+        self,
+        inspect: impl Fn(&Self, AtFlags) -> io::Result<Stat>,
+    ) -> io::Result<(Self, Stat)> {
+        let frozen = match self.locate(&inspect) {
+            Ok((_, named)) if FileType::from_raw_mode(named.st_mode) == FileType::Symlink => {
+                return Err(unstable());
+            }
             Ok((None, named)) => return Ok((self, named)),
             Ok((Some(leaf), named)) => Some((leaf, named)),
-            Err(e) if e.raw_os_error() == Some(Errno::LOOP.raw_os_error()) => return Err(e),
             Err(_) => None,
         };
-        let expected = classify(&self).map_err(|e| match &frozen {
+        let expected = inspect(&self, AtFlags::empty()).map_err(|e| match &frozen {
             Some((_, named)) if FileType::from_raw_mode(named.st_mode) == FileType::RegularFile => {
                 after_inspection(e)
             }
@@ -141,11 +149,20 @@ impl Target {
 }
 
 pub(super) fn linked_source(path: &Path, target: PathBuf) -> io::Result<(Target, Stat)> {
-    Target::capture(CWD, path, target)?.resolve(|route| route.inspect(AtFlags::empty()))
+    Target::capture(CWD, path, target)?.resolve(Target::inspect)
 }
 
 pub(super) fn read_link(path: &Path, target: PathBuf) -> io::Result<Option<Vec<u8>>> {
-    let (at, named) = linked_source(path, target)?;
+    let captured = linked_source(path, target);
+    let full_route = match stat(path) {
+        Ok(named) => named,
+        Err(Errno::NOENT | Errno::NOTDIR) => return Err(captured.err().unwrap_or_else(unstable)),
+        Err(error) => return Err(error.into()),
+    };
+    let (at, named) = captured.map_err(after_inspection)?;
+    if !same(&named, &full_route) {
+        return Err(unstable());
+    }
     match FileType::from_raw_mode(named.st_mode) {
         FileType::RegularFile => at.read(&named).map(Some).map_err(after_inspection),
         FileType::Directory => Ok(None),
@@ -167,7 +184,10 @@ mod checked_reads {
         symlink("file", root.join("relay")).unwrap();
         let route = Target::capture(CWD, &root.join("source"), "relay".into()).unwrap();
         let (leaf, named) = route
-            .resolve(|route| {
+            .resolve(|route, flags| {
+                if !flags.is_empty() {
+                    return route.inspect(flags);
+                }
                 let observed = route.inspect(AtFlags::empty())?;
                 fs::rename(&file, root.join("saved"))?;
                 symlink("saved", &file)?;
@@ -186,12 +206,38 @@ mod checked_reads {
         symlink("file", root.join("relay")).unwrap();
         let route = Target::capture(CWD, &root.join("source"), "relay".into()).unwrap();
         let error = route
-            .resolve(|route| {
+            .resolve(|route, flags| {
+                if !flags.is_empty() {
+                    return route.inspect(flags);
+                }
                 fs::remove_file(&file)?;
                 route.inspect(AtFlags::empty())
             })
             .unwrap_err();
         assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[test]
+    fn a_replacement_link_observed_during_inspection_cannot_hide_a_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("file");
+        symlink("file", root.join("relay")).unwrap();
+        for target in [".", "missing"] {
+            fs::write(&file, "original").unwrap();
+            let route = Target::capture(CWD, &root.join("source"), "relay".into()).unwrap();
+            let error = route
+                .resolve(|entry, flags| {
+                    if flags == AtFlags::SYMLINK_NOFOLLOW {
+                        fs::remove_file(&file)?;
+                        symlink(target, &file)?;
+                    }
+                    entry.inspect(flags)
+                })
+                .unwrap_err();
+            assert_eq!(error.to_string(), "use a regular file with a stable path");
+            fs::remove_file(&file).unwrap();
+        }
     }
 
     #[test]
