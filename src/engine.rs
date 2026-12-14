@@ -1,10 +1,7 @@
 use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::{
-        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths, TypeFileId},
-        ts::no_foreign_field_access::ClassSource,
-    },
+    packs::boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
     verdict::Change,
 };
 use globset::GlobSet;
@@ -19,7 +16,7 @@ use oxc::{
 };
 use std::{
     cell::{Cell, OnceCell},
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     io,
     num::NonZeroUsize,
     path::Path,
@@ -119,11 +116,16 @@ pub(crate) fn package_dir(path: &str) -> Option<&Path> {
         .filter(|_| path.file_name().is_some_and(|name| name == "package.json"))
 }
 
-type TypeDependencies = Mutex<HashMap<TypeFileId, Option<Arc<Dependency>>>>;
+#[cfg(feature = "development-rules")]
+use crate::packs::{boundary::TypeFileId, ts::no_foreign_field_access::ClassSource};
+
+#[cfg(feature = "development-rules")]
+type TypeDependencies = Mutex<std::collections::HashMap<TypeFileId, Option<Arc<Dependency>>>>;
 
 pub struct RepoCtx<'a, 'source> {
     pub(crate) boundary: Boundary<'a, 'source>,
     dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
+    #[cfg(feature = "development-rules")]
     type_dependencies: TypeDependencies,
 }
 
@@ -136,10 +138,12 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
         Self {
             boundary: Boundary::new(paths, reader, policy),
             dependencies: Mutex::default(),
+            #[cfg(feature = "development-rules")]
             type_dependencies: Mutex::default(),
         }
     }
 
+    #[cfg(feature = "development-rules")]
     pub(crate) fn type_dependency(
         &self,
         id: TypeFileId,
@@ -205,6 +209,7 @@ pub(crate) struct Dependency {
 
 struct DependencySummary {
     exports: ExportSource,
+    #[cfg(feature = "development-rules")]
     classes: Arc<ClassSource>,
 }
 
@@ -217,6 +222,7 @@ impl Dependency {
         Ok(&self.summary(repo, parent)?.exports)
     }
 
+    #[cfg(feature = "development-rules")]
     pub(crate) fn classes(
         &self,
         repo: &RepoCtx<'_, '_>,
@@ -237,6 +243,7 @@ impl Dependency {
                     let module = Arc::new(ModuleSource::new(Arc::clone(&self.path), ts));
                     DependencySummary {
                         exports: ExportSource::new(ts, module),
+                        #[cfg(feature = "development-rules")]
                         classes: Arc::new(ClassSource::new(ts, Arc::clone(&self.path))),
                     }
                 })
@@ -333,6 +340,7 @@ impl<'a> TsCtx<'a> {
 #[derive(Default)]
 pub struct Findings {
     hits: Vec<(usize, Option<String>, Option<Elsewhere>)>,
+    #[cfg(feature = "development-rules")]
     failure: Option<io::Error>,
 }
 
@@ -341,6 +349,7 @@ impl Findings {
         self.hits.push((offset, note.map(str::to_owned), None));
     }
 
+    #[cfg(feature = "development-rules")]
     /// A repository rule's finding at `offset` of another file's parsed text.
     pub(crate) fn report_in(
         &mut self,
@@ -356,13 +365,18 @@ impl Findings {
         ));
     }
 
+    #[cfg(feature = "development-rules")]
     /// The rule could not judge this file; the scan stops with this error.
     pub(crate) fn fail(&mut self, error: io::Error) {
         self.failure.get_or_insert(error);
     }
 }
 
-pub(crate) struct Elsewhere {
+#[cfg(not(feature = "development-rules"))]
+type Elsewhere = std::convert::Infallible;
+
+#[cfg(feature = "development-rules")]
+struct Elsewhere {
     path: String,
     bytes: Vec<u8>,
 }
@@ -397,6 +411,7 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::boundary::BANNED,
         crate::packs::boundary::SIZE,
         crate::packs::boundary::FOLDER,
+        #[cfg(feature = "development-rules")]
         crate::packs::boundary::CYCLES,
         crate::packs::core::no_suppression::RULE,
         UNPARSEABLE,
@@ -410,6 +425,7 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_explicit_return_types::RULE,
         crate::packs::ts::no_fixed_sleep::RULE,
         crate::packs::ts::no_flake_masking::RULE,
+        #[cfg(feature = "development-rules")]
         crate::packs::ts::no_foreign_field_access::RULE,
         crate::packs::ts::no_known_value_widening::RULE,
         crate::packs::ts::no_non_null_assertion::RULE,
@@ -613,8 +629,7 @@ fn collect<'r>(
         text: source.text(),
         comments: ts.as_deref().map(|ts| ts.comments),
     };
-    let mut hits = Vec::new();
-    for rule in rules {
+    rules.iter().try_fold(Vec::new(), |mut hits, rule| {
         let mut findings = Findings::default();
         match rule.run {
             Run::File(check) => check(&ctx, &mut findings),
@@ -650,6 +665,7 @@ fn collect<'r>(
             }
             Run::Diff(_) | Run::Structure(_) => (),
         }
+        #[cfg(feature = "development-rules")]
         if let Some(error) = findings.failure {
             return Err(error);
         }
@@ -659,8 +675,8 @@ fn collect<'r>(
                 .into_iter()
                 .map(|(at, note, elsewhere)| (at, rule, note, elsewhere)),
         );
-    }
-    Ok(hits)
+        Ok(hits)
+    })
 }
 
 pub(crate) fn parser_thread<T: Send>(
@@ -711,17 +727,15 @@ impl Source {
         Ok(())
     }
 
-    fn locate(&self, path: &str, hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
-        let mut here: Vec<Hit<'_>> = Vec::with_capacity(hits.len());
-        for (offset, rule, note, elsewhere) in hits {
-            match elsewhere {
-                Some(Elsewhere { path, bytes }) => {
-                    Source::new(&bytes).locate(&path, vec![(offset, rule, note, None)], result);
-                }
-                None => here.push((offset, rule, note, None)),
-            }
-        }
-        let mut hits = here;
+    fn locate(&self, path: &str, mut hits: Vec<Hit<'_>>, result: &mut Vec<Finding>) {
+        #[cfg(feature = "development-rules")]
+        hits.retain_mut(|(offset, rule, note, elsewhere)| {
+            let Some(Elsewhere { path, bytes }) = elsewhere.take() else {
+                return true;
+            };
+            Source::new(&bytes).locate(&path, vec![(*offset, *rule, note.take(), None)], result);
+            false
+        });
         hits.sort_by_key(|(offset, _, _, _)| *offset);
         if self.nul.is_some() {
             // Text rules see stripped offsets. Line rules and encoding errors use decoded offsets.
@@ -1020,6 +1034,7 @@ fn run_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "development-rules")]
     #[test]
     fn dependency_errors_share_their_message_across_importers() {
         let reader = Reader::new(|_| Ok(Some(b"export class {".to_vec())));
@@ -1051,6 +1066,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "development-rules")]
     #[test]
     fn a_cycle_member_edited_during_the_scan_stops_the_scan() {
         let files: [(&str, &[u8]); 3] = [
@@ -1093,6 +1109,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "development-rules")]
     #[test]
     fn the_scanned_file_edited_after_it_was_read_stops_the_scan() {
         let files: [(&str, &[u8]); 2] =
@@ -1127,6 +1144,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "development-rules")]
     #[test]
     fn a_cycle_member_edited_before_its_own_scan_stops_the_scan() {
         let files: [(&str, &[u8]); 3] = [
@@ -1165,6 +1183,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "development-rules")]
     #[test]
     fn a_cycle_member_other_than_the_first_edited_before_its_own_scan_stops_the_scan() {
         let files: [(&str, &[u8]); 3] = [
@@ -1203,6 +1222,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(feature = "development-rules")]
     #[test]
     fn a_failed_read_of_a_cycle_member_keeps_its_class() {
         let files: [(&str, &[u8]); 2] =

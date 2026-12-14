@@ -1267,6 +1267,7 @@ fn unreadable_resolver_configuration_is_advisory_across_commands() {
 #[path = "boundary/folders.rs"]
 mod folders;
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_import_cycle_is_reported_at_its_first_file_when_only_another_member_is_checked() {
     let dir = repository(
@@ -1296,6 +1297,7 @@ fn an_import_cycle_is_reported_at_its_first_file_when_only_another_member_is_che
     }
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_import_of_a_linked_runtime_file_is_no_cycle_edge() {
     let out = judge(
@@ -1310,6 +1312,7 @@ fn an_import_of_a_linked_runtime_file_is_no_cycle_edge() {
     assert!(!out.contains("no-import-cycles"), "{out}");
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_escaped_package_import_target_behind_a_link_is_no_cycle_edge() {
     let out = judge(
@@ -1325,6 +1328,7 @@ fn an_escaped_package_import_target_behind_a_link_is_no_cycle_edge() {
     assert!(!out.contains("no-import-cycles"), "{out}");
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_escaped_package_export_target_behind_a_link_is_no_cycle_edge() {
     let out = judge(
@@ -1343,6 +1347,7 @@ fn an_escaped_package_export_target_behind_a_link_is_no_cycle_edge() {
     assert!(!out.contains("no-import-cycles"), "{out}");
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_escaped_package_export_behind_an_extension_alias_and_a_link_is_no_cycle_edge() {
     let out = judge(
@@ -1361,6 +1366,7 @@ fn an_escaped_package_export_behind_an_extension_alias_and_a_link_is_no_cycle_ed
     assert!(!out.contains("no-import-cycles"), "{out}");
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn an_unreadable_repository_inventory_stops_ci_instead_of_skipping_cycles() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -1396,6 +1402,7 @@ fn an_unreadable_repository_inventory_stops_ci_instead_of_skipping_cycles() {
     );
 }
 
+#[cfg(feature = "development-rules")]
 #[test]
 fn ci_asks_to_drop_a_cycle_row_whose_finding_did_not_follow_the_move() {
     let dir = repository(

@@ -21,6 +21,7 @@ impl Links {
         )
     }
 
+    #[cfg(feature = "development-rules")]
     pub(super) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.0.keys().map(PathBuf::as_path)
     }

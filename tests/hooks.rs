@@ -1223,6 +1223,7 @@ fn git_killed_on(dir: &Path, subcommand: &str, signal: &str, once: bool) {
     );
 }
 
+#[cfg(feature = "development-rules")]
 #[cfg(unix)]
 #[test]
 fn a_stopped_inventory_listing_keeps_no_verdict_for_a_file_with_imports() {
