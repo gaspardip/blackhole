@@ -1,5 +1,7 @@
 # boundary/no-import-cycles
 
+Only builds with the `development-rules` Cargo feature run this rule.
+
 ## Catches
 
 - Two or more judged files whose runtime imports form a circle (`pair`).

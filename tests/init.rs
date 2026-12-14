@@ -2316,6 +2316,32 @@ fn older_judge(root: &Path) {
     fs::remove_file(root.join(RERUN_WORKFLOW)).unwrap();
 }
 
+#[cfg(not(feature = "development-rules"))]
+#[test]
+fn release_one_adopts_and_upgrades_without_design_rule_allowances() {
+    let dir = repo();
+    let root = dir.path();
+    for scenario in ["import-cycle", "foreign-field-destructuring"] {
+        for file in fs::read_dir(Path::new("evasion").join(scenario).join("head")).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), root.join(file.file_name())).unwrap();
+        }
+    }
+    init(root, true);
+    let ledger = root.join(".blackhole/ledger");
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), "blackhole-ledger 1\n");
+    older_judge(root);
+    cli::run(root, &["upgrade"], 0);
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), "blackhole-ledger 1\n");
+    assert_eq!(check(root, &[], 0).stdout, b"");
+    fs::write(root.join("other.ts"), "// remove this\n").unwrap();
+    assert!(
+        check(root, &[], 1)
+            .stdout
+            .starts_with(b"other.ts:1:1 ts/no-comments")
+    );
+}
+
 #[test]
 fn upgrade_rewrites_only_the_judge_workflows() {
     let dir = repo();

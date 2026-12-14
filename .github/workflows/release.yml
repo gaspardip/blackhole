@@ -100,6 +100,13 @@ jobs:
           printf '{"private":true}\n' > "${RUNNER_TEMP}/blackhole-proof/package.json"
           pnpm --dir "${RUNNER_TEMP}/blackhole-proof" add --offline --ignore-scripts "$PWD"/dist/*.tgz
           python3 -I tools/release_scenarios.py "${RUNNER_TEMP}/blackhole-proof/node_modules/.bin/blackhole" evasion
+      - name: Run the same scenarios against the verified crate
+        run: |
+          crate="${RUNNER_TEMP}/blackhole-crate"
+          mkdir "$crate"
+          tar -xzf dist/*.crate --strip-components=1 -C "$crate"
+          cargo build --locked --manifest-path "$crate/Cargo.toml" --target-dir "$crate/target"
+          python3 -I tools/release_scenarios.py "$crate/target/debug/blackhole" evasion
       # Step 19 adds adoption recordings, fork backtests and the replay benchmark.
 
   name-guard:

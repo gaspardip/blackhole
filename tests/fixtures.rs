@@ -214,7 +214,12 @@ fn verify(rule: &Rule, dir: &Path) {
 #[test]
 fn fixtures() {
     let root = Path::new("rules");
-    let expected: BTreeSet<_> = registry().iter().map(|r| root.join(r.id)).collect();
+    let mut expected: BTreeSet<_> = registry().iter().map(|r| root.join(r.id)).collect();
+    if !cfg!(feature = "development-rules") {
+        expected.extend(
+            ["boundary/no-import-cycles", "ts/no-foreign-field-access"].map(|id| root.join(id)),
+        );
+    }
     let families: BTreeSet<_> = expected
         .iter()
         .map(|p| p.parent().unwrap().to_owned())

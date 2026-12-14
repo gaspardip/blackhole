@@ -11,10 +11,11 @@ if [ "${have}" != "${want}" ]; then
   exit 1
 fi
 cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-if [ "${BLACKHOLE_SHARED_CPU:-}" = 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
-  echo "bin/check: timing tests left to local and CI runs"
-  python3 -I -c '
+check_build() {
+  cargo clippy --locked --all-targets "$@" -- -D warnings
+  if [ "${BLACKHOLE_SHARED_CPU:-}" = 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "bin/check: timing tests left to local and CI runs"
+    python3 -I -c '
 import json
 import os
 import subprocess
@@ -25,7 +26,7 @@ metadata = json.loads(subprocess.check_output(
 ))
 # Same selection as plain `cargo test`: every target whose manifest leaves `test` on.
 flags = {"bin": "--bin", "test": "--test", "example": "--example", "bench": "--bench"}
-command = ["cargo", "test", "--locked"]
+command = ["cargo", "test", "--locked", *sys.argv[1:]]
 integration_tests = 0
 for package in metadata["packages"]:
     for target in package["targets"]:
@@ -42,10 +43,13 @@ for package in metadata["packages"]:
 if not integration_tests:
     sys.exit("bin/check: no integration test targets selected")
 os.execvp(command[0], command)
-'
-  cargo test --locked --doc
-else
-  cargo test --locked
-fi
+' "$@"
+    cargo test --locked --doc "$@"
+  else
+    cargo test --locked "$@"
+  fi
+}
+check_build
+check_build --features development-rules
 python3 -I -m unittest discover -s tools
 cargo run --locked --quiet -- check
