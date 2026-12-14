@@ -89,12 +89,12 @@ impl Target {
         Ok(statat(self.dir(), &self.path, flags)?)
     }
 
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn directory_only(&self) -> io::Result<Option<Stat>> {
-        let mut directory = self.path.clone();
-        directory.push("");
-        match statat(self.dir(), &directory, AtFlags::empty()) {
-            Ok(folder) => Ok(Some(folder)),
-            Err(Errno::NOTDIR | Errno::NAMETOOLONG) => Ok(None),
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        match openat(self.dir(), &self.path, flags, Mode::empty()) {
+            Ok(folder) => Ok(Some(fstat(folder)?)),
+            Err(Errno::NOTDIR) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
@@ -108,6 +108,7 @@ impl Target {
             let at = next.as_ref().unwrap_or(self);
             match readlinkat(at.dir(), &at.path, Vec::new()) {
                 Ok(name) => {
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
                     if next.is_none()
                         && let Some(folder) = self.directory_only()?
                     {
@@ -138,29 +139,22 @@ impl Target {
             Ok((Some(leaf), named)) => Some((leaf, named)),
             Err(_) => None,
         };
-        let expected = inspect(&self, AtFlags::empty()).map_err(|e| match &frozen {
-            Some((_, named)) if FileType::from_raw_mode(named.st_mode) == FileType::RegularFile => {
-                after_inspection(e)
-            }
-            _ => e,
-        })?;
+        let regular = frozen.as_ref().is_some_and(|(_, named)| {
+            FileType::from_raw_mode(named.st_mode) == FileType::RegularFile
+        });
+        let expected = inspect(&self, AtFlags::empty())
+            .map_err(|e| if regular { after_inspection(e) } else { e })?;
         let kind = FileType::from_raw_mode(expected.st_mode);
         if kind == FileType::Directory
-            && let Some((leaf, named)) = &frozen
-            && FileType::from_raw_mode(named.st_mode) == FileType::RegularFile
+            && (regular || cfg!(any(target_os = "linux", target_os = "android")))
         {
-            let current = leaf
-                .inspect(AtFlags::SYMLINK_NOFOLLOW)
-                .map_err(after_inspection)?;
-            if !same(named, &current) {
-                return Err(unstable());
-            }
+            return Err(unstable());
         }
         if kind != FileType::RegularFile {
             return Ok((self, expected));
         }
         let (leaf, named) = frozen.ok_or_else(unstable)?;
-        if expected.st_nlink == 0 || !same(&expected, &named) {
+        if !regular || expected.st_nlink == 0 || !same(&expected, &named) {
             return Err(unstable());
         }
         Ok((leaf, named))
@@ -269,6 +263,15 @@ mod checked_reads {
 
     #[test]
     fn a_frozen_regular_leaf_replaced_by_a_link_to_a_directory_blocks() {
+        directory_swap("file");
+    }
+
+    #[test]
+    fn retargeting_a_relay_to_a_directory_cannot_hide_the_frozen_file() {
+        directory_swap("relay");
+    }
+
+    fn directory_swap(name: &str) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let file = root.join("file");
@@ -278,8 +281,8 @@ mod checked_reads {
         let error = route
             .resolve(|entry, flags| {
                 if flags.is_empty() {
-                    fs::rename(&file, root.join("saved"))?;
-                    symlink(".", &file)?;
+                    fs::rename(root.join(name), root.join("saved"))?;
+                    symlink(".", root.join(name))?;
                 }
                 entry.inspect(flags)
             })
@@ -290,6 +293,12 @@ mod checked_reads {
     #[cfg(target_os = "linux")]
     #[test]
     fn replacing_display_text_cannot_change_a_directory_descriptor() {
+        directory_descriptor(false);
+        directory_descriptor(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn directory_descriptor(at_limit: bool) {
         use std::os::fd::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -298,7 +307,12 @@ mod checked_reads {
         fs::remove_dir(root.join("gone")).unwrap();
         let display = root.join("gone (deleted)");
         fs::write(&display, "decoy").unwrap();
-        let payload = format!("/proc/self/fd/{}", folder.as_raw_fd());
+        let mut payload = format!("/proc/self/fd/{}", folder.as_raw_fd());
+        if at_limit {
+            payload.insert_str(0, &"/".repeat(4095 - payload.len()));
+        }
+        let actual = rustix::fs::fstat(&folder).unwrap();
+        assert!(super::same(&rustix::fs::stat(&payload).unwrap(), &actual));
         let route = Target::capture(CWD, &root.join("source"), payload.into()).unwrap();
         let (_, named) = route
             .resolve(|entry, flags| {
@@ -309,7 +323,6 @@ mod checked_reads {
                 entry.inspect(flags)
             })
             .unwrap();
-        let actual = rustix::fs::fstat(&folder).unwrap();
         assert!(super::same(&named, &actual));
     }
 
