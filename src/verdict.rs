@@ -250,7 +250,7 @@ pub(crate) fn judge_with_guard(
         }
         Ok(findings) => {
             let actual = ledger::counts(findings);
-            let stale = ledger::excess(head, &actual);
+            let (stale, _) = ledger::stale_rows(head, &actual);
             if !stale.is_empty() {
                 v.gates.insert("ledger");
                 crate::report_stale(&stale, &actual, head, renames, &mut v.lines)?;

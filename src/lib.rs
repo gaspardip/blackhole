@@ -497,19 +497,10 @@ fn scan(
         &actual,
         &objections::allowances(&rules.base, &objections, today),
     );
-    let unread: BTreeSet<String> = findings
-        .iter()
-        .filter(|f| f.rule == engine::UNPARSEABLE.id)
-        .map(|f| f.path.clone())
-        .collect();
-    let mut stale = ledger::excess(&rules.base, &actual);
-    stale.retain(|(_, path), _| {
-        !unread.contains(path)
-            && listing
-                .rows
-                .as_ref()
-                .is_none_or(|rows| rows.contains(path.as_str()))
-    });
+    let (mut stale, unread) = ledger::stale_rows(&rules.base, &actual);
+    if let Some(rows) = &listing.rows {
+        stale.retain(|(_, path), _| rows.contains(path.as_str()));
+    }
     print_findings(reported_findings(&findings, &over), output)?;
     Ok(Scan {
         actual,

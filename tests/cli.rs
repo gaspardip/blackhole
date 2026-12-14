@@ -727,6 +727,51 @@ fn a_file_that_does_not_parse_keeps_its_rows() {
 }
 
 #[test]
+fn ci_only_shrinks_rows_for_files_it_could_parse() {
+    let dir = repo();
+    let root = dir.path();
+    let ledger = root.join(".blackhole/ledger");
+    fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+    let rows = |n| format!("{HEADER}ts/no-comments\t{n}\ta.ts\nts/no-comments\t1\tb.ts\n");
+    fs::write(&ledger, rows(1)).unwrap();
+    for name in ["a.ts", "b.ts"] {
+        fs::write(root.join(name), "// note\nexport const x = 1;\n").unwrap();
+    }
+    commit(root);
+    let base = rev(root);
+
+    fs::write(root.join("a.ts"), "// note\nexport const x = ;\n").unwrap();
+    commit(root);
+    assert_eq!(ci_line(root, &base, 1), "blackhole ci: red (findings)");
+
+    fs::write(&ledger, rows(2)).unwrap();
+    commit(root);
+    assert_eq!(
+        ci_line(root, &base, 1),
+        "blackhole ci: red (findings); waiting (protected)"
+    );
+
+    fs::write(&ledger, rows(1)).unwrap();
+    fs::write(root.join("b.ts"), "export const x = 1;\n").unwrap();
+    commit(root);
+    let out = run(root, &["ci", "--base", &base, "--head", "HEAD"], 1);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("core/unparseable"), "{text}");
+    assert!(
+        !text.contains("a.ts ts/no-comments: ledger allows"),
+        "{text}"
+    );
+    assert!(
+        text.contains("b.ts ts/no-comments: ledger allows 1, found 0"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("blackhole ci: red (findings, ledger)\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn regeneration_waits_for_the_lock() {
     let other = repo();
     // The caller's git variables must not move the lock away from the ledger it guards.
