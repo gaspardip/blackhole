@@ -218,7 +218,7 @@ class JudgeApp(unittest.TestCase):
                                                        "committer": {"login": "other"}})
                 self.assertEqual(run().conclusion, initial)
                 if name == "object-unapproved":
-                    (repo / "other.py").write_text("# noqa\n")
+                    shutil.copyfile(case / "head/a.py", repo / "other.py")
                     head = commit("unrelated")
                     snapshot = judge_app.Snapshot(7, head, base)
                     self.reviews(head)
