@@ -112,107 +112,40 @@ pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn link_path(path: &Path, target: &Path) -> io::Result<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
+mod unix;
 
-    let mut captured = path.with_file_name(target);
-    if captured.as_os_str().len() >= libc::PATH_MAX as usize && target.is_relative() {
-        let mut dir = path.parent().expect("source has a name").to_owned();
-        let mut rest = target.components();
-        while dir.as_os_str().len() + rest.as_path().as_os_str().len() + 1
-            >= libc::PATH_MAX as usize
-        {
-            let Some(part) = rest.next() else {
-                break;
-            };
-            dir = fs::canonicalize(dir.join(part))?;
-        }
-        captured = dir.join(rest.as_path());
-        let bytes = target.as_os_str().as_bytes();
-        if bytes.ends_with(b"/") || bytes.ends_with(b"/.") {
-            captured.push("");
-        }
-    }
-    Ok(captured)
-}
-
-#[cfg(unix)]
-fn linked_source(path: &Path, target: &Path) -> io::Result<(PathBuf, fs::Metadata)> {
-    let first = link_path(path, target)?;
-    let mut at = first.clone();
-    for _ in 0..40 {
-        match fs::read_link(&at) {
-            Ok(next) => at = link_path(&at, &next)?,
-            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-                if at == first {
-                    let named = fs::symlink_metadata(&at)?;
-                    return Ok((at, named));
-                }
-                let expected = fs::metadata(&first)?;
-                let named = fs::symlink_metadata(&at)?;
-                if named.is_dir() && expected.is_file() {
-                    return Err(io::ErrorKind::IsADirectory.into());
-                }
-                if !same(&expected, &named) {
-                    return Err(io::Error::other("use a regular file with a stable path"));
-                }
-                return Ok((at, named));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if at != first && fs::metadata(&first)?.is_file() {
-                    return Err(io::Error::other("use a regular file with a stable path"));
-                }
-                return Err(error);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::from_raw_os_error(libc::ELOOP))
-}
-
-#[cfg(unix)]
-fn source(path: PathBuf) -> io::Result<(PathBuf, fs::Metadata, bool)> {
+fn read_source(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+    let path = root.join(name);
+    #[cfg(unix)]
     match fs::read_link(&path) {
-        Ok(target) => {
-            let (at, meta) = linked_source(&path, &target)?;
-            Ok((at, meta, true))
-        }
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-            let meta = fs::symlink_metadata(&path)?;
-            Ok((path, meta, false))
-        }
-        Err(error) => Err(error),
+        Ok(target) => return unix::read_link(&path, target),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+        Err(error) => return Err(error),
     }
-}
-
-#[cfg(not(unix))]
-fn source(path: PathBuf) -> io::Result<(PathBuf, fs::Metadata, bool)> {
     let meta = fs::symlink_metadata(&path)?;
-    let link = meta.is_symlink();
-    let meta = if link { fs::metadata(&path)? } else { meta };
-    Ok((path, meta, link))
+    #[cfg(not(unix))]
+    if meta.is_symlink() {
+        let target = fs::metadata(&path)?;
+        if target.is_dir() {
+            return Ok(None);
+        }
+        if target.is_file() {
+            return fs::read(&path).map(Some);
+        }
+    }
+    if meta.is_file() {
+        read_regular(&path, &meta).map(Some)
+    } else if meta.is_dir() && !tracked_file(root, name)? {
+        Ok(None)
+    } else {
+        Err(io::Error::other("expected a regular file"))
+    }
 }
 
 // A link to a file is read under the link's name, or a link could hide what kind of file it is.
 pub(crate) fn read(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
-    let path = root.join(name);
     crate::deadline::activity(|| format!("reading {}", crate::diagnostic_text(name)));
-    let found = source(path).and_then(|(path, meta, link)| {
-        if meta.is_file() {
-            #[cfg(unix)]
-            {
-                read_regular(&path, &meta).map(Some)
-            }
-            #[cfg(not(unix))]
-            {
-                fs::read(&path).map(Some)
-            }
-        } else if meta.is_dir() && (link || !tracked_file(root, name)?) {
-            Ok(None)
-        } else {
-            Err(io::Error::other("expected a regular file"))
-        }
-    });
+    let found = read_source(root, name);
     match found {
         Err(e)
             if matches!(
@@ -293,23 +226,23 @@ pub(crate) fn policy(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn read_regular(path: &Path, named: &fs::Metadata) -> io::Result<Vec<u8>> {
-    let mut options = fs::File::options();
-    options.read(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = match options.open(path) {
-        #[cfg(unix)]
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Err(not_regular(path)),
-        result => result?,
-    };
+    let file = unix::open(rustix::fs::CWD, path)?;
+    #[cfg(not(unix))]
+    let file = fs::File::open(path)?;
+    read_checked(file, path, |_, opened| Ok(same(named, opened)))
+}
+
+fn read_checked(
+    mut file: fs::File,
+    path: &Path,
+    matches: impl FnOnce(&fs::File, &fs::Metadata) -> io::Result<bool>,
+) -> io::Result<Vec<u8>> {
     let opened = file.metadata()?;
     if opened.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    if !opened.is_file() || !same(named, &opened) {
+    if !opened.is_file() || !matches(&file, &opened)? {
         return Err(not_regular(path));
     }
     let mut bytes = Vec::new();
@@ -323,7 +256,7 @@ fn not_regular(path: &Path) -> io::Error {
 
 #[cfg(all(test, unix))]
 mod checked_reads {
-    use super::{fs, io, linked_source, read_regular};
+    use super::{fs, io, read_regular, unix::linked_source};
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -336,19 +269,20 @@ mod checked_reads {
         let captured = fs::read_link(&path).unwrap();
         symlink("other", dir.path().join("new")).unwrap();
         fs::rename(dir.path().join("new"), &path).unwrap();
-        let (resolved, named) = linked_source(&path, &captured).unwrap();
+        let (resolved, named) = linked_source(&path, captured.clone()).unwrap();
+        let expected = rustix::fs::stat(&original).unwrap();
         assert_eq!(
-            fs::canonicalize(&resolved).unwrap(),
-            fs::canonicalize(&original).unwrap()
+            (named.st_dev, named.st_ino),
+            (expected.st_dev, expected.st_ino)
         );
-        assert_eq!(read_regular(&resolved, &named).unwrap(), b"initial");
+        assert_eq!(resolved.read(&named).unwrap(), b"initial");
         fs::remove_file(&original).unwrap();
         assert_eq!(
-            read_regular(&resolved, &named).unwrap_err().kind(),
+            resolved.read(&named).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
         assert_eq!(
-            linked_source(&path, &captured).unwrap_err().kind(),
+            linked_source(&path, captured).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
     }
@@ -409,13 +343,20 @@ mod checked_reads {
             parent.push(&component);
             fs::create_dir(&parent).unwrap();
         }
-        symlink(parent, root.join("jump")).unwrap();
+        symlink(&parent, root.join("jump")).unwrap();
         let tail = format!("jump/{component}/{component}/file");
         let file = root.join(&tail);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "deep").unwrap();
         symlink(tail, root.join("alias")).unwrap();
         assert_eq!(super::read(root, "alias").unwrap().unwrap(), b"deep");
+        symlink(format!("{component}/{component}/file"), parent.join("near")).unwrap();
+        let near = parent.strip_prefix(root).unwrap().join("near");
+        assert_eq!(fs::read(root.join(&near)).unwrap(), b"deep");
+        assert_eq!(
+            super::read(root, near.to_str().unwrap()).unwrap().unwrap(),
+            b"deep"
+        );
     }
 
     #[test]
