@@ -89,6 +89,16 @@ impl Target {
         Ok(statat(self.dir(), &self.path, flags)?)
     }
 
+    fn directory_only(&self) -> io::Result<Option<Stat>> {
+        let mut directory = self.path.clone();
+        directory.push("");
+        match statat(self.dir(), &directory, AtFlags::empty()) {
+            Ok(folder) => Ok(Some(folder)),
+            Err(Errno::NOTDIR | Errno::NAMETOOLONG) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     fn locate(
         &self,
         inspect: &impl Fn(&Self, AtFlags) -> io::Result<Stat>,
@@ -98,6 +108,11 @@ impl Target {
             let at = next.as_ref().unwrap_or(self);
             match readlinkat(at.dir(), &at.path, Vec::new()) {
                 Ok(name) => {
+                    if next.is_none()
+                        && let Some(folder) = self.directory_only()?
+                    {
+                        return Ok((None, folder));
+                    }
                     let payload = PathBuf::from(OsString::from_vec(name.into_bytes()));
                     next = Some(Self::capture(at.dir(), &at.path, payload)?);
                 }
@@ -129,7 +144,19 @@ impl Target {
             }
             _ => e,
         })?;
-        if FileType::from_raw_mode(expected.st_mode) != FileType::RegularFile {
+        let kind = FileType::from_raw_mode(expected.st_mode);
+        if kind == FileType::Directory
+            && let Some((leaf, named)) = &frozen
+            && FileType::from_raw_mode(named.st_mode) == FileType::RegularFile
+        {
+            let current = leaf
+                .inspect(AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(after_inspection)?;
+            if !same(named, &current) {
+                return Err(unstable());
+            }
+        }
+        if kind != FileType::RegularFile {
             return Ok((self, expected));
         }
         let (leaf, named) = frozen.ok_or_else(unstable)?;
@@ -238,6 +265,52 @@ mod checked_reads {
             assert_eq!(error.to_string(), "use a regular file with a stable path");
             fs::remove_file(&file).unwrap();
         }
+    }
+
+    #[test]
+    fn a_frozen_regular_leaf_replaced_by_a_link_to_a_directory_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("file");
+        fs::write(&file, "original").unwrap();
+        symlink("file", root.join("relay")).unwrap();
+        let route = Target::capture(CWD, &root.join("source"), "relay".into()).unwrap();
+        let error = route
+            .resolve(|entry, flags| {
+                if flags.is_empty() {
+                    fs::rename(&file, root.join("saved"))?;
+                    symlink(".", &file)?;
+                }
+                entry.inspect(flags)
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replacing_display_text_cannot_change_a_directory_descriptor() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("gone")).unwrap();
+        let folder = fs::File::open(root.join("gone")).unwrap();
+        fs::remove_dir(root.join("gone")).unwrap();
+        let display = root.join("gone (deleted)");
+        fs::write(&display, "decoy").unwrap();
+        let payload = format!("/proc/self/fd/{}", folder.as_raw_fd());
+        let route = Target::capture(CWD, &root.join("source"), payload.into()).unwrap();
+        let (_, named) = route
+            .resolve(|entry, flags| {
+                if flags == AtFlags::SYMLINK_NOFOLLOW && entry.path == display {
+                    fs::remove_file(&display)?;
+                    symlink("missing", &display)?;
+                }
+                entry.inspect(flags)
+            })
+            .unwrap();
+        let actual = rustix::fs::fstat(&folder).unwrap();
+        assert!(super::same(&named, &actual));
     }
 
     #[test]
