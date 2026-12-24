@@ -1,6 +1,8 @@
 name: release
 
 on:
+  repository_dispatch:
+    types: [blackhole-npm-oidc-check]
   push:
     tags: ['v*']
 
@@ -11,7 +13,29 @@ defaults:
     shell: bash
 
 jobs:
+  npm-oidc:
+    if: >-
+      github.event_name == 'repository_dispatch' &&
+      github.event.action == 'blackhole-npm-oidc-check' &&
+      github.repository == 'gaspardip/blackhole' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check GitHub identity and npm exchange
+        run: |
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD -- tools/npm_oidc.py
+          python3 -I tools/npm_oidc.py
+
   validate:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -100,6 +124,7 @@ jobs:
           python3 -I tools/name_guard.py artifacts extracted dist/SHA256SUMS release-notes.md
 
   publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [validate, packaging, proof, name-guard]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
