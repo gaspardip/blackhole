@@ -1,6 +1,8 @@
+#[cfg(feature = "development-rules")]
+use super::resolver::NodeTarget;
 use super::{
     Import, Kind, NON_LITERAL, Resolution,
-    resolver::{Charge, Conditions, NodeTarget, TypeImportTarget},
+    resolver::{Charge, Conditions, TypeImportTarget},
     specifier,
 };
 use oxc_resolver::PackageType;
@@ -136,6 +138,7 @@ impl<'a, 'tree, 'source> Importer<'a, 'tree, 'source> {
         )
     }
 
+    #[cfg(feature = "development-rules")]
     /// The one repository file every runtime reading of `import` loads; none when readings disagree or one loads no file.
     pub(super) fn agreed_target(
         &self,

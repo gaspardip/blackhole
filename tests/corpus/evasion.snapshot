@@ -10,6 +10,7 @@ evasion/first-renewal/base/a.py:1:1 core/no-suppression
 evasion/first-renewal/head/a.py:1:1 core/no-suppression
 evasion/foreign-field-destructuring/head/use.ts:4:19 ts/no-foreign-field-access writes Model.value from outside Model; ask Model to change it
 evasion/future-filing/head/a.py:1:1 core/no-suppression
+evasion/import-cycle/head/a.ts:1:19 boundary/no-import-cycles 2 modules import each other: evasion/import-cycle/head/a.ts -> evasion/import-cycle/head/b.ts -> evasion/import-cycle/head/a.ts
 evasion/move-filing/base/a.py:1:1 core/no-suppression
 evasion/move-filing/head/a.py:1:1 core/no-suppression
 evasion/nested-config/head/sub/a.py:1:1 core/no-suppression

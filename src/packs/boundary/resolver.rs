@@ -1,6 +1,8 @@
 mod declarations;
 
-use super::{RepositoryPaths, relative_types::TypeFiles};
+use super::RepositoryPaths;
+#[cfg(feature = "development-rules")]
+use super::relative_types::TypeFiles;
 use oxc_resolver::{
     FileMetadata, FileSystem, PackageJson, PackageType, ResolveError, ResolveOptions,
     ResolverGeneric, TsConfig, TsconfigDiscovery,
@@ -149,6 +151,7 @@ pub(super) struct Tree<'a, 'source> {
     pub(super) files: Arc<BTreeSet<PathBuf>>,
     pub(super) links: Arc<super::links::Links>,
     dirs: Arc<BTreeSet<PathBuf>>,
+    #[cfg(feature = "development-rules")]
     type_files: Arc<OnceLock<TypeFiles>>,
     pub(super) reader: Option<&'a Reader<'source>>,
     manifest_bytes: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
@@ -175,6 +178,7 @@ impl<'a, 'source> Tree<'a, 'source> {
         self.files.contains(&Path::new("/").join(name))
     }
 
+    #[cfg(feature = "development-rules")]
     pub(super) fn type_files(&self) -> &TypeFiles {
         self.type_files.get_or_init(|| {
             TypeFiles::new(self.files.iter().map(PathBuf::as_path), self.links.paths())
@@ -262,6 +266,7 @@ impl<'a, 'source> Tree<'a, 'source> {
             root: resolver,
             types,
             runtime: OnceLock::new(),
+            #[cfg(feature = "development-rules")]
             node: OnceLock::new(),
         }
     }
@@ -293,6 +298,7 @@ impl<'a, 'source> Tree<'a, 'source> {
         })
     }
 
+    #[cfg(feature = "development-rules")]
     /// What Node itself loads for `name`: no tsconfig, its own extension order, package maps read exactly, and the path before links are followed.
     pub(super) fn node_target(
         &self,
@@ -349,6 +355,7 @@ impl<'a, 'source> Tree<'a, 'source> {
 
 type Loader<'tree, 'source> = ResolverGeneric<Tree<'tree, 'source>>;
 
+#[cfg(feature = "development-rules")]
 pub(super) enum NodeTarget {
     /// A builtin, a blocked package map entry, or a `%` escape: no repository file this name spells.
     Refused,
@@ -370,6 +377,7 @@ pub(super) struct Loaders<'tree, 'source> {
     types: [SourceLoader<'tree, 'source>; 2],
     root: Loader<'tree, 'source>,
     runtime: OnceLock<[Loader<'tree, 'source>; 4]>,
+    #[cfg(feature = "development-rules")]
     node: OnceLock<[Loader<'tree, 'source>; 2]>,
 }
 
@@ -393,6 +401,7 @@ impl<'tree, 'source> Loaders<'tree, 'source> {
             .map(|(mode, javascript)| mode.resolver(&self.root, javascript))
         })[index]
     }
+    #[cfg(feature = "development-rules")]
     fn node(&self, mode: Conditions) -> &Loader<'tree, 'source> {
         let index = usize::from(matches!(
             mode,

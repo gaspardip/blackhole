@@ -4,7 +4,7 @@ use super::{Charge, Conditions, Manifest, Tree, repository_name};
 use oxc::span::SourceType;
 use oxc_resolver::PathUtil;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 type Lookup = Result<Option<String>, String>;
 type TargetLookup<T> = Result<Option<T>, TargetError>;
@@ -83,6 +83,7 @@ pub(super) fn import_target(
     }
 }
 
+#[cfg(feature = "development-rules")]
 /// Where a package map sends `name` as Node reads it.
 pub(super) enum Mapped {
     /// No map applies, or the map hands the name on to a package.
@@ -90,9 +91,10 @@ pub(super) enum Mapped {
     /// A `null` or invalid target: Node loads nothing.
     Blocked,
     /// The selected target exactly as written, before extensions, index files or links.
-    Path(PathBuf),
+    Path(std::path::PathBuf),
 }
 
+#[cfg(feature = "development-rules")]
 /// The target `name` selects in the importer's `imports` map or its own package's `exports`.
 pub(super) fn mapped_target(
     tree: &Tree<'_, '_>,

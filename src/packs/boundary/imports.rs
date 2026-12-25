@@ -73,6 +73,7 @@ pub(crate) struct Import {
     pub(super) kind: Kind,
     pub(super) filename_base: Option<PackageType>,
     pub(super) verbatim_only: bool,
+    #[cfg(feature = "development-rules")]
     /// `process.getBuiltinModule()`, which never loads a repository file.
     pub(super) builtin: bool,
     reexport: bool,
@@ -89,6 +90,7 @@ impl Import {
                 && self.kind.implicit_mode()
                 && self.name.as_deref().is_some_and(super::specifier::bare))
     }
+    #[cfg(feature = "development-rules")]
     /// The same specifier read as a `require` call.
     pub(super) fn as_require(&self) -> Self {
         Self {
@@ -104,6 +106,7 @@ impl Import {
             kind,
             filename_base: None,
             verbatim_only: false,
+            #[cfg(feature = "development-rules")]
             builtin: false,
             reexport: false,
         }
@@ -240,10 +243,15 @@ fn call_use<'a>(kinds: &Kinds<'_, 'a>, c: &'a CallExpression<'a>) -> Option<Impo
     };
     match value {
         Value::Loader(LoaderBase::Unknown) => Some(unknown()),
-        Value::Builtin => Some(Import {
-            builtin: true,
-            ..expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require))
-        }),
+        Value::Builtin => {
+            let import = expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require));
+            #[cfg(feature = "development-rules")]
+            let import = Import {
+                builtin: true,
+                ..import
+            };
+            Some(import)
+        }
         Value::Loader(base) => {
             let mut specifier =
                 expr.map_or_else(unknown, |e| Import::argument(kinds, e, Kind::Require));

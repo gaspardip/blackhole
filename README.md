@@ -443,12 +443,13 @@ package names and any subpaths in `deny` to cover dependencies imported by
 name. See the [folder-imports contract](docs/contracts/boundary/folder-imports.md)
 for the supported import forms and resolution limits.
 
-`boundary/no-import-cycles` reports files whose runtime imports form a
-circle. It needs no configuration and blocks the verdict like any other
-rule, so existing cycles go into the ledger. Each cycle or larger tangle is
-one finding, at the first import of its alphabetically first file. Type-only
-imports do not count. See the
-[no-import-cycles contract](docs/contracts/boundary/no-import-cycles.md).
+### Rules under development
+
+Release one omits [import cycles](docs/contracts/boundary/no-import-cycles.md)
+and [foreign field access](docs/contracts/ts/no-foreign-field-access.md).
+Build with `cargo build --locked --features development-rules` to test
+these two blocking rules ahead of release two. Use a disposable checkout
+for adoption tests. Release one cannot read ledger rows for these rules.
 
 ## GitHub judge
 
@@ -514,6 +515,9 @@ PR can still merge days later. Once that objection is on `main` and expired,
 later PRs are red under `findings` while the underlying violation remains.
 
 ## Proofs
+
+For design-rule backtests, build with `cargo build --locked --release --features development-rules`
+and pass the resulting `target/release/blackhole` to `--binary`.
 
 Run `python3 -I tools/backtest.py --binary /path/to/blackhole --repo /path/to/clone --limit 20 --out /path/to/reports`
 to judge recent first-parent merges from the clone's default branch. Add

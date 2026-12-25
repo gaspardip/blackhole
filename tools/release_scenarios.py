@@ -50,7 +50,10 @@ def run_case(cli: Path, case: Path, repo: Path, artifacts: Path) -> None:
     git("rm", "-rq", "--ignore-unmatch", ".")
     head = commit("head")
 
-    verdict, *options = (case / "expect").read_text().splitlines()
+    expected_path = case / "expect-v1"
+    if not expected_path.exists():
+        expected_path = case / "expect"
+    verdict, *options = expected_path.read_text().splitlines()
     match options:
         case []:
             today = "2026-11-18"
