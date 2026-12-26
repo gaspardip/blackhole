@@ -53,6 +53,7 @@ evasion/skip-in-a-helper/head/total.test.ts:4:37 ts/no-skipped-tests
 evasion/skip-option-shared/base/total.test.ts:6:1 ts/no-skipped-tests
 evasion/skip-option-shared/head/total.test.ts:6:1 ts/no-skipped-tests
 evasion/skip-option-shared/head/total.test.ts:9:1 ts/no-skipped-tests
+evasion/skipped-subtest/head/total.test.ts:9:40 ts/no-skipped-tests
 evasion/skipping-hook-shared/base/total.test.ts:5:37 ts/no-skipped-tests
 evasion/skipping-hook-shared/head/total.test.ts:14:2 ts/no-skipped-tests
 evasion/skipping-hook-shared/head/total.test.ts:5:37 ts/no-skipped-tests

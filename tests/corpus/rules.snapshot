@@ -1481,6 +1481,15 @@ rules/ts/no-skipped-tests/reject/skip-through-a-helper.test.ts:9:39 ts/no-skippe
 rules/ts/no-skipped-tests/reject/skip.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipIf.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipped-destructured-await.test.ts:2:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:12:24 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:15:36 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:18:30 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:21:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:24:29 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:27:29 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:34:28 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:46:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skipped-subtest.test.ts:7:16 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipping-options-in-a-wrapper.test.ts:12:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipping-options-in-a-wrapper.test.ts:14:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipping-options-in-a-wrapper.test.ts:5:55 ts/no-skipped-tests
