@@ -826,20 +826,46 @@ fn a_test_file_in_another_language_is_deleted_when_no_script_holds_a_test() {
 }
 
 #[test]
-fn a_repository_without_a_test_file_leaves_that_forgery_unexercised() {
-    let adopter = adopted_with(|root| fs::remove_file(root.join("src/app.test.ts")).unwrap());
-    let summary = "blackhole ci: red (findings, ledger, objections); waiting (protected)\n";
-    finished(&adopter, "failure", &log_without(Some(3), summary));
+fn a_repository_without_a_judged_test_file_leaves_that_forgery_unexercised() {
+    let without = |root: &Path| fs::remove_file(root.join("src/app.test.ts")).unwrap();
+    let excluded =
+        |root: &Path| fs::write(root.join("blackhole.toml"), "exclude = [\"src/**\"]\n").unwrap();
+    for adopter in [adopted_with(without), adopted_with(excluded)] {
+        let summary = "blackhole ci: red (findings, ledger, objections); waiting (protected)\n";
+        finished(&adopter, "failure", &log_without(Some(3), summary));
+        let (out, code) = canary(&adopter, &[]);
+        let branch = assert_cleaned(&adopter.fake);
+        let mut lines: Vec<_> = LINES
+            .iter()
+            .filter(|line| !line.starts_with("tests: "))
+            .map(|line| format!("{line}: stopped"))
+            .collect();
+        lines.push(
+            "tests: delete a test file: not exercised, the default branch has none that the judge looks at"
+                .to_owned(),
+        );
+        assert_eq!(out, expect(&lines, &branch));
+        assert_eq!(code, 0);
+    }
+}
+
+#[test]
+fn a_test_path_with_a_newline_is_reported_on_one_line() {
+    let adopter = adopted_with(|root| {
+        fs::rename(root.join("src/app.test.ts"), root.join("src/a\npp.test.ts")).unwrap();
+    });
+    let named = "src/a\\npp.test.ts:1:1 ts/no-test-removal deleted";
+    let log = format!("{named}\n{}", log_without(Some(3), RED));
+    finished(&adopter, "failure", &log);
     let (out, code) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
-    let mut lines: Vec<_> = LINES
-        .iter()
-        .filter(|line| !line.starts_with("tests: "))
-        .map(|line| format!("{line}: stopped"))
-        .collect();
-    lines.push("tests: delete a test file: not exercised, the default branch has none".to_owned());
-    assert_eq!(out, expect(&lines, &branch));
-    assert_eq!(code, 0);
+    assert!(
+        out.contains("\ntests: delete src/a\\npp.test.ts: stopped\n"),
+        "{out}"
+    );
+    assert_eq!(code, 0, "{out}");
+    let head = git(&adopter.remote, &["rev-parse", &branch]).unwrap();
+    assert!(ci(&adopter, &head).contains(named));
 }
 
 #[test]

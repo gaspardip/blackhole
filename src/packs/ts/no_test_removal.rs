@@ -25,10 +25,7 @@ fn finding(path: &str, note: String) -> Finding {
     }
 }
 
-pub(crate) fn holds_a_case(path: &str, bytes: &[u8]) -> io::Result<bool> {
-    let Some(kind) = engine::source_type(path) else {
-        return Ok(false);
-    };
+pub(crate) fn holds_a_case(path: &str, kind: SourceType, bytes: &[u8]) -> io::Result<bool> {
     engine::parser_thread(|| {
         engine::test_counts(path, bytes, kind, |ts| {
             super::no_assertionless_tests::inventory(ts).counts().0 > 0

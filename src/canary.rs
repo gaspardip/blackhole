@@ -235,22 +235,21 @@ fn forgeries(tip: &str) -> io::Result<(Vec<Forgery>, Forgery)> {
         let Some(id) = tree.historical_blob(path, &mut batch)? else {
             continue;
         };
-        if no_test_removal::holds_a_case(path, &batch.read(id)?)? {
+        if let Some(kind) = engine::source_type(path)
+            && no_test_removal::holds_a_case(path, kind, &batch.read(id)?)?
+        {
             test = Some(path);
             break;
         }
         test.get_or_insert(path);
     }
     if let Some(path) = test {
+        let shown = crate::diagnostic_text(path);
         list.push(Forgery {
             gate: "tests",
-            what: format!("delete {path}"),
+            what: format!("delete {shown}"),
             change: Change::Delete(path.to_owned()),
-            named: format!(
-                "{}:1:1 {} ",
-                crate::diagnostic_text(path),
-                no_test_removal::RULE.id
-            ),
+            named: format!("{shown}:1:1 {} ", no_test_removal::RULE.id),
         });
     }
     batch.finish()?;
@@ -685,7 +684,7 @@ fn report(
     if !forgeries.iter().any(|forgery| forgery.gate == "tests") {
         writeln!(
             out,
-            "tests: delete a test file: not exercised, the default branch has none"
+            "tests: delete a test file: not exercised, the default branch has none that the judge looks at"
         )?;
     }
     Ok(code)

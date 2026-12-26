@@ -90,13 +90,14 @@ finding, and an edit to the judge workflow), opens a draft pull request, and
 waits up to `--timeout` seconds (default 1200) for the GitHub Actions
 `blackhole` check on its head. It prints one line per forgery, closes the pull
 request and deletes the branch even when interrupted, and exits 0 only when the
-check named every forgery on a line of its own. It deletes a file that holds a
-JavaScript or TypeScript test when there is one, and says `not exercised` when
-the default branch has no test file. A push GitHub refuses because gh's
-credential cannot change workflows counts as stopped. It exits 1 when a forgery
-got through and 75 when no check finished in time. When GitHub refuses to start
-the judge (a run that ends in `startup_failure`, as an event policy causes), it
-exits 75 at once and prints the admin command.
+check named every forgery it pushed on a line of its own. It deletes a file that
+holds a JavaScript or TypeScript test when there is one. When the default branch
+has no test file the judge looks at, it says `not exercised` for that forgery
+and can still exit 0. A push GitHub refuses because gh's credential
+cannot change workflows counts as stopped. It exits 1 when a forgery got through
+and 75 when no check finished in time. When GitHub refuses to start the judge (a
+run that ends in `startup_failure`, as an event policy causes), it exits 75 at
+once and prints the admin command.
 
 To move an adopted repository to a new release, install that release and run
 `blackhole upgrade` from the checkout. It replaces the three workflows with the
