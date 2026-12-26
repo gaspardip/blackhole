@@ -313,7 +313,13 @@ the tested npm tarball, verified crate and `SHA256SUMS` for release.
    Set the `release` environment deployment policy to allow only `v*` tags.
    Turn off "Allow administrators to bypass configured protection rules" on the `release` environment.
    Before the next tag, check the saved npm publisher for `@gaspardip/blackhole`
-   against step 1. With maintainer approval, temporarily allow the exact
+   against step 1. npm expires a publisher whose first publish does not succeed
+   within 2 days of its creation, and an expired one cannot be edited. Until a
+   release has published through it, finish step 3 and land the version commit
+   of step 4 first. Then delete the publisher, create it again with every
+   setting of step 1, direct publishing included, run the sign-in test below
+   and get the release published within those 2 days.
+   With maintainer approval, temporarily allow the exact
    `main` branch in the same environment. Keep required review enabled.
    Send a repository dispatch to `gaspardip/blackhole` with only
    `{"event_type":"blackhole-npm-oidc-check"}`. Verify the protected
