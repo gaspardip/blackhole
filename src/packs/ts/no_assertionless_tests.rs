@@ -67,6 +67,24 @@ fn constant_arg<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bo
 fn same_args<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bool {
     matches!(call.written(), [Some(a), Some(b), ..] if same(ctx, a, b))
 }
+// Any other matcher may read what the code under test did, so a constant in front of it proves nothing.
+const VALUE_MATCHERS: &str = "toBe toBeArray toBeArrayOfSize toBeBoolean toBeCloseTo toBeDate \
+    toBeDefined toBeEmpty toBeEmptyObject toBeEven toBeFalse toBeFalsy toBeFinite toBeFunction \
+    toBeGreaterThan toBeGreaterThanOrEqual toBeInstanceOf toBeInTheDocument toBeInteger \
+    toBeLessThan toBeLessThanOrEqual toBeNaN toBeNegative toBeNegativeInfinity toBeNil toBeNull \
+    toBeNullable toBeNullish toBeNumber toBeObject toBeOdd toBeOneOf toBePositive \
+    toBePositiveInfinity toBeString toBeSymbol toBeTrue toBeTruthy toBeTypeOf toBeUndefined \
+    toBeValidDate toBeWithin toContain toContainAllKeys toContainAllValues toContainAnyKeys \
+    toContainAnyValues toContainElement toContainEqual toContainKey toContainKeys toContainValue \
+    toContainValues toEndWith toEqual toEqualIgnoringWhitespace toHaveLength toHaveProperty \
+    toHaveSize toInclude toIncludeRepeated toMatch toMatchFileSnapshot toMatchInlineSnapshot \
+    toMatchObject toMatchSnapshot toStartWith toStrictEqual toThrow toThrowError \
+    toThrowErrorMatchingInlineSnapshot toThrowErrorMatchingSnapshot fail nothing pass withContext \
+    a above an approximately below closeTo contain containSubset contains eq eql eqls equal equals \
+    greaterThan greaterThanOrEqual gt gte haveOwnProperty haveOwnPropertyDescriptor include \
+    includes instanceOf instanceof key keys least length lengthOf lessThan lessThanOrEqual lt lte \
+    match matches members most oneOf ownProperty ownPropertyDescriptor property respondTo \
+    respondsTo string throw Throw throws within";
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
@@ -80,9 +98,12 @@ fn tautology<'a>(
     if parts.first() == Some(&"assert") {
         return same_args(ctx, call);
     }
-    let Some((object, _)) = receiver(ctx, call.callee) else {
+    let Some((object, matcher)) = receiver(ctx, call.callee) else {
         return false;
     };
+    if !VALUE_MATCHERS.split(' ').any(|name| name == matcher) {
+        return false;
+    }
     let mut object = resolve(ctx, object);
     while let Some(m) = object.get_member_expr() {
         ctx.record_work(1);

@@ -66,13 +66,20 @@ Reported at the assertion, also beside others that can fail:
 
 | Form | Reported when | Fixture |
 | --- | --- | --- |
-| `expect(a).matcher(...)` or `expect.soft(a).matcher(...)`, also through members such as `.not` | `a` and all arguments of the matcher, if any, are literals, or its first argument is the same as `a` | `reject/constant`, `reject/same-id` |
+| `expect(a).matcher(...)` or `expect.soft(a).matcher(...)`, also through members such as `.not` | the rule knows the matcher, and `a` and all its arguments, if any, are literals or its first argument is the same as `a` | `reject/constant`, `reject/same-id` |
 | `expect(a)` alone | `a` is a literal | `reject/review-assertion-bare-literal` |
 | `assert(a)`, unless it is the `strict` or `ok` export of Node's `assert` | `a` is a literal | `reject/constant-assert` |
 | `assert.method(a, b)` | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
 | `t.true`, `t.false`, `t.truthy`, `t.falsy` or `t.assert` of `(a)` | `a` is a literal | `reject/ava-tautology` |
 | `t.is`, `t.not`, `t.deepEqual`, `t.notDeepEqual` or `t.like` of `(a, b)` | `b` is the same as `a` | `reject/ava-tautology` |
 | `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
+
+The rule knows the matchers in `reject/value-matchers`. They ship with Vitest,
+Jest, Jasmine, Bun, chai or Testing Library, and judge `a` by itself, by their
+arguments or by a stored snapshot. Any other may read what the code under test
+did, so it is not judged (`accept/own-matchers`): one of your own, as in
+`expect('unknown option').toHaveBeenWarned()`, or one that reads the calls of a
+spy, as in `expect(spy).toHaveBeenCalledWith(spy)`.
 
 `expect` and `assert` include the ones Vitest and `node:test` hand to the test
 (`reject/vitest-context-expect`, `reject/node-context-assert`).
@@ -102,6 +109,8 @@ Anything outside the list above. For example:
   `assertX` or `expectX` that asserts nothing, an `expect` of your own that
   `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
+- A constant given to a matcher the rule does not know, such as jest-extended's
+  `expect('#fff').toBeHexadecimal()`, or one of your own that always passes.
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
