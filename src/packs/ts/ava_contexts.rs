@@ -245,17 +245,16 @@ impl Contexts {
     pub(super) fn running(
         &self,
         ctx: &TsCtx<'_>,
-        skipped: &HashSet<NodeId>,
+        stopped: impl Fn(NodeId) -> bool,
         calls: &[NodeId],
     ) -> usize {
         let nodes = ctx.semantic.nodes();
         let span = |id| nodes.get_node(id).span();
-        let unreached = unreached(ctx);
         // Per node, the function whose code it is part of, or the file. None where nothing runs.
         let mut part_of = Vec::<Option<NodeId>>::with_capacity(nodes.len());
         for node in ctx.nodes() {
             let id = node.id();
-            part_of.push(if skipped.contains(&id) || unreached[id.index()] {
+            part_of.push(if stopped(id) {
                 None
             } else if runs_code(node.kind()) {
                 Some(id)
@@ -270,7 +269,7 @@ impl Contexts {
             let known = ctx.counted(self.runs.get(&function).into_iter().flatten());
             let mut known = known
                 .map(|&(call, _)| call)
-                .filter(|&call| !unreached[call.index()])
+                .filter(|&call| !unreached(ctx)[call.index()])
                 .filter(|&call| !span(function).contains_inclusive(span(call)))
                 .peekable();
             if known.peek().is_none() {
@@ -284,7 +283,9 @@ impl Contexts {
         // what holds it, is used, and with the code around it if nothing uses that.
         let mut named = HashSet::new();
         while let Some((code, at)) = unknown.pop() {
-            let Some(around) = part_of[nodes.parent_id(at).index()] else {
+            // `up ? check : log` may drop the name and still run itself.
+            let around = part_of[at.index()].and(part_of[nodes.parent_id(at).index()]);
+            let Some(around) = around else {
                 continue;
             };
             let Some((declared, bound)) = declared_as(ctx, at) else {

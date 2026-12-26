@@ -62,6 +62,90 @@ pub(super) fn unreached<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [bool] {
     })
 }
 
+// How a statement may leave the code around it: a loop stops all but a return, a `switch` a `break`.
+const RETURNS: u8 = 1;
+const BREAKS: u8 = 2;
+const CONTINUES: u8 = 4;
+
+// Per node, whether a condition can keep control from it, or a `try` can hide that it failed.
+pub(super) fn conditional<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [bool] {
+    ctx.resolution.conditional.get_or_init(|| {
+        let nodes = ctx.semantic.nodes();
+        let mut conditional = unreached(ctx).to_vec();
+        let mut leaves = vec![0; nodes.len()];
+        for index in ctx.counted((0..nodes.len()).rev()) {
+            if conditional[index] {
+                continue;
+            }
+            let id = NodeId::from_usize(index);
+            let kind = nodes.kind(id);
+            let mut cut = |id: NodeId| conditional[id.index()] = true;
+            match kind {
+                AstKind::BreakStatement(jump) if jump.label.is_none() => leaves[index] = BREAKS,
+                AstKind::ContinueStatement(jump) if jump.label.is_none() => {
+                    leaves[index] = CONTINUES;
+                }
+                AstKind::ReturnStatement(_)
+                | AstKind::BreakStatement(_)
+                | AstKind::ContinueStatement(_) => leaves[index] = RETURNS,
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => leaves[index] = 0,
+                AstKind::ForStatement(_)
+                | AstKind::ForInStatement(_)
+                | AstKind::ForOfStatement(_)
+                | AstKind::DoWhileStatement(_) => leaves[index] &= RETURNS,
+                AstKind::SwitchStatement(_) => leaves[index] &= !BREAKS,
+                AstKind::WhileStatement(turn) => {
+                    leaves[index] &= RETURNS;
+                    if constant(ctx, &turn.test) != Some(true) {
+                        cut(turn.body.node_id());
+                    }
+                }
+                AstKind::IfStatement(branch) if constant(ctx, &branch.test).is_none() => {
+                    cut(branch.consequent.node_id());
+                    branch
+                        .alternate
+                        .iter()
+                        .for_each(|other| cut(other.node_id()));
+                }
+                AstKind::ConditionalExpression(branch) => {
+                    cut(branch.consequent.node_id());
+                    cut(branch.alternate.node_id());
+                }
+                AstKind::LogicalExpression(branch) => cut(branch.right.node_id()),
+                AstKind::TryStatement(attempt) => {
+                    let end = attempt.finalizer.as_ref();
+                    let hides = end.is_some_and(|end| leaves[end.node_id().index()] != 0);
+                    if hides || attempt.handler.is_some() {
+                        cut(attempt.block.node_id());
+                    }
+                    attempt
+                        .handler
+                        .iter()
+                        .for_each(|handler| cut(handler.node_id()));
+                }
+                AstKind::SwitchCase(case) => {
+                    case.consequent.iter().for_each(|s| cut(s.node_id()));
+                }
+                _ => {}
+            }
+            let list = statements(kind);
+            let end = ctx
+                .counted(list.iter())
+                .position(|s| leaves[s.node_id().index()] != 0);
+            let rest = end.into_iter().flat_map(|end| &list[end + 1..]);
+            let rest = rest.filter(|s| !matches!(s, Statement::FunctionDeclaration(_)));
+            ctx.counted(rest).for_each(|s| cut(s.node_id()));
+            let out = leaves[index];
+            leaves[nodes.parent_id(id).index()] |= out;
+        }
+        for node in ctx.nodes() {
+            let parent = nodes.parent_id(node.id());
+            conditional[node.id().index()] |= conditional[parent.index()];
+        }
+        conditional
+    })
+}
+
 // Only a literal, or a `const` that holds one: anything else may change while the tests run.
 fn constant<'a>(ctx: &TsCtx<'a>, condition: &'a Expression<'a>) -> Option<bool> {
     let condition = unwrapped(ctx, condition);

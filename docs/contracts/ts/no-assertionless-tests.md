@@ -113,8 +113,8 @@ Anything outside the list above. For example:
   as your own fixtures file or `bun:test`.
 - An assertion behind a condition the rule cannot read, such as
   `if (!server) return;` before it, in a callback nobody calls, or whose failure
-  a `try` swallows. The linked list names more code that is never reached and
-  still counts.
+  a `try` swallows. When a change brings one of these to an assertion that had
+  none, `ts/no-test-removal` asks for an approval, except for the callback.
 - An assertion that says little, such as `toBeDefined()`, a function named
   `assertX` or `expectX` that asserts nothing, an `expect` of your own that
   `test.extend` puts in the test context, and a function given to supertest

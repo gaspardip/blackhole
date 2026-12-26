@@ -244,10 +244,12 @@ struct Plans {
 
 impl Plans {
     // `t.plan(n)` makes AVA count the assertions run, so reaching a counted `t.pass()` is checked.
-    fn settle(self, assertions: &mut BTreeMap<u32, Option<Finding>>) {
+    fn settle(self, assertions: &mut BTreeMap<u32, (NodeId, Option<Finding>)>) {
         for (start, id) in self.passes {
-            if self.planned.contains(&id) {
-                assertions.insert(start, None);
+            if self.planned.contains(&id)
+                && let Some((_, finding)) = assertions.get_mut(&start)
+            {
+                *finding = None;
             }
         }
     }
@@ -256,9 +258,14 @@ impl Plans {
 // An assertion outside any runner: `expectX(...)`, `assertX(...)`, a supertest request's or AVA's.
 fn record_assertion<'a>(
     ctx: &TsCtx<'a>,
-    (callee, call, start): (&'a Expression<'a>, &super::values::Invocation<'a>, u32),
+    (id, callee, call, start): (
+        NodeId,
+        &'a Expression<'a>,
+        &super::values::Invocation<'a>,
+        u32,
+    ),
     position: impl FnOnce() -> usize,
-    assertions: &mut BTreeMap<u32, Option<Finding>>,
+    assertions: &mut BTreeMap<u32, (NodeId, Option<Finding>)>,
     plans: &mut Plans,
 ) {
     // AVA binds `plan` to its test, so `const plan = t.plan; plan(1)` plans too.
@@ -270,18 +277,18 @@ fn record_assertion<'a>(
         (name.starts_with("expect") && name != "expect")
             || (name.starts_with("assert") && name != "assert")
     }) {
-        assertions.entry(start).or_default();
+        assertions.entry(start).or_insert((id, None));
         return;
     }
     if let Some(at) = supertest_check(ctx, callee) {
-        assertions.insert(at, None);
+        assertions.insert(at, (id, None));
         return;
     }
     match context_call(ctx, callee) {
         Some((_, "plan")) | None => {}
-        Some((id, "pass")) => {
-            plans.passes.push((start, id));
-            assertions.insert(start, Some((position(), Some(UNPLANNED_PASS))));
+        Some((context, "pass")) => {
+            plans.passes.push((start, context));
+            assertions.insert(start, (id, Some((position(), Some(UNPLANNED_PASS)))));
         }
         Some((_, key)) => {
             let constant = match key {
@@ -289,22 +296,22 @@ fn record_assertion<'a>(
                 "is" | "not" | "deepEqual" | "notDeepEqual" | "like" => same_args(ctx, call),
                 _ => false,
             };
-            assertions.insert(start, constant.then(|| (position(), None)));
+            assertions.insert(start, (id, constant.then(|| (position(), None))));
         }
     }
 }
 
 pub(super) struct Inventory {
     pub(super) cases: Vec<NodeId>,
-    assertions: BTreeMap<u32, Option<Finding>>,
+    assertions: BTreeMap<u32, (NodeId, Option<Finding>)>,
     helpers: BTreeMap<u32, oxc::span::Span>,
     unseen: BTreeSet<u32>,
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
 }
 
 impl Inventory {
-    pub(super) fn assertion_count(&self) -> usize {
-        self.assertions.len()
+    pub(super) fn assertions(&self) -> Vec<NodeId> {
+        self.assertions.values().map(|&(id, _)| id).collect()
     }
 }
 
@@ -329,7 +336,7 @@ fn checks_nothing(parts: Runner<'_>) -> bool {
 
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = Vec::new();
-    let mut assertions = BTreeMap::<u32, Option<Finding>>::new();
+    let mut assertions = BTreeMap::<u32, (NodeId, Option<Finding>)>::new();
     let mut helpers = BTreeMap::new();
     let mut unseen = BTreeSet::new();
     let mut tests = Vec::new();
@@ -359,7 +366,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             }
             record_assertion(
                 ctx,
-                (c.callee, &inv, c.span.start),
+                (n.id(), c.callee, &inv, c.span.start),
                 position,
                 &mut assertions,
                 &mut plans,
@@ -384,11 +391,11 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                         .and_then(|kind| kind.as_member_expression_kind())
                         .is_none()
                 {
-                    assertions.insert(c.span.start, Some((position(), None)));
+                    assertions.insert(c.span.start, (n.id(), Some((position(), None))));
                 }
                 continue;
             }
-            let finding = assertions.entry(c.span.start).or_default();
+            let (_, finding) = assertions.entry(c.span.start).or_insert((n.id(), None));
             if tautology(ctx, &inv, parts) {
                 *finding = Some((position(), None));
             }
@@ -438,7 +445,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 fn report_assertions(
     ctx: &TsCtx<'_>,
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
-    assertions: &BTreeMap<u32, Option<Finding>>,
+    assertions: &BTreeMap<u32, (NodeId, Option<Finding>)>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     unseen: &BTreeSet<u32>,
     findings: &mut Findings,
@@ -456,7 +463,7 @@ fn report_assertions(
             let mut scope = assertions.range(body.start..body.end).peekable();
             asserted |= scope.peek().is_some();
             asserted |= unseen.range(body.start..body.end).next().is_some();
-            at.extend(scope.filter_map(|(_, &finding)| {
+            at.extend(scope.filter_map(|(_, &(_, finding))| {
                 ctx.record_work(1);
                 finding
             }));
