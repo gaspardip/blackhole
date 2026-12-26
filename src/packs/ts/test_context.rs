@@ -689,6 +689,34 @@ pub(super) fn returned_values<'a>(
     }
 }
 
+// A value missing here reads as no body, so a new way to write one is reported, not missed.
+fn may_hold_function<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> bool {
+    let mut pending = vec![expr];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(expr) = pending.pop() {
+        let value = resolve(ctx, expr);
+        if !seen.insert(value.span()) {
+            continue;
+        }
+        let holds = match value {
+            Expression::Identifier(_) => !["undefined", "NaN", "Infinity"]
+                .iter()
+                .any(|name| resolves_to_global(ctx, value, name)),
+            Expression::TaggedTemplateExpression(_) | Expression::AssignmentExpression(_) => true,
+            _ => {
+                value.is_function()
+                    || call_expr(value).is_some()
+                    || value.get_member_expr().is_some()
+            }
+        };
+        if holds {
+            return true;
+        }
+        pending.extend(super::values::alternatives(value));
+    }
+    false
+}
+
 impl<'a> Invocation<'a> {
     // The arguments that can be the body this runner calls.
     fn callbacks(
@@ -696,12 +724,46 @@ impl<'a> Invocation<'a> {
         ctx: &TsCtx<'a>,
         runner: Runner<'a>,
     ) -> impl Iterator<Item = &'a Expression<'a>> {
-        let is_ava = runner.is_ava();
-        let ava = is_ava
-            .then(|| self.ava_implementation(ctx, runner))
-            .flatten();
-        let all = (!is_ava).then(|| ctx.counted(self.args.iter()).flatten().copied());
-        ava.into_iter().chain(all.into_iter().flatten())
+        let is_node = runner.option_syntax == OptionSyntax::Node;
+        let known = if runner.is_ava() {
+            Some(self.ava_implementation(ctx, runner))
+        } else {
+            self.node_option(ctx, runner).map(Some)
+        };
+        // Only node:test takes a body in the title's place.
+        let title = runner.case(self.callee)
+            && (!is_node || self.arg(0).is_some_and(|first| string_title(ctx, first)));
+        let all = known.is_none().then(|| {
+            ctx.counted(self.args.iter())
+                .skip(usize::from(title))
+                .flatten()
+                .copied()
+        });
+        known.flatten().into_iter().chain(all.into_iter().flatten())
+    }
+
+    // node:test runs the `fn` of its options in place of a function passed beside them.
+    fn node_option(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> Option<&'a Expression<'a>> {
+        if runner.option_syntax != OptionSyntax::Node {
+            return None;
+        }
+        ctx.counted(self.args.iter()).flatten().find_map(|arg| {
+            properties(ctx, arg)?
+                .named
+                .get("fn")
+                .map(|body| &body.value)
+        })
+    }
+
+    // Whether this case has no body to run. Vitest, Mocha and node:test pass such a test.
+    pub(super) fn bodyless(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> bool {
+        !runner.is_ava()
+            && self.unreadable_args.is_none()
+            && !self.callbacks(ctx, runner).any(|arg| {
+                may_hold_function(ctx, arg)
+                    || runner.option_syntax == OptionSyntax::Node
+                        && properties(ctx, arg).is_some_and(|options| options.unknown)
+            })
     }
 
     // AVA runs `test([title], implementation, ...data)`, and the data may hold functions.
@@ -784,12 +846,9 @@ pub(super) fn callback_sites<'ctx, 'a>(
                         if !callback_owner(runner) {
                             continue;
                         }
-                        // Inline callbacks are found directly; this map adds named ones and an AVA macro's `exec`.
+                        // Inline callbacks are found directly; this map adds named ones and those inside an object.
                         for arg in site.call.callbacks(ctx, runner) {
-                            if (runner.ava_macro()
-                                || unwrapped(ctx, arg).get_identifier_reference().is_some())
-                                && let Some(callback) = callback_kind(ctx, arg)
-                            {
+                            if let Some(callback) = callback_kind(ctx, arg) {
                                 sites
                                     .entry(callback.node_id())
                                     .or_default()

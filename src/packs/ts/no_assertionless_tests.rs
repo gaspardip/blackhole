@@ -188,7 +188,7 @@ pub(super) struct Inventory {
     cases: usize,
     assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
-    tests: Vec<(Option<usize>, oxc::span::Span)>,
+    tests: Vec<(Option<usize>, Option<oxc::span::Span>)>,
 }
 
 impl Inventory {
@@ -270,19 +270,23 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                 *finding = Some((position(), None));
             }
         }
-        if !parts.test_not_hook()
-            || parts.todo
-            || super::no_skipped_tests::skip_option(ctx, &inv, parts).is_some_and(|(_, todo)| todo)
-        {
+        if !parts.test_not_hook() || parts.todo {
             continue;
         }
-        // A macro's body is judged where it is declared, and each registration is the case.
+        let skip = super::no_skipped_tests::skip_option(ctx, &inv, parts);
+        if skip.is_some_and(|(_, todo)| todo) {
+            continue;
+        }
         let case = parts.case(inv.callee);
-        if case && !parts.ava_macro() {
+        let body = inv.test_body(ctx, parts);
+        let bodyless = case && body.is_none() && inv.bodyless(ctx, parts);
+        // A macro's body is judged where it is declared, and each registration is the case.
+        if case && !bodyless && !parts.ava_macro() {
             cases += 1;
         }
         // A suite or a step needs no assertion of its own, but a constant one inside it is reported.
-        if let Some(body) = inv.test_body(ctx, parts) {
+        // A skip without a body is reported as a skip.
+        if body.is_some() || bodyless && !parts.skipped && skip.is_none() {
             tests.push((case.then(position), body));
         }
     }
@@ -307,14 +311,14 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 
 fn report_assertions(
     ctx: &TsCtx<'_>,
-    tests: Vec<(Option<usize>, oxc::span::Span)>,
+    tests: Vec<(Option<usize>, Option<oxc::span::Span>)>,
     assertions: &BTreeMap<u32, Option<Finding>>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     findings: &mut Findings,
 ) {
     let mut at = BTreeSet::new();
     for (case, body) in tests {
-        let mut pending = vec![body];
+        let mut pending = Vec::from_iter(body);
         let mut seen = std::collections::HashSet::new();
         let mut asserted = false;
         while let Some(body) = pending.pop() {
