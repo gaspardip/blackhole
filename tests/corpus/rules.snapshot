@@ -405,6 +405,7 @@ rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fa
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-04.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-05.ts:1:73 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-06.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-06.ts:1:51 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-07.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-08.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-09.ts:1:54 ts/no-assertionless-tests
@@ -521,6 +522,7 @@ rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:12:33 ts/n
 rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:13:33 ts/no-fixed-sleep cannot read how `holder.root[getKey()]` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:7:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:8:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
+rules/ts/no-fixed-sleep/reject/any-sleep-with-a-value.test.ts:7:43 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:10:3 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:11:3 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:5:2 ts/no-fixed-sleep
@@ -540,6 +542,15 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-te
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/raced-bare-sleep.test.ts:6:33 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-expected-shared-symbol.test.ts:8:60 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-expected-through-const.test.ts:9:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-expected-to-win.test.ts:6:58 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-in-ava-hook.test.ts:8:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-returns-a-fresh-symbol.test.ts:7:33 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-shared-by-two-races.test.ts:7:18 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-strict-assert.test.ts:7:68 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-sleep-that-passes.test.ts:8:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/rebound-global-before-restore.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/rebound-global-by-define.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/rebound-global-by-unreadable-assign.test.ts:7:26 ts/no-fixed-sleep cannot read how `saved` is used here; call it by name
@@ -616,6 +627,7 @@ rules/ts/no-fixed-sleep/reject/unreadable-timer-owner-key.test.ts:6:8 ts/no-fixe
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/upstream-accept-accepts-a-file-exactly-at-its-allowlisted-count-01.ts:1:50 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/upstream-accept-allows-signals-fake-timers-and-simulated-latency-06.ts:1:51 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/wrapped-import.test.ts:1:59 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/wrapped-import.test.ts:1:81 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/wrapped-timeout.test.ts:1:1 ts/no-assertionless-tests

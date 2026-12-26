@@ -7,8 +7,8 @@ use crate::engine::TsCtx;
 use oxc::ast::{
     AstKind,
     ast::{
-        ArrowFunctionBody, BindingPattern, Expression, FunctionBody, Statement, TSFunctionType,
-        TSType, TSTypeAnnotation,
+        ArrowFunctionBody, BindingPattern, Expression, FormalParameters, FunctionBody, Statement,
+        TSFunctionType, TSType, TSTypeAnnotation,
     },
 };
 use oxc::span::GetSpan;
@@ -74,6 +74,23 @@ pub(super) fn single_value<'a>(callback: &'a Expression<'a>) -> Option<&'a Expre
     callback_value(callback, |s| match s {
         Statement::ReturnStatement(r) => r.argument.as_ref(),
         _ => expression_statement(s),
+    })
+}
+pub(super) fn single_return<'a>(callback: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
+    // A generator returns an iterator, and a parameter default or pattern can throw first.
+    let plain = |params: &FormalParameters<'_>| {
+        params.items.iter().all(|p| {
+            p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+        })
+    };
+    match callback {
+        Expression::FunctionExpression(f) if f.generator || !plain(&f.params) => return None,
+        Expression::ArrowFunctionExpression(f) if !plain(&f.params) => return None,
+        _ => {}
+    }
+    callback_value(callback, |s| match s {
+        Statement::ReturnStatement(r) => r.argument.as_ref(),
+        _ => None,
     })
 }
 pub(super) fn suite(name: &str) -> bool {
