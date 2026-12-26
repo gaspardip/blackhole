@@ -4,7 +4,7 @@ use super::{
     regions::{Regions, region},
     test_context::{callback_body, callback_kind},
     values::{
-        binding_value_until, enclosing_functions, has_with, invocation_target, path_is, resolve,
+        binding_value_until, enclosing_functions, has_with, invocation_target, path_is,
         resolve_with, same_key, symbol, unwrapped,
     },
 };
@@ -107,7 +107,7 @@ fn reducer<'a>(
         return None;
     }
     let call = target.expand(ctx, false);
-    let callback = callback_kind(ctx, resolve(ctx, call.arg(0)?))?;
+    let callback = callback_kind(ctx, call.arg(0)?)?;
     let params = match callback {
         AstKind::Function(f) if !f.generator => &f.params,
         AstKind::ArrowFunctionExpression(f) => &f.params,
