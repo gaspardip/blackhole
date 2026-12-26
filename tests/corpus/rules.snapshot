@@ -487,6 +487,13 @@ rules/ts/no-assertionless-tests/reject/review-function-title.test.ts:1:1 ts/no-a
 rules/ts/no-assertionless-tests/reject/same-assert.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/same-id.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/same-literal.ts:1:21 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:12:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:16:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:26:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:32:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:38:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/supertest.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/tagged.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/title-it-cannot-read.test.ts:6:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-fixed-sleep-allows-signals-fake-timers-and-simulated-latency-01.ts:1:1 ts/no-assertionless-tests

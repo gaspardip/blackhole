@@ -941,7 +941,14 @@ fn contexts_scale_linearly() {
         .find(|r| r.id == "ts/no-assertionless-tests")
         .unwrap();
     let each = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
-    for label in ["helpers", "calls", "wrappers", "parameters", "subtests"] {
+    for label in [
+        "helpers",
+        "calls",
+        "wrappers",
+        "parameters",
+        "subtests",
+        "requests",
+    ] {
         let [small, large] = [100, 800].map(|n| {
             let runner = if label == "subtests" { "node:test" } else { "ava" };
             let (body, reported) = match label {
@@ -968,6 +975,13 @@ fn contexts_scale_linearly() {
                             format!("await t.test('{i}', t => t.assert.equal(f(), {i}));\n")
                         })
                         + "});\n",
+                    0,
+                ),
+                "requests" => (
+                    String::from("import request from 'supertest';\n")
+                        + &each(n, &|i| format!("const f{} = () => f{i}();\n", i + 1))
+                        + "const f0 = () => request(app).get('/');\n"
+                        + &each(n, &|i| format!("f{i}().expect(200);\n")),
                     0,
                 ),
                 _ => (

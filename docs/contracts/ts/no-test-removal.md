@@ -108,8 +108,21 @@ tagged template.
    `assert`, `truthy`, `falsy`, `true`, `false`, `is`, `not`, `deepEqual`,
    `notDeepEqual`, `like`, `throws`, `throwsAsync`, `notThrows`,
    `notThrowsAsync`, `regex`, `notRegex` and `snapshot`, called directly:
-   `t.is.skip(...)` does not count. The judge counts each source position once
-   across the file, including top-level assertions and assertions in helpers.
+   `t.is.skip(...)` does not count.
+
+   Every `.expect(...)` on a supertest request counts, so a chain of two counts
+   twice (`evasion/supertest-expect-removed`). The request must come from this
+   file's own `import` or `require` of `supertest`, directly as in
+   `request(app).get('/').expect(200)`, through `request.agent(app)`, through a
+   variable or an object field the judge can resolve, or through a function of
+   this file that ends by returning it, such as
+   `const get = path => request(app).get(path)`. A request that is a parameter,
+   comes from another file, sits on `this` or in a variable assigned more than
+   once does not count, nor does one from
+   `import request = require('supertest')` or `new Test(...)`.
+
+   The judge counts each source position once across the file, including
+   top-level assertions and assertions in helpers.
 3. The expectation builders `expect(...)`, `expect.soft(...)` and
    `expect.poll(...)` are excluded. A standalone bare `expect` on a
    recognized literal counts. The static calls `expect.assertions`,
