@@ -24,6 +24,12 @@ test.for(rows)('skips from $at', (row) => {
 	expect(row.skip()).toBe(2);
 });
 
+test('a method of the context', (context) => {
+	const each = context as typeof context & {test: typeof player.track};
+	each.test('track', {skip: true});
+	expect(player.stop()).toBe(1);
+});
+
 test('reads the context', ({task, onTestFinished}) => {
 	onTestFinished(() => player.stop());
 	expect(task.name).toBe('reads the context');

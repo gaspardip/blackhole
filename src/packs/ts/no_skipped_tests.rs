@@ -3,7 +3,8 @@ use super::test_context::{
     Runner, TestOption, callback_parameter, callback_sites, context_parameter, enclosing_runners,
 };
 use super::values::{
-    declaration, destructured, enclosing_functions, member_span, receiver, resolve, symbol,
+    Invocation, call_expr, declaration, destructured, enclosing_functions, member_span, receiver,
+    resolve, symbol,
 };
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
@@ -14,7 +15,7 @@ use oxc::{
     span::GetSpan,
     syntax::node::NodeId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-skipped-tests",
     family: Family::Tests,
@@ -87,16 +88,28 @@ fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
         _ => None,
     }
 }
-// Where the options skip the test, and the option that is known to be on.
+// Where the options skip the test, the option that is known to be on, and what they skip.
 pub(super) fn skip_option<'a>(
     ctx: &TsCtx<'a>,
-    call: &super::values::Invocation<'a>,
+    call: &Invocation<'a>,
     runner: Runner<'a>,
-) -> Option<(usize, Option<&'static str>)> {
+) -> Option<(usize, Option<&'static str>, Reach)> {
     for slot in runner.test_options(ctx, call).into_iter().flatten() {
         let (arg, options) = match slot {
             TestOption::Object(arg, options) => (arg, options),
-            TestOption::Opaque { at, .. } => return Some((at, None)),
+            TestOption::Opaque {
+                at,
+                before_callback,
+            } => {
+                let first = call.arg(0).map(|arg| arg.span().start as usize);
+                // What cannot be read here may be the title or the body.
+                let reach = if before_callback && first != Some(at) {
+                    Reach::Itself
+                } else {
+                    Reach::Nothing
+                };
+                return Some((at, None, reach));
+            }
             TestOption::Timeout(_) => continue,
         };
         let kept = ["todo", "skip", "only", "fails", "expectFailure"]
@@ -109,17 +122,43 @@ pub(super) fn skip_option<'a>(
             })
             .collect::<Vec<_>>();
         if let Some(&(at, _)) = kept.first() {
-            return Some((at, kept.iter().find_map(|&(_, on)| on)));
+            return Some((at, kept.iter().find_map(|&(_, on)| on), Reach::Itself));
         }
         if options.unknown {
-            return Some((arg.span().start as usize, None));
+            return Some((arg.span().start as usize, None, Reach::Itself));
         }
     }
     None
 }
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
+    report(ctx, findings);
+}
+
+// What a call that skips keeps from running.
+fn reach<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>, path: Runner<'a>) -> Reach {
+    // Playwright's `test.skip()` and `test.info().skip()` skip the test or suite around them.
+    let around = if path.registers() {
+        path.is_playwright() && call.bodyless(ctx, path)
+    } else {
+        receiver(ctx, call.callee)
+            .is_some_and(|(owner, _)| call_expr(resolve(ctx, owner)).is_some())
+    };
+    if around { Reach::Around } else { Reach::Itself }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Reach {
+    Itself,
+    Around,
+    Nothing,
+}
+
+// Reports each skip, and returns the tests and suites they keep from running.
+pub(super) fn report(ctx: &TsCtx<'_>, findings: &mut Findings) -> HashSet<NodeId> {
     super::values::tracked_uses::report(ctx, RULE.id, findings);
     let contexts = contexts(ctx);
+    let mut skipped = HashSet::new();
+    let mut around = Vec::new();
     let mut locations = BTreeSet::new();
     let mut skips = Vec::new();
     for (id, n) in ctx.nodes_with_ids() {
@@ -138,10 +177,10 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                 } else {
                     path.skip_at.unwrap_or(call.callee.span().start as usize)
                 };
-                Some((at, skip))
+                Some((at, skip, reach(ctx, &call, path)))
             } else {
                 // Options a wrapper passes on may skip none of the tests it registers.
-                skip_option(ctx, &call, path).map(|(at, on)| (at, on.and(skip)))
+                skip_option(ctx, &call, path).map(|(at, on, reach)| (at, on.and(skip), reach))
             }
         } else if path.legacy_skip()
             || path.is_empty()
@@ -150,23 +189,35 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                         .is_some_and(|r| r.test_or_suite() && r.skipped)
                 })
         {
-            Some((call.callee.span().start as usize, skip))
+            Some((call.callee.span().start as usize, skip, Reach::Itself))
         } else if let Some(holder) = contexts.skips_through(ctx, call.callee) {
-            Some((name_at(ctx, call.callee), Some((id, Some(holder)))))
+            Some((
+                name_at(ctx, call.callee),
+                Some((id, Some(holder))),
+                Reach::Around,
+            ))
         } else if context_skip(ctx, call.callee).is_some() || body_skip(ctx, id, call.callee) {
-            Some((name_at(ctx, call.callee), skip))
+            Some((name_at(ctx, call.callee), skip, Reach::Around))
         } else {
             None
         };
         // An alias, a name or options several skips share are defined outside each of their calls.
         let span = c.span.start as usize..c.span.end as usize;
-        if let Some((at, skip)) = found {
+        if let Some((at, skip, reach)) = found {
             locations.insert(if span.contains(&at) { at } else { span.start });
             skips.extend(skip);
+            match reach {
+                Reach::Itself => {
+                    skipped.insert(id);
+                }
+                Reach::Around => around.extend(skip),
+                Reach::Nothing => {}
+            }
         }
     }
     locations.extend(contexts.further_runs(ctx, skips, &locations));
     for at in locations {
         findings.report(at, None);
     }
+    contexts.skipped(ctx, skipped, around)
 }

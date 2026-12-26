@@ -12,10 +12,11 @@ when a directory segment is `__tests__`, `test`, `tests`, `testing` or
 `test-utils`.
 
 The gate reports a qualifying file that disappears, including a rename
-into a base-excluded path. For a file that remains, it compares test cases
-and assertions separately. It follows renames reported by Git and uses
-the old path's script syntax if the destination has no recognized script
-extension. Source that cannot be parsed contributes zero to both counts.
+into a base-excluded path. For a file that remains, it compares test cases,
+[tests outside a skip](#tests-outside-a-skip) and assertions separately. It
+follows renames reported by Git and uses the old path's script syntax if the
+destination has no recognized script extension. Source that cannot be parsed
+contributes zero to every count.
 
 A changed test file, or one moved to another folder, also reports each non-test file that its base version
 loaded at runtime through a relative specifier and its head version no
@@ -135,6 +136,43 @@ tagged template.
    `expect.stringContaining`, `expect.stringMatching` and `expect.closeTo`
    are excluded.
 
+## Tests outside a skip
+
+`ts/no-skipped-tests` reports a skipped suite once, and a hook that skips
+once, however many tests they stop. The ledger row that allows one still fits
+after a running test moves into that suite (`test-moved-into-a-skipped-suite`),
+the skip moves to the suite around it (`suite-skip-moved-outward`) or the hook
+moves to the file (`skipping-hook-moved-to-the-file`). So the gate also counts
+the test cases that run when these skips stop theirs, and notes the fall as
+`tests outside a skip 9 -> 3`.
+
+It notes only a fall greater than what other findings show already: one test
+for each test case the file lost, and one for each finding of
+`ts/no-skipped-tests` it gained. A new test in a skipped suite takes nothing
+away (`test-added-to-a-skipped-suite`), nor does a skip that moves from one
+test to another (`skip-moved-between-tests`).
+
+1. A skip stops what `ts/no-skipped-tests` reports it for. A skipped test or
+   suite stops itself and what its body registers, whether a modifier, a name
+   such as `xdescribe`, an option, an alias or a condition such as
+   `slow ? describe : describe.skip` skips it
+   (`test-moved-under-a-conditional-skip`). A skip that a body calls, such as
+   `t.skip()`, `this.skip()`, `pending()` or Playwright's `test.skip()` and
+   `test.info().skip()`, stops the test or suite around it. In a hook it stops
+   the suite the hook stands in, or the whole file (`skip-moved-into-a-hook`,
+   `info-skip-moved-to-the-file`, `pending-hook-moved-to-the-file`). A skipped
+   hook, step or `node:test` subtest stops no test case. An argument the judge
+   cannot read counts as options that skip only when a body it can read follows
+   the title and that argument. Otherwise it may be the title or the body
+   itself, as in `it('adds', fakeAsync(() => { ... }))`, and stops nothing
+   (`wrapped-test-moved-into-a-skipped-suite`).
+2. A test case runs when the file reaches it without entering a skipped
+   registration. A body that two suites share runs while one of them does
+   (`running-suite-of-a-shared-body-dropped`). A function whose calls the
+   judge cannot see, such as `cases` in `[1].forEach(cases)`, runs where its
+   name is used, or the name of the variable, object or class that holds it.
+   One whose name nothing uses runs where it is written.
+
 ## Approval
 
 The same approval clears the `tests` gate as for a protected change.
@@ -155,6 +193,27 @@ are judged separately.
 - A Mocha test whose function is its third argument. Mocha never runs it,
   Vitest does, and global names do not tell the two apart.
 - An assertion weakened or replaced with another counted assertion.
+- One reported call changed to another, such as `test.skipIf(slow)`,
+  `describe.only`, `it.only`, `it.fails` or Playwright's `test.fail()` changed
+  to a plain skip, or a test that moves into a plain skip when a condition
+  skips the suite or file around it: each counts as skipped before and after.
+- An imported suite body, `describe('a', cases)`, that gains `.skip`: this file
+  shows none of its tests.
+- A test that stops because another one gains `.only`, or that moves out of a
+  suite marked `.only`.
+- A test in a function nothing calls, in one assigned to a property or a
+  variable, as in `suites.a = () => { ... }`, or after an early `return`, which
+  counts as running.
+- A test that moves under a skip `ts/no-skipped-tests` does not report, such as
+  one in a fixture or another file, or under one that a function of the file
+  adds: `const maybe = (title, body) => describe.skip(title, body)` stops its
+  own registration, but the tests in `body` count as running.
+- A test that moves into a `node:test` suite whose first argument the judge
+  cannot read, `describe(options, body)`, which may be a title.
+- A test that stops in a file where the body of an imported wrapper skips, as in
+  `authTest('a', () => { test.skip(); })`: that skip counts for the whole file.
+- A test that moves under a skip while another test of the file starts to run,
+  and one more row in the table of a skipped test.
 - An AVA test whose title is replaced by an imported macro that ignores the
   function after it: `test(quiet, t => { ... })` reads as a test with an
   unreadable title and keeps both counts.
@@ -169,3 +228,19 @@ are judged separately.
   `package.json` imports, and a test that still loads its subject but
   asserts on something else, including one that keeps a side-effect
   import of the subject and takes what it asserts on from a copy.
+
+## Reports without a cause
+
+These ask for an approval although no test stops:
+
+- A test that moves into a suite marked `.only`, which starts it.
+- A test that moves under a skip that comes too late to stop it, as in an
+  `after` hook.
+- A suite with a skipping hook whose registration moves into a wrapper, as in
+  `suite('a', () => { beforeEach((c) => c.skip()) })`, and a wrapper that skips
+  replaced by `describe.skip`.
+- A test under a skip that starts to read what a call returned, when the call's
+  callback registers tests and nothing else reads the result, as in
+  `const seen = names.map((name) => { it(name, ...); return name; })`.
+- A function used under a skip that starts to be used in a way the judge cannot
+  see as well, and two exported functions that call only each other.

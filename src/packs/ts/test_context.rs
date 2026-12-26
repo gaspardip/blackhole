@@ -140,6 +140,12 @@ enum OptionSyntax {
     Ava,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Registration {
+    Test,
+    Suite,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Runner<'a> {
     prefix: [&'a str; 3],
@@ -148,7 +154,7 @@ pub(crate) struct Runner<'a> {
     option_syntax: OptionSyntax,
     pub(super) module: Option<&'a str>,
     pub(super) last: Option<&'a str>,
-    case: bool,
+    registers: Option<Registration>,
     pub(super) skipped: bool,
     pub(super) skip_at: Option<usize>,
     pub(super) todo: bool,
@@ -231,14 +237,19 @@ impl<'a> Runner<'a> {
             *slot = name;
         }
         // Any other member, such as `test.setTimeout` or `test.step`, registers no test.
-        self.case = if self.length == 0 {
-            is_test(name)
-        } else {
-            self.case
-                && (is_test(name)
-                    || modifier(name)
-                    || factory(name)
-                    || matches!(name, "concurrent" | "sequential" | "serial" | "macro"))
+        let kept = modifier(name)
+            || factory(name)
+            || matches!(name, "concurrent" | "sequential" | "serial" | "macro");
+        self.registers = match self.registers {
+            None if self.length == 0 && is_test(name) => Some(Registration::Test),
+            None if self.length == 0 && suite(name) => Some(Registration::Suite),
+            // `test.describe`, `test.extend(...).describe.serial`
+            Some(Registration::Test) if suite(name) => Some(Registration::Suite),
+            Some(Registration::Test) if is_test(name) || kept => Some(Registration::Test),
+            Some(Registration::Suite) if kept || matches!(name, "parallel" | "shuffle") => {
+                Some(Registration::Suite)
+            }
+            _ => None,
         };
         self.skipped |= self.length > 0 && modifier(name);
         self.todo |= name == "todo";
@@ -323,13 +334,17 @@ impl Runner<'_> {
     }
     // Whether a call on this path registers a test. `test.each` does not: calling its result does.
     pub(super) fn case<'a>(&self, callee: &'a Expression<'a>) -> bool {
-        self.case && !self.factory(callee)
+        self.registers == Some(Registration::Test) && !self.factory(callee)
     }
     // Takes the callee an `Invocation` holds, which is already resolved.
     pub(super) fn factory<'a>(&self, callee: &'a Expression<'a>) -> bool {
         self.last.is_some_and(factory)
             && call_expr(callee).is_none()
             && !matches!(callee, Expression::TaggedTemplateExpression(_))
+    }
+    // Whether this path leads to a test or a suite, not to a hook or a step.
+    pub(super) fn registers(&self) -> bool {
+        self.registers.is_some()
     }
     pub(super) fn test_or_suite(&self) -> bool {
         self.test() || self.first().is_some_and(|name| suite(name))
