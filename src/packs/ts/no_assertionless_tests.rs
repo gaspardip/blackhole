@@ -4,7 +4,14 @@ use super::test_context::{
 };
 use super::values::Invocation;
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
-use oxc::{ast::ast::Expression, span::GetSpan, syntax::symbol::SymbolId};
+use oxc::{
+    ast::{
+        AstKind,
+        ast::{ArrowFunctionBody, Expression, Statement},
+    },
+    span::GetSpan,
+    syntax::symbol::SymbolId,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-assertionless-tests",
@@ -144,6 +151,63 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
     Some((id, key))
 }
 
+// supertest checks each `.expect(...)` of a request, so a chain of two holds two assertions.
+fn supertest_check<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<u32> {
+    let member = super::values::inner(ctx, callee).get_member_expr()?;
+    (super::values::MemberKeys(ctx).read(member) == Some("expect")
+        && made_by_supertest(ctx, member.object()))
+    .then(|| super::values::member_span(ctx, member).start)
+}
+
+fn made_by_supertest<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> bool {
+    use super::values::{Origin, call_expr, invoked, origin_path, resolve};
+    let mut known = ctx.resolution.supertest_made.borrow_mut();
+    let mut steps = Vec::new();
+    let made = loop {
+        expr = resolve(ctx, expr);
+        ctx.record_work(1);
+        // A step met again before its answer is known goes in a circle.
+        if let Some(&made) = known.get(&expr.span()) {
+            break made;
+        }
+        known.insert(expr.span(), false);
+        steps.push(expr.span());
+        let maker = if let Some(member) = expr.get_member_expr() {
+            Some(member.object())
+        } else if let Some((origin, path)) = origin_path(ctx, expr) {
+            break origin != Origin::Global && path.first() == Some(&"supertest");
+        } else {
+            call_expr(expr).and_then(|call| {
+                let callee = invoked(ctx, call).callee;
+                callback_kind(ctx, callee).map_or(Some(callee), returned)
+            })
+        };
+        let Some(maker) = maker else {
+            break false;
+        };
+        expr = maker;
+    };
+    if made {
+        known.extend(ctx.counted(steps.into_iter()).map(|step| (step, true)));
+    }
+    made
+}
+
+fn returned(function: AstKind<'_>) -> Option<&Expression<'_>> {
+    let body = match function {
+        AstKind::Function(f) => f.body.as_deref()?,
+        AstKind::ArrowFunctionExpression(f) => match &f.body {
+            ArrowFunctionBody::FunctionBody(body) => body,
+            value => return value.as_expression(),
+        },
+        _ => return None,
+    };
+    match body.statements.last()? {
+        Statement::ReturnStatement(end) => end.argument.as_ref(),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Plans {
     planned: HashSet<SymbolId>,
@@ -161,7 +225,7 @@ impl Plans {
     }
 }
 
-// An assertion outside any runner: `expectX(...)`, `assertX(...)` or AVA's `t.<method>(...)`.
+// An assertion outside any runner: `expectX(...)`, `assertX(...)`, a supertest request's or AVA's.
 fn record_assertion<'a>(
     ctx: &TsCtx<'a>,
     (callee, call, start): (&'a Expression<'a>, &super::values::Invocation<'a>, u32),
@@ -179,6 +243,10 @@ fn record_assertion<'a>(
             || (name.starts_with("assert") && name != "assert")
     }) {
         assertions.entry(start).or_default();
+        return;
+    }
+    if let Some(at) = supertest_check(ctx, callee) {
+        assertions.insert(at, None);
         return;
     }
     match context_call(ctx, callee) {
@@ -225,7 +293,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         };
         let inv = c.call;
         let position = || match n.kind() {
-            oxc::ast::AstKind::CallExpression(call) => super::values::call_position(ctx, call),
+            AstKind::CallExpression(call) => super::values::call_position(ctx, call),
             _ => c.span.start as usize,
         };
         let parts = assertion_runner(ctx, &inv);

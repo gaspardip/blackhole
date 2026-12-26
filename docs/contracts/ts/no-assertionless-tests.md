@@ -99,8 +99,11 @@ Anything outside the list above. For example:
 - An assertion after a `return`, behind a condition, in a callback nobody
   calls, or whose failure a `try` swallows.
 - An assertion that says little, such as `toBeDefined()`, a function named
-  `assertX` or `expectX` that asserts nothing, and an `expect` of your own
-  that `test.extend` puts in the test context.
+  `assertX` or `expectX` that asserts nothing, an `expect` of your own that
+  `test.extend` puts in the test context, and a function given to supertest
+  that asserts nothing: `request(app).get('/').expect(() => {})`.
+- A supertest request that is never sent: `request(app).get('/').expect(200)`
+  without `await`, `return`, `.end(...)` or a callback.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
   `assert.equal(one, 1)` with `const one = 1`, `expect(1 + 1).toBe(2)`, two
   calls of the same function, and a field compared with itself, which the code
@@ -126,9 +129,12 @@ the rule does not follow from the test. For example:
   `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
   `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
   A parameter is followed: `({expect}) => check(expect, value)`.
-- A check that is a method of something else: supertest's `.expect(200)`,
-  Cypress's `.should('exist')`, chai's `total.should.equal(1)`, AVA's
-  `t.try(...)`.
+- supertest's `.expect(200)` on a request the linked list does not trace to
+  `supertest`, such as `api.get('/').expect(200)` with `api` from another file
+  or `this.agent.get('/').expect(200)`. The others count
+  (`accept/supertest`, `reject/supertest`).
+- A check that is a method of something else: Cypress's `.should('exist')`,
+  chai's `total.should.equal(1)`, AVA's `t.try(...)`.
 - An assertion in a hook, in a class method, in an overloaded function, in a
   function passed on by name (`promise.then(check)`) or in one taken out of an
   object (`const {check} = checks`).
