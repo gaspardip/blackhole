@@ -330,7 +330,7 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         VITEST,
         "function add() { it<a> } describe('s', () => { it<b> add(); });",
         "function add() { it<a> } describe('s', () => { it<b> return; add(); });",
-        ONE_OF_TWO_STOPS,
+        "tests outside a skip 2 -> 1, assertions that always run 2 -> 1",
     ),
     (
         "body-also-named-after-a-return",
@@ -339,6 +339,62 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
         "",
     ),
+];
+
+const ONE_MAY_NOT_ASSERT: &str = "assertions that always run 2 -> 1";
+
+// Bodies of the second of two tests: each may end without `A`, its assertion, or hide that it failed.
+const MAY_NOT_ASSERT: &[&str] = &[
+    "if (up) return; A",
+    "{ if (up) return; } A",
+    "if (up) A",
+    "if (up) log(); else A",
+    "up && A",
+    "up ? A : log()",
+    "up ? log() : A",
+    "switch (up) { case 1: A }",
+    "switch (up) { case 1: return; } A",
+    "for (const x of xs) { if (x) continue; A }",
+    "for (const x of xs) { if (x) break; A }",
+    "for (const x of xs) { if (x) return; } A",
+    "for (const x of xs) { switch (x) { case 1: continue; } A }",
+    "a: { if (up) break a; A }",
+    "a: { for (const x of xs) { if (x) break a; } A }",
+    "a: for (const x of xs) { for (const y of x) { if (y) continue a; } A }",
+    "try { A } catch {}",
+    "try { A } finally { if (up) return; }",
+    "for (const x of xs) { try { A } finally { continue; } }",
+    "try { log(); } catch { A }",
+    "try { log(); } catch { return; } A",
+    "try { if (up) return; } finally { log(); } A",
+    "while (up) { A; break; }",
+    "while (up) { if (x) return; } A",
+    "xs.forEach((x) => { if (x) return; A });",
+    "if (up) return; const check = () => { A }; check();",
+    "const check = () => { A }; if (up) check();",
+    "const check = () => { A }; xs.forEach(up ? check : log);",
+    "const check = () => { A }; const run = up && check; run?.();",
+    "let check; if (up) { check = () => { A }; } check?.();",
+];
+
+const ALWAYS_ASSERTS: &[&str] = &[
+    "if (up) throw new Error('up'); A",
+    "if (true) A",
+    "if (false) return; A",
+    "try { A } finally { log(); }",
+    "try { A } finally { for (const x of xs) { if (x) break; } }",
+    "while (true) { A; break; }",
+    "for (;;) { if (up) break; } A",
+    "for (const x in xs) { if (x) break; } A",
+    "for (const x of xs) { if (x) continue; } A",
+    "while (up) { if (x) break; } A",
+    "do { if (x) continue; } while (up); A",
+    "switch (up) { case 1: break; } A",
+    "xs.map((x) => { if (x) return 1; }); A",
+    "const log = function () { if (up) return; }; A",
+    "{ A; if (up) return; }",
+    "check(); if (up) return; function check() { A }",
+    "const check = () => { A }; check(); if (up) check();",
 ];
 
 // `<name>` is a test of that name, so that a case shows its skips and nothing else.
@@ -351,17 +407,14 @@ fn expand(text: &str) -> String {
     out
 }
 
-fn notes() -> Result<BTreeMap<String, String>> {
+fn judge(cases: &[(String, String, String)]) -> Result<BTreeMap<String, String>> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     git(root, &["init", "-q"])?;
     let commit = |root: &Path, head: bool| -> Result<String> {
-        for (name, runner, base, changed, _) in CASES {
+        for (name, base, changed) in cases {
             let text = if head { changed } else { base };
-            fs::write(
-                root.join(format!("{name}.test.ts")),
-                format!("{runner}{}", expand(text)),
-            )?;
+            fs::write(root.join(format!("{name}.test.ts")), text)?;
         }
         git(root, &["add", "-A"])?;
         git(root, &["commit", "-qm", "case"])?;
@@ -382,12 +435,45 @@ fn notes() -> Result<BTreeMap<String, String>> {
 
 #[test]
 fn tests_that_stop() -> Result<()> {
-    let found = notes()?;
+    let cases = CASES
+        .iter()
+        .map(|(name, runner, base, changed, _)| {
+            let file = |text| format!("{runner}{}", expand(text));
+            ((*name).to_owned(), file(base), file(changed))
+        })
+        .collect::<Vec<_>>();
+    let found = judge(&cases)?;
     let mut wrong = Vec::new();
     for &(name, _, _, _, expected) in CASES {
         let note = found.get(name).map_or("", String::as_str);
         if note != expected {
             wrong.push((name, expected, note));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn assertions_that_may_not_run() -> Result<()> {
+    let sure = MAY_NOT_ASSERT.iter().map(|body| (body, ONE_MAY_NOT_ASSERT));
+    let rows = sure
+        .chain(ALWAYS_ASSERTS.iter().map(|body| (body, "")))
+        .collect::<Vec<_>>();
+    let file = |body: &str| {
+        let body = body.replace('A', "expect(1).toBe(1)");
+        format!("{VITEST}{} it('b', () => {{ {body} }});", expand("it<a>"))
+    };
+    let cases = (0..)
+        .zip(&rows)
+        .map(|(at, (body, _))| (format!("body-{at}"), file("A"), file(body)))
+        .collect::<Vec<_>>();
+    let found = judge(&cases)?;
+    let mut wrong = Vec::new();
+    for ((name, _, _), (body, expected)) in cases.iter().zip(rows) {
+        let note = found.get(name).map_or("", String::as_str);
+        if note != expected {
+            wrong.push((body, expected, note));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

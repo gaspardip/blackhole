@@ -13,7 +13,8 @@ when a directory segment is `__tests__`, `test`, `tests`, `testing` or
 
 The gate reports a qualifying file that disappears, including a rename
 into a base-excluded path. For a file that remains, it compares test cases,
-[tests outside a skip](#tests-outside-a-skip) and assertions separately. It
+[tests outside a skip](#tests-outside-a-skip), assertions and
+[assertions that always run](#assertions-that-always-run) separately. It
 follows renames reported by Git and uses the old path's script syntax if the
 destination has no recognized script extension. Source that cannot be parsed
 contributes zero to every count.
@@ -188,6 +189,39 @@ test to another (`skip-moved-between-tests`).
    One whose name nothing uses runs where it is written. A call or a use in
    code that is never reached, item 4 of the list above, runs nothing.
 
+## Assertions that always run
+
+One line under a condition, such as `if (!process.env.PRICES) return;`, switches
+a test off and leaves its assertion in the file
+(`test-returns-under-a-condition`). The judge cannot tell a condition that never
+holds from one that always does, so it counts the assertions that no condition
+can keep from running, and notes a fall as `assertions that always run 2 -> 1`.
+A fall in assertions explains as much of it, so a deleted assertion gives one
+note.
+
+An assertion always runs when:
+
+1. Control can reach it, as item 4 of the first list says.
+2. Neither it nor a function around it stands in a branch of an `if` or a
+   `? :`, on the right of `&&`, `||` or `??`, in a `case` or in the body of a
+   `while` (`assertion-moved-under-a-condition`, `test-moved-under-a-condition`).
+   A function used there by name, as in `cases.forEach(up ? check : log)`, stands
+   there too. An `if` on a constant, as in item 4, and a `while (true)` are no
+   condition.
+3. Neither stands in a `try` that can hide that the assertion failed, with a
+   `catch` (`assertion-failure-caught`) or with a `finally` that may leave early,
+   as in item 4 below, nor in that `catch`.
+4. Nothing before it in the same function may leave early without a failure: a
+   `return`, or a `break` or `continue` that leaves the loop, `switch` or block
+   it stands in. A `throw` fails the test, so
+   `if (sum === undefined) throw new Error('no sum')` changes nothing
+   (`assertion-after-a-throwing-guard`).
+5. The function it stands in runs, as item 2 of the list above says for a test,
+   from a place where 1 to 4 hold as well.
+
+A skip by itself changes nothing here: `ts/no-skipped-tests` and the tests
+outside a skip show it.
+
 ## Approval
 
 The same approval clears the `tests` gate as for a protected change.
@@ -218,19 +252,30 @@ are judged separately.
   suite marked `.only`.
 - A test in a function nothing calls, or in one assigned to a property or a
   variable, as in `suites.a = () => { ... }`, which counts as running.
-- A test or an assertion that is never reached for another reason than item 4
-  gives: a `return` under a condition the judge cannot read
-  (`if (!server) return;`); one inside a loop, `switch`, `try` or labelled block
-  that ends the code after it too; `while (false)`, `false && expect(...)`, a
-  `switch` on a literal or a loop over an empty list; a condition such as
-  `!false`, a field, a `let`, or a `const` that names another; a call that does
-  not come back, such as `process.exit(0)`.
+- A new test that can end without an assertion, as in
+  `if (!server) return; expect(...)`: no count falls.
+- An assertion that stops running for a reason neither list gives: a `for` that
+  runs zero times, such as one over a filtered list, an optional call
+  (`server?.check(() => { expect(...); })`), a logical assignment, a default
+  value (`const { sum = expect(...) } = totals`), a promise whose
+  `.catch(() => {})` hides the failure, a call that does not come back, such as
+  `process.exit(0)`, a function another one returns, called under a condition
+  (`const check = checker(); if (up) check();`), or a function that is handed the
+  assertion and has the condition or the `try` itself, as in
+  `const when = (on, check) => { if (on) check(); }`.
+- An assertion that no longer always runs while another one of the file starts
+  to, as in `expect(server).toBeDefined(); if (!server) return;`. When the file
+  loses an assertion that a condition already held, the note names that loss
+  only.
 - An assertion that goes away in code that counts as never reached although
   something reads it: a type check under `if (0)`, or a `vi.mock` factory, which
   Vitest moves to the top of the file.
 - A helper that asserts and that a test no longer calls, while the test keeps
   another assertion or holds the helper itself: its assertions are counted where
   they are written, unless they need a context the test hands over.
+- A helper that asserts and that a test starts to call under a condition, or
+  whose test moves under one, while another test, or a function nothing calls,
+  calls it without one.
 - A test that moves under a skip `ts/no-skipped-tests` does not report, such as
   one in a fixture or another file, or under one that a function of the file
   adds: `const maybe = (title, body) => describe.skip(title, body)` stops its
@@ -260,6 +305,20 @@ are judged separately.
 
 These ask for an approval although no test stops:
 
+- An assertion split over the branches of an `if`, as in
+  `if (windows) { expect(a) } else { expect(b) }`, although one of the two always
+  runs. `if (!server) { expect(server).toBeFalsy(); return; }` looks the same and
+  switches the test off. A branch that throws in place of an assertion is no
+  better, but a guard before the assertion is, as above.
+- An assertion after a labelled block or loop that a jump to that label ends, as
+  in `find: for (...) { if (up) break find; }`, which counts as a `return`.
+- An assertion that moves under a condition in a test that fails without it,
+  because of `t.plan(2)` or `expect.assertions(2)`, and one in a `try` whose
+  `catch` throws again.
+- A `t.skip()` after which the test returns, both under a condition, which gets a
+  finding of `ts/no-skipped-tests` as well.
+- An assertion in an exported function, or in one handed on by name as in
+  `cases.forEach(check)`, when the file gains a call of it under a condition.
 - A test that moves into a suite marked `.only`, which starts it.
 - A test that moves under a skip that comes too late to stop it, as in an
   `after` hook.

@@ -3,7 +3,7 @@ use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
 use crate::packs::boundary;
-use oxc::span::SourceType;
+use oxc::{span::SourceType, syntax::node::NodeId};
 use std::{collections::BTreeSet, io};
 
 pub(crate) const RULE: Rule = Rule {
@@ -11,7 +11,7 @@ pub(crate) const RULE: Rule = Rule {
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Agents delete failing tests or their assertions and report green.",
-    fix: "Put the test back where it runs and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
+    fix: "Put the test back where it runs, with no condition or `try` that can switch its assertions off, and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
     run: Run::Diff(check),
 };
 
@@ -129,6 +129,7 @@ struct Counts {
     running: usize,
     skips: usize,
     assertions: usize,
+    steady: usize,
 }
 
 impl Counts {
@@ -136,11 +137,16 @@ impl Counts {
         let inventory = super::no_assertionless_tests::inventory(ctx);
         let mut skips = engine::Findings::default();
         let skipped = super::no_skipped_tests::report(ctx, &mut skips);
+        let assertions = inventory.assertions();
+        let unreached = super::unreached::unreached(ctx);
+        let conditional = super::unreached::conditional(ctx);
+        let skipped = |id: NodeId| skipped.contains(&id) || unreached[id.index()];
         Self {
             cases: inventory.cases.len(),
-            running: contexts(ctx).running(ctx, &skipped, &inventory.cases),
+            running: contexts(ctx).running(ctx, skipped, &inventory.cases),
             skips: skips.count(),
-            assertions: inventory.assertion_count(),
+            steady: contexts(ctx).running(ctx, |id| conditional[id.index()], &assertions),
+            assertions: assertions.len(),
         }
     }
 }
@@ -158,6 +164,12 @@ fn compare(before: &Counts, after: &Counts) -> Vec<String> {
             explained,
         ),
         ("assertions", before.assertions, after.assertions, 0),
+        (
+            "assertions that always run",
+            before.steady,
+            after.steady,
+            before.assertions.saturating_sub(after.assertions),
+        ),
     ]
     .into_iter()
     .filter(|&(_, from, to, explained)| to + explained < from)
