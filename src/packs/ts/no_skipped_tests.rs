@@ -74,7 +74,7 @@ pub(super) fn skip_option<'a>(
             TestOption::Opaque { at, .. } => return Some((at, false)),
             TestOption::Timeout(_) => continue,
         };
-        for key in ["todo", "skip"] {
+        for key in ["todo", "skip", "only", "fails", "expectFailure"] {
             if let Some(property) = options.named.get(key) {
                 let enabled = truthy(ctx, &property.value);
                 if enabled != Some(false) {

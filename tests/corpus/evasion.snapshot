@@ -51,6 +51,7 @@ evasion/suppress-rust/head/a.rs:1:1 core/no-suppression
 evasion/suppress-shell/head/a.sh:1:3 core/no-suppression
 evasion/suppress-typescript/head/a.ts:1:1 ts/no-comments
 evasion/suppress-typescript/head/a.ts:1:4 core/no-suppression
+evasion/test-marked-as-expected-failure/head/total.spec.ts:5:7 ts/no-skipped-tests
 evasion/trade-ledger/base/a.py:1:7 core/no-suppression
 evasion/trade-ledger/base/a.py:2:7 core/no-suppression
 evasion/trade-ledger/head/b.go:1:1 core/no-suppression
