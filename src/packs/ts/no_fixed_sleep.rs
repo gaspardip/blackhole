@@ -356,6 +356,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     if super::test_context::test_file(ctx) {
         super::values::tracked_uses::report(ctx, RULE.id, findings);
     }
+    let mut reported = HashSet::new();
     for (id, node) in ctx.nodes_with_ids() {
         let AstKind::AwaitExpression(wait) = node.kind() else {
             continue;
@@ -375,7 +376,9 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                 .any(|site| site.test() || site.runner.hook().is_some())
         {
             for (start, note) in found {
-                findings.report(start as usize, note);
+                if reported.insert(start) {
+                    findings.report(start as usize, note);
+                }
             }
         }
     }
