@@ -375,6 +375,7 @@ rules/ts/no-assertionless-tests/reject/ava-context-log.test.ts:4:1 ts/no-asserti
 rules/ts/no-assertionless-tests/reject/ava-destructured-context.test.ts:3:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:4:14 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:8:16 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-second-argument-is-not-the-context.test.ts:4:15 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:4:17 ts/no-skipped-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:11:2 ts/no-assertionless-tests
@@ -539,13 +540,16 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-fi
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-test-doubles
+rules/ts/no-fixed-sleep/reject/global-before-sleep.test.js:11:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/global-before-sleep.test.js:6:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/jest-sleep.test.ts:6:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `jest.useFakeTimers()` before that code starts, `await jest.advanceTimersByTimeAsync(ms)` here, and `jest.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:11:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })` before that code starts and, here, once per wait, `t.mock.timers.tick(ms)` between two `await new Promise((r) => setImmediate(r))`
-rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:5:1 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:6:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:10:8 ts/no-assertionless-tests
+rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:12:3 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
 rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:5:2 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
 rules/ts/no-fixed-sleep/reject/raced-array-asserted-then-dropped.test.ts:10:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/raced-array-asserted-then-dropped.test.ts:9:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
@@ -617,6 +621,7 @@ rules/ts/no-fixed-sleep/reject/review-optional.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-promise-callback.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/review-wrapped-test-callback.test.ts:1:26 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/self-timeout.test.ts:1:25 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/suite-body-sleep.test.ts:8:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-global-alias.test.ts:1:62 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-global-destructure.test.ts:1:55 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-node-timers.test.ts:1:62 ts/no-fixed-sleep
@@ -976,19 +981,36 @@ rules/ts/no-shape-in-symbol-names/reject/wrapped-computed-keys.ts:2:38 ts/no-non
 rules/ts/no-shape-in-symbol-names/reject/wrapped-computed-keys.ts:3:11 ts/no-non-null-assertion
 rules/ts/no-shape-in-symbol-names/reject/wrapped-computed-keys.ts:3:5 ts/no-shape-in-symbol-names
 rules/ts/no-shape-in-symbol-names/reject/wrapped-symbol.ts:1:3 ts/no-shape-in-symbol-names
+rules/ts/no-skipped-tests/reject/ava-required-as-a-function.test.js:4:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/ava-required-as-a-function.test.js:8:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/b-node-require-callee.test.ts:2:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/b-require-call-alias.test.ts:1:64 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/bracket.ts:1:9 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/curried.ts:1:4 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/cypress-skip-in-e2e-directory/tree/cypress/e2e/login.cy.ts:3:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/cypress-skip-in-e2e-directory/tree/cypress/e2e/login.cy.ts:6:2 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/cypress-skip-in-e2e-directory/tree/cypress/e2e/login.cy.ts:7:8 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/failing.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/fails.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/fdescribe.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/fit.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/fixme.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/it-skip.test.ts:1:30 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/jasmine-pending-in-spec-directory/tree/spec/PlayerSpec.js:13:3 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/jasmine-pending-in-spec-directory/tree/spec/PlayerSpec.js:5:3 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-hook-skip.test.js:10:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-hook-skip.test.js:14:25 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-hook-skip.test.js:19:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-hook-skip.test.js:5:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:11:2 ts/no-skipped-tests cannot read how `this` is used here; call it by name
+rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:12 ts/no-skipped-tests cannot read how `this` is used here; call it by name
+rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:2 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:5:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:9:28 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-hook-skip.test.ts:10:4 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-hook-skip.test.ts:13:26 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-hook-skip.test.ts:6:4 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:10:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:14:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:18:8 ts/no-skipped-tests
@@ -1000,6 +1022,11 @@ rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:13:7 ts/no-skipped-test
 rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:18:14 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:5:7 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:8:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:11:11 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:16:11 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:21:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:26:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:6:11 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/restore-through-alias-of-skip.test.ts:5:19 ts/no-skipped-tests cannot read how `saved` is used here; call it by name
 rules/ts/no-skipped-tests/reject/review-named-import.test.ts:1:39 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/review-overlap-body-wrapped.test.ts:1:20 ts/no-skipped-tests
@@ -1020,6 +1047,12 @@ rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-29.fixture.tsx:
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-31.fixture.tsx:1:75 ts/no-skipped-tests cannot read how `context` is used here; call it by name
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-35.fixture.tsx:1:63 ts/no-skipped-tests cannot read how `context` is used here; call it by name
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-40.fixture.tsx:1:72 ts/no-skipped-tests cannot read how `context` is used here; call it by name
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:11:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:15:10 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:20:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:25:10 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:30:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:5:10 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:14:27 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:4:26 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:8:27 ts/no-skipped-tests

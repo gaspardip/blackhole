@@ -30,9 +30,11 @@ is one of these sleeps, for any duration including `0`:
 Parentheses, optional calls and type assertions are transparent
 (`review-await-parenthesized`, `review-optional`,
 `review-wrapped-test-callback`). The callback may belong to a modified or
-parameterized test, an AVA hook or an AVA macro
+parameterized test, a global `before` or `after`, a hook or suite reached
+through `test`, a Playwright `test.step`, or an AVA hook or macro
 (`rejects-a-fixed-sleep-in-a-test-or-hook-body-09` through `-11`,
-`ava-hook-and-macro-sleep`).
+`global-before-sleep`, `node-test-sleep`, `suite-body-sleep`,
+`playwright-sleep`, `ava-hook-and-macro-sleep`).
 
 The finding says how to move the runner's own fake clock when the test is
 imported from Vitest, Jest, `node:test`, Playwright or AVA
@@ -40,8 +42,8 @@ imported from Vitest, Jest, `node:test`, Playwright or AVA
 `playwright-sleep`, `ava-hook-and-macro-sleep`). These accept fixtures
 follow that advice: `vitest-fake-clock`, `jest-fake-clock`,
 `node-test-fake-clock`, `playwright-fake-clock`, `ava-fake-clock`. A sleep
-in a hook, or in a test that uses unimported globals, gets only the general
-advice (`node-test-sleep`,
+in a hook, in a suite's body, or in a test that uses unimported globals gets
+only the general advice (`node-test-sleep`, `suite-body-sleep`,
 `rejects-a-fixed-sleep-in-a-test-or-hook-body-01`).
 
 The advice has two limits. These clocks do not move a wait made through a
@@ -142,9 +144,9 @@ Fixed sleeps the rule misses:
 
 - Playwright's `page.waitForTimeout(ms)`.
 - A sleep inside a helper the test calls
-  (`allows-signals-fake-timers-and-simulated-latency-05`), a callback
-  nested in the test, a `node:test` subtest (`t.test`), a suite body or the
-  module's top level.
+  (`allows-signals-fake-timers-and-simulated-latency-05`), another callback
+  nested in the test, a `node:test` subtest (`t.test`), the body of a bare
+  `describe` or `suite`, or the module's top level.
 - A sleep that is returned instead of awaited, chained (`sleep.then(...)`)
   outside a race, or awaited through `Promise.all`, `Promise.allSettled` or
   `for await`.
@@ -153,7 +155,8 @@ Fixed sleeps the rule misses:
 - `timers.setTimeout` through a default import of `node:timers` or
   `node:timers/promises`, `scheduler` imported from `node:timers/promises`,
   `sleep` imported from `bun`, and packages such as `delay`.
-- Tests registered through `bun:test`.
+- Tests registered through any other module, such as `bun:test` or a local
+  file that extends Playwright's `test`.
 - A raced sleep the rule cannot prove the test accepts: its callback
   returns an imported, later declared or unreadable value, a generator or
   nothing (`raced-sleep-returns-an-imported-value`,

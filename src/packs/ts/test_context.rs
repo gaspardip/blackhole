@@ -300,10 +300,13 @@ impl Runner<'_> {
         self.first().is_some_and(|name| is_test(name))
     }
     pub(super) fn case(&self) -> bool {
-        self.test() && self.hook().is_none()
+        self.test() && !self.hook()
     }
     pub(super) fn test_or_suite(&self) -> bool {
         self.test() || self.first().is_some_and(|name| suite(name))
+    }
+    pub(super) fn test_or_hook(&self) -> bool {
+        self.test() || self.hook()
     }
 
     pub(super) fn legacy_skip(&self) -> bool {
@@ -313,8 +316,17 @@ impl Runner<'_> {
         )
     }
 
-    pub(super) fn is_node(&self) -> bool {
-        self.option_syntax == OptionSyntax::Node
+    // Whether calling `name` on the callback's parameter at `index` skips the test or expects it to
+    // fail. Vitest hands `test.for` the row first and `test.each` nothing but rows.
+    pub(super) fn context_skips(&self, index: usize, name: &str) -> bool {
+        let (context, names): (usize, &[&str]) = match (self.option_syntax, self.last) {
+            (OptionSyntax::Node, _) => (0, &["skip", "todo"]),
+            (OptionSyntax::Playwright, _) => (1, &["skip", "fixme", "fail"]),
+            (OptionSyntax::Flexible, Some("for")) => (1, &["skip"]),
+            (OptionSyntax::Flexible, last) if last != Some("each") => (0, &["skip"]),
+            _ => return false,
+        };
+        index == context && names.contains(&name) && self.test_or_hook()
     }
 
     pub(super) fn is_playwright(&self) -> bool {
@@ -330,26 +342,22 @@ impl Runner<'_> {
         self.is_ava() && *self == ["test", "macro"]
     }
 
-    pub(super) fn hook(&self) -> Option<&str> {
+    pub(super) fn hook(&self) -> bool {
+        let named = |name: &str| {
+            matches!(
+                name,
+                "before" | "beforeEach" | "beforeAll" | "after" | "afterEach" | "afterAll"
+            )
+        };
         // `test.serial.before`, `test.afterEach.always.skip`
         if self.is_ava() {
-            let ["test", rest @ ..] = self.prefix.get(..self.length.min(3))? else {
-                return None;
-            };
-            return rest
-                .iter()
-                .copied()
-                .find(|name| matches!(*name, "before" | "beforeEach" | "after" | "afterEach"));
+            return self.test()
+                && self.prefix[1..self.length.min(3)]
+                    .iter()
+                    .copied()
+                    .any(named);
         }
-        match self.short()? {
-            [name @ ("beforeEach" | "beforeAll" | "afterEach" | "afterAll")] => Some(name),
-            [
-                "test",
-                name @ ("beforeEach" | "beforeAll" | "afterEach" | "afterAll"),
-            ] if self.is_playwright() => Some(name),
-            [name @ ("before" | "after")] if self.is_node() => Some(name),
-            _ => None,
-        }
+        self.last.is_some_and(named) && (self.length == 1 || self.test())
     }
 }
 
@@ -716,8 +724,8 @@ impl CallbackSite<'_> {
     }
 }
 
-fn callback_owner(runner: Runner<'_>) -> bool {
-    runner.test_or_suite() || runner.hook().is_some()
+pub(super) fn callback_owner(runner: Runner<'_>) -> bool {
+    runner.test_or_suite() || runner.hook()
 }
 
 pub(super) fn callback_sites<'ctx, 'a>(
@@ -770,11 +778,11 @@ pub(super) fn callback_sites<'ctx, 'a>(
         .chain(ctx.counted(named.into_iter().flatten().copied()))
 }
 
-// Whether `owner` names a test callback's first parameter bound as a plain name: `t`, not `{skip}`.
+// Whether `owner` names a parameter of a test's or hook's callback, bound as `t`, not `{skip}`.
 pub(super) fn context_parameter<'a>(
     ctx: &TsCtx<'a>,
     owner: &'a Expression<'a>,
-    accepts: impl Fn(CallbackSite<'a>) -> bool,
+    accepts: impl Fn(Runner<'a>, usize) -> bool,
 ) -> Option<SymbolId> {
     use super::values::{resolve, symbol};
     let id = symbol(ctx, resolve(ctx, owner).get_identifier_reference()?)?;
@@ -787,7 +795,7 @@ pub(super) fn context_parameter<'a>(
 pub(super) fn callback_parameter<'a>(
     ctx: &TsCtx<'a>,
     symbol: oxc::syntax::symbol::SymbolId,
-    accepts: impl Fn(CallbackSite<'a>) -> bool,
+    accepts: impl Fn(Runner<'a>, usize) -> bool,
 ) -> Option<&'a oxc::ast::ast::FormalParameter<'a>> {
     let declaration = ctx.semantic.symbol_declaration(symbol);
     let function = super::values::enclosing_functions(ctx, declaration.id()).next()?;
@@ -796,14 +804,14 @@ pub(super) fn callback_parameter<'a>(
         AstKind::ArrowFunctionExpression(f) => &f.params,
         _ => return None,
     };
-    let parameter = params.items.first()?;
-    if !parameter
-        .pattern
-        .any_binding_identifiers(&mut |id| id.symbol_id.get() == Some(symbol))
-    {
-        return None;
-    }
+    let (index, parameter) = ctx
+        .counted(params.items.iter())
+        .enumerate()
+        .find(|(_, p)| {
+            p.pattern
+                .any_binding_identifiers(&mut |id| id.symbol_id.get() == Some(symbol))
+        })?;
     callback_sites(ctx, function.id())
-        .any(accepts)
+        .any(|site| accepts(site.runner, index))
         .then_some(parameter)
 }

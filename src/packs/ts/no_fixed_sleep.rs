@@ -1,5 +1,5 @@
 use super::test_context::{
-    Runner, callback_sites, context_parameter, runner, single_effect, single_return,
+    Runner, callback_sites, context_parameter, runner, single_effect, single_return, suite,
 };
 use super::values::{
     Origin, any_assigned_path, call_expr, const_initializer, enclosing_functions, invoked, outer,
@@ -206,8 +206,8 @@ fn asserted<'a>(ctx: &TsCtx<'a>, subject: Span, id: NodeId) -> Option<&'a Expres
     // AVA hands hooks the same assertions as tests.
     let ava = super::values::receiver(ctx, check.callee).is_some_and(|(owner, key)| {
         matches!(key, "is" | "deepEqual")
-            && context_parameter(ctx, owner, |site| {
-                site.runner.is_ava() && (site.test() || site.runner.hook().is_some())
+            && context_parameter(ctx, owner, |runner, index| {
+                index == 0 && runner.is_ava() && runner.test_or_hook()
             })
             .is_some()
     });
@@ -328,12 +328,9 @@ impl<'a> Races<'a> {
 }
 
 // Hooks get none: a clock faked there stays fake for later tests, and `beforeAll` has no `page`.
+// Nor do suite bodies, which run before any test can fake a clock.
 fn clock(runner: &Runner<'_>) -> Option<&'static str> {
-    let member_hook = matches!(
-        runner.last,
-        Some("before" | "beforeEach" | "beforeAll" | "after" | "afterEach" | "afterAll")
-    );
-    if member_hook || runner.hook().is_some() {
+    if runner.hook() || runner.last.is_some_and(suite) {
         return None;
     }
     Some(match runner.module? {
@@ -369,8 +366,8 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         let arms = race_arms(ctx, value);
         if (arms.is_some() || sleep(ctx, value))
             && let Some(function) = enclosing_functions(ctx, id).next()
-            && let Some(site) = callback_sites(ctx, function.id())
-                .find(|site| site.test() || site.runner.hook().is_some())
+            && let Some(site) =
+                callback_sites(ctx, function.id()).find(|site| site.runner.test_or_hook())
         {
             let Some(arms) = arms else {
                 findings.report(wait.span.start as usize, clock(&site.runner));

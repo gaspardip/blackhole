@@ -878,7 +878,7 @@ fn round3_r26_playwright_hook_page_fixture() {
     assert_review_rules(
         "case.test.ts",
         r#"import {beforeEach} from "node:test"; beforeEach(t => { t.skip(); });"#,
-        &[],
+        &["ts/no-skipped-tests"],
     );
 }
 
