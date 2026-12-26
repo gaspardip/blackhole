@@ -523,7 +523,7 @@ rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:13:33 ts/n
 rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:7:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/aliased-global-timer-receivers.test.ts:8:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/any-sleep-with-a-value.test.ts:7:43 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
-rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:10:3 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:10:3 ts/no-fixed-sleep if the code under test waits on a global timer, register the test with `test.serial`, call `const clock = FakeTimers.install()` from `@sinonjs/fake-timers` and `t.teardown(() => clock.uninstall())` before that code starts, and `await clock.tickAsync(ms)` here
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:11:3 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/ava-hook-and-macro-sleep.test.ts:5:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/defines-global-timers.test.ts:11:1 ts/no-fixed-sleep `Object.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
@@ -539,9 +539,16 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-fi
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:6:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fixed-sleep `Reflect.defineProperty` may redefine a global timer here, which hides later sleeps; leave the timers as they are
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-test-doubles
-rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep
-rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep
-rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/jest-sleep.test.ts:6:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `jest.useFakeTimers()` before that code starts, `await jest.advanceTimersByTimeAsync(ms)` here, and `jest.useRealTimers()` in `afterEach`
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
+rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
+rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:11:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })` before that code starts and, here, once per wait, `t.mock.timers.tick(ms)` between two `await new Promise((r) => setImmediate(r))`
+rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:5:1 ts/no-assertionless-tests
+rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:6:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:5:2 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
+rules/ts/no-fixed-sleep/reject/raced-array-asserted-then-dropped.test.ts:10:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
+rules/ts/no-fixed-sleep/reject/raced-array-asserted-then-dropped.test.ts:9:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/raced-bare-sleep.test.ts:6:33 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/raced-sleep-expected-shared-symbol.test.ts:8:60 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
 rules/ts/no-fixed-sleep/reject/raced-sleep-expected-through-const.test.ts:9:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
@@ -615,7 +622,7 @@ rules/ts/no-fixed-sleep/reject/timeout-global-destructure.test.ts:1:55 ts/no-fix
 rules/ts/no-fixed-sleep/reject/timeout-node-timers.test.ts:1:62 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-restored-inner.test.ts:1:100 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/timeout-stored-elsewhere.test.ts:2:25 ts/no-fixed-sleep cannot read how `originalSetTimeout` is used here; call it by name
-rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:5:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:5:2 ts/no-fixed-sleep if the code under test waits on a global timer, register the test with `test.serial`, call `const clock = FakeTimers.install()` from `@sinonjs/fake-timers` and `t.teardown(() => clock.uninstall())` before that code starts, and `await clock.tickAsync(ms)` here
 rules/ts/no-fixed-sleep/reject/timers-promises-delay.test.ts:6:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:4:33 ts/no-fixed-sleep cannot read how `globalThis[['set', 'Timeout'].join('')]` is used here; call it by name
 rules/ts/no-fixed-sleep/reject/unreadable-global-timer-key.test.ts:6:33 ts/no-fixed-sleep cannot read how `root[getKey()]` is used here; call it by name
