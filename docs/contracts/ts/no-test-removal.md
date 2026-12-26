@@ -78,9 +78,13 @@ tagged template.
    exact names `expect` and `assert`. A call of an AVA assertion method
    (`is`, `deepEqual`, `throws`, `pass` and the rest) on the first parameter
    of a test callback also counts, but not on a name destructured from it.
-   The judge counts each source position
-   once across the file, including top-level assertions and assertions in
-   helpers.
+   Except for `pass`, so does one in a function of the same file that the
+   judge can resolve and that is handed the context as a plain argument
+   (`ava-helper-assertion-removed`). So the count drops when such a helper
+   moves to another file, when it is handed `{t, value}` in place of
+   `t, value`, and when `check.bind(null, t)` is passed on to another
+   function. The judge counts each source position once across the file,
+   including top-level assertions and assertions in helpers.
 3. The expectation builders `expect(...)`, `expect.soft(...)` and
    `expect.poll(...)` are excluded. A standalone bare `expect` on a
    recognized literal counts. The static calls `expect.assertions`,

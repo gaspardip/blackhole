@@ -39,6 +39,7 @@ pub(crate) struct Resolution<'a> {
     array_callbacks: OnceCell<HashMap<oxc::span::Span, Vec<Rc<Invocation<'a>>>>>,
     pub(super) named_callbacks:
         OnceCell<HashMap<oxc::syntax::node::NodeId, Vec<super::test_context::CallbackSite<'a>>>>,
+    pub(super) ava_contexts: OnceCell<super::ava_contexts::AvaContexts>,
     unreadable: OnceCell<HashSet<SymbolId>>,
     assignments: OnceCell<HashMap<SymbolId, Vec<Write<'a>>>>,
     pub(super) conservative: bool,

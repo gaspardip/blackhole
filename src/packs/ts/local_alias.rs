@@ -67,7 +67,7 @@ pub(super) fn is_local(ctx: &TsCtx<'_>, symbol: SymbolId) -> bool {
         && !is_exported(ctx, symbol)
 }
 
-fn is_exported(ctx: &TsCtx<'_>, symbol: SymbolId) -> bool {
+pub(super) fn is_exported(ctx: &TsCtx<'_>, symbol: SymbolId) -> bool {
     let declaration = ctx.semantic.symbol_declaration(symbol);
     ctx.ancestors(declaration.id()).take(2).any(|node| {
         matches!(

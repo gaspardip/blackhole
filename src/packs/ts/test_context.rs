@@ -671,6 +671,14 @@ pub(super) fn callback_body(kind: AstKind<'_>) -> Option<oxc::span::Span> {
     }
 }
 
+pub(super) fn parameters(function: AstKind<'_>) -> Option<&FormalParameters<'_>> {
+    match function {
+        AstKind::Function(f) => Some(&f.params),
+        AstKind::ArrowFunctionExpression(f) => Some(&f.params),
+        _ => None,
+    }
+}
+
 pub(super) fn returned_values<'a>(
     ctx: &TsCtx<'a>,
     function: NodeId,
@@ -722,7 +730,7 @@ fn declares_ava_macro<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> bool {
 
 impl<'a> Invocation<'a> {
     // The arguments that can be the body this runner calls.
-    fn callbacks(
+    pub(super) fn callbacks(
         &self,
         ctx: &TsCtx<'a>,
         runner: Runner<'a>,
@@ -892,12 +900,15 @@ pub(super) fn context_parameter<'a>(
     owner: &'a Expression<'a>,
     accepts: impl Fn(Runner<'a>, usize) -> bool,
 ) -> Option<SymbolId> {
-    use super::values::{resolve, symbol};
-    let id = symbol(ctx, resolve(ctx, owner).get_identifier_reference()?)?;
+    let id = named_symbol(ctx, owner)?;
     callback_parameter(ctx, id, accepts)?
         .pattern
         .get_binding_identifier()
         .map(|_| id)
+}
+
+pub(super) fn named_symbol<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<SymbolId> {
+    symbol(ctx, resolve(ctx, value).get_identifier_reference()?)
 }
 
 pub(super) fn callback_parameter<'a>(
@@ -907,11 +918,7 @@ pub(super) fn callback_parameter<'a>(
 ) -> Option<&'a oxc::ast::ast::FormalParameter<'a>> {
     let declaration = ctx.semantic.symbol_declaration(symbol);
     let function = super::values::enclosing_functions(ctx, declaration.id()).next()?;
-    let params = match function.kind() {
-        AstKind::Function(f) => &f.params,
-        AstKind::ArrowFunctionExpression(f) => &f.params,
-        _ => return None,
-    };
+    let params = parameters(function.kind())?;
     let (index, parameter) = ctx
         .counted(params.items.iter())
         .enumerate()

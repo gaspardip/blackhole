@@ -17,6 +17,7 @@ mod packs {
     pub(crate) mod boundary;
     pub(crate) mod ts {
         mod array_methods;
+        pub(crate) mod ava_contexts;
         mod bindings;
         mod config_responses;
         pub(crate) mod dictionary_types;
