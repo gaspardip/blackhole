@@ -1,0 +1,132 @@
+# ts/no-assertionless-tests
+
+Blocking. A name such as `reject/empty` is a fixture under
+`rules/ts/no-assertionless-tests`, without `.ts`, `.js`, `.test` or `.spec`.
+
+The rule reads JavaScript and TypeScript files, whatever their names. It judges
+what is written, not what runs. Which calls are tests and which are assertions
+is defined once, in the numbered list of
+[`ts/no-test-removal`](no-test-removal.md). Names, aliases and object fields
+are followed inside one file where the rule can resolve them; the lists at the
+end name common cases where it cannot.
+
+## Catches
+
+This list is complete: the rule reports these three things and nothing else.
+
+### 1. A test that asserts nothing
+
+A test (item 1 of that list) whose callback holds no assertion (items 2 and
+3), reported at the test (`reject/empty`). The body of an AVA `test.macro` is
+judged too, once, where the macro is declared
+(`reject/ava-macro-assertionless`). A callback the rule cannot resolve, such as
+an imported function or a parameter (`test(title, run)`), is not judged
+(`accept/reference`, `accept/ava-unknown-implementation`).
+
+A callback holds an assertion that is written in its body, nested functions
+included (`accept/nested-helper`), or in the body of a function of this file
+that is called there and that the rule can resolve, and so on from that
+function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`).
+
+`test(name, t => { ... })` may pass AVA a macro instead of a title. When the
+rule cannot read the first argument, the function after it counts as the test,
+and the finding says so. If the first argument is a macro, put a title before
+it (`reject/ava-title-it-cannot-read`, `accept/ava-title-it-cannot-read`).
+
+In an AVA test, `run(t)` counts as an assertion too, for this rule and not for
+`ts/no-test-removal`, when `run` can only come from another file, as in
+`export const pageTest = (title, run) => test(title, t => run(t))`. That takes
+all of these (`accept/ava-context-in-a-parameter`,
+`accept/ava-context-in-an-anonymous-default`):
+
+- `t` is an argument of the call, also through a spread the rule can resolve;
+- `run` is a plain parameter without a default, and nothing assigns to it;
+- its function is exported with `export` at the top level of the file, by its
+  name or as an anonymous default, but not with `export =` nor as a function
+  expression with a name of its own (`export const p = function again(run)`);
+- the file uses that name only to export it, in types, and in calls that pass,
+  in the place of `run`, a parameter for which the last three points hold too.
+
+`reject/ava-context-in-a-parameter` and
+`reject/ava-context-in-a-wrapped-default` hold functions that miss one of them.
+The test in such a function is reported even if each callback in the file
+asserts.
+
+### 2. A test without a body
+
+Vitest, Mocha and `node:test` pass a test that has nothing to run
+(`reject/vitest-without-a-body`, `reject/mocha-without-a-body`,
+`reject/node-without-a-body`, `reject/review-function-title`). Item 1 of the
+linked list says what is no body. One that `ts/no-skipped-tests` reports, such
+as `test.skip('x')` or `test.only('x')`, is left to that rule. AVA refuses such
+a test itself, so none is reported there.
+
+### 3. An assertion that cannot fail
+
+Reported at the assertion, also beside others that can fail:
+
+| Form | Reported when | Fixture |
+| --- | --- | --- |
+| `expect(a).matcher(...)` or `expect.soft(a).matcher(...)`, also through members such as `.not` | `a` and all arguments of the matcher, if any, are literals, or its first argument is the same as `a` | `reject/constant`, `reject/same-id` |
+| `expect(a)` alone | `a` is a literal | `reject/review-assertion-bare-literal` |
+| `assert(a)`, unless it is the `strict` or `ok` export of Node's `assert` | `a` is a literal | `reject/constant-assert` |
+| `assert.method(a, b)` | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
+| `t.true`, `t.false`, `t.truthy`, `t.falsy` or `t.assert` of `(a)` | `a` is a literal | `reject/ava-tautology` |
+| `t.is`, `t.not`, `t.deepEqual`, `t.notDeepEqual` or `t.like` of `(a, b)` | `b` is the same as `a` | `reject/ava-tautology` |
+| `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
+
+A literal is a string, number without a sign, bigint, boolean, `null`, regular
+expression or template without substitutions, written in that place. With
+`expect` it may also be a variable the rule can resolve to one, such as
+`const one = 1`, and in `expect(a)` alone also a field. The same means the
+same literal, or the same variable, also under another name the rule can
+resolve (`const b = a`).
+
+The assertion must be held, as in 1, by the callback of a call on `test`, `it`
+or `specify` that is neither a hook nor a `todo`. That includes `test.step`
+(`reject/playwright-constant-in-a-named-step`) and a hook inside
+`test.describe` (`reject/playwright-constant-in-a-suite-hook`), but not a hook
+inside a plain `describe` or at the top level of the file.
+
+## Does not catch
+
+Anything outside the list above. For example:
+
+- A test whose `test` comes from a module the linked list does not name, such
+  as your own fixtures file or `bun:test`.
+- An assertion after a `return`, behind a condition, in a callback nobody
+  calls, or whose failure a `try` swallows.
+- An assertion that says little, such as `toBeDefined()`, and a function named
+  `assertX` or `expectX` that asserts nothing.
+- Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
+  `assert.equal(one, 1)` with `const one = 1`, `expect(1 + 1).toBe(2)`, two
+  calls of the same function, and a field compared with itself, which the code
+  under test may have changed.
+- An AVA test that calls a helper with something other than its `t`, when
+  another test gives the same helper a real one.
+- An empty callback that another file passes to `pageTest` above, and one
+  written over a field before an exported function passes it on:
+  `const o = {run}; o.run = ...; pageTest(title, o.run)`.
+
+## Reports although the test checks something
+
+When the linked list does not count the check, or the check is in a function
+the rule does not follow from the test. For example:
+
+- A helper from another file under a name that starts with neither `expect` nor
+  `assert`, or called as a member: `opened(page)`, `h.assertOpen(page)`.
+- `expect` or `assert` imported from a module the linked list does not name,
+  such as chai or your own fixtures file, and the `expect` of Vitest's test
+  context.
+- A check that is a method of something else: supertest's `.expect(200)`,
+  Cypress's `.should('exist')`, chai's `total.should.equal(1)`, `node:test`'s
+  `t.assert.equal(...)`, AVA's `t.try(...)`.
+- An assertion in a hook, in a class method, in an overloaded function, in a
+  function passed on by name (`promise.then(check)`) or in one taken out of an
+  object (`const {check} = checks`).
+- In AVA, a planned `t.pass()` in a helper (`reject/ava-context-in-a-helper`),
+  and an assertion on the parameter that a function of this file gives a
+  callback, as in `each(t, c => c.is(...))`
+  (`reject/ava-context-in-a-parameter`).
+- A test that fails only by throwing, such as one that ends in Testing
+  Library's `screen.getByText(...)`.

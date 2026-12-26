@@ -56,35 +56,42 @@ tagged template.
    recognized `todo` modifier and a truthy `todo` runner option exclude the
    site. The runner recognizes globals and supported exports from `vitest`,
    `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including
-   aliases the resolver can follow. A parameterized test registration,
-   including one that uses an AVA macro, counts once at its invocation site.
+   aliases the resolver can follow. AVA's `test` is read from
+   `import test from 'ava'` and from `require('ava').default`. With
+   `const test = require('ava')`, `test(...)` and `test.serial(...)` are not
+   read, while `test.only(...)`, `test.skip(...)` and `test.failing(...)` are.
+   A parameterized test registration, including one that uses an AVA macro,
+   counts once at its invocation site.
 
    A registration without a body is not a case, because Vitest, Mocha and
    `node:test` pass it without running anything (`test-emptied-to-its-title`).
-   `ts/no-assertionless-tests` reports it unless it is a skip. The title and an
-   argument the runner never calls, such as a fourth one, are no body. Only
-   `node:test` also takes the body first or as `fn` in its options, and there
-   `fn` replaces a function passed beside it. A value the resolver cannot read,
-   such as an imported name, a call or an unreadable spread, counts as a body
-   (`unreadable-options-removed`). A function added to an array or an object
-   after its literal, and one wrapped in `new Proxy`, reads as no body. AVA
-   refuses a test without a body, so the judge does not look for one there. A
-   Playwright skip inside a body, such as `test.skip(slow, 'why')`, is no case
-   either (`playwright-skip-removed`).
+   `ts/no-assertionless-tests` reports it unless `ts/no-skipped-tests` does.
+   The title and an argument the runner never calls, such as a fourth one, are
+   no body. Only `node:test` also takes the body first or as `fn` in its
+   options, and there `fn` replaces a function passed beside it. A value the
+   resolver cannot read, such as an imported name, a call or an unreadable
+   spread, counts as a body (`unreadable-options-removed`). A function added
+   to an array or an object after its literal, and one wrapped in `new Proxy`,
+   reads as no body. AVA refuses a test without a body, so the judge does not
+   look for one there. A Playwright skip inside a body, such as
+   `test.skip(slow, 'why')`, is no case either (`playwright-skip-removed`).
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
    assert modules. When the resolver finds no runner, a site also counts
    if its callee is a bare identifier with either prefix, except for the
-   exact names `expect` and `assert`. A call of an AVA assertion method
-   (`is`, `deepEqual`, `throws`, `pass` and the rest) on the first parameter
-   of a test callback also counts, but not on a name destructured from it.
-   Except for `pass`, so does one in a function of the same file that the
-   judge can resolve and that is handed the context as a plain argument
-   (`ava-helper-assertion-removed`). So the count drops when such a helper
-   moves to another file, when it is handed `{t, value}` in place of
-   `t, value`, and when `check.bind(null, t)` is passed on to another
-   function. The judge counts each source position once across the file,
-   including top-level assertions and assertions in helpers.
+   exact names `expect` and `assert`. A call of an AVA assertion method on
+   the first parameter of a test callback also counts, but not on a name
+   destructured in the parameter list. Except for `pass`, so does one in a
+   function of the same file that the judge can resolve and that is handed
+   the context as a plain argument (`ava-helper-assertion-removed`). So the
+   count drops when such a helper moves to another file, when it is handed
+   `{t, value}` in place of `t, value`, and when `check.bind(null, t)` is
+   passed on to another function. The AVA methods are `pass`, `fail`,
+   `assert`, `truthy`, `falsy`, `true`, `false`, `is`, `not`, `deepEqual`,
+   `notDeepEqual`, `like`, `throws`, `throwsAsync`, `notThrows`,
+   `notThrowsAsync`, `regex`, `notRegex` and `snapshot`, called directly:
+   `t.is.skip(...)` does not count. The judge counts each source position once
+   across the file, including top-level assertions and assertions in helpers.
 3. The expectation builders `expect(...)`, `expect.soft(...)` and
    `expect.poll(...)` are excluded. A standalone bare `expect` on a
    recognized literal counts. The static calls `expect.assertions`,
@@ -113,6 +120,9 @@ are judged separately.
 - A Mocha test whose function is its third argument. Mocha never runs it,
   Vitest does, and global names do not tell the two apart.
 - An assertion weakened or replaced with another counted assertion.
+- An AVA test whose title is replaced by an imported macro that ignores the
+  function after it: `test(quiet, t => { ... })` reads as a test with an
+  unreadable title and keeps both counts.
 - A test or assertion replaced, moved, or offset by another counted site
   while both counts stay level in each judged file. Moving a test between
   judged files still requires approval if the source file loses a count.
