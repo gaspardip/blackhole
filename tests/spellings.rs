@@ -391,12 +391,14 @@ fn spellings() {
 }
 
 #[test]
-fn tagged_calls_without_an_offence() {
-    for (import, callee) in [("test", "test"), ("vi", "vi.waitFor")] {
+fn tagged_calls_are_judged_like_plain_ones() {
+    let bodyless: &[&str] = &["ts/no-assertionless-tests"];
+    for (import, callee, expected) in [("test", "test", bodyless), ("vi", "vi.waitFor", &[])] {
         for call in [format!("{callee}`tag`"), format!("{callee}([\"tag\"])")] {
             let source = format!("import {{ {import} }} from 'vitest'; {call};");
             let findings = run(registry(), [(TEST_FILE, source.as_bytes())]);
-            assert!(findings.is_empty(), "{source}");
+            let rules: Vec<_> = findings.iter().map(|h| h.rule).collect();
+            assert_eq!(rules, expected, "{source}");
         }
     }
 }

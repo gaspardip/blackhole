@@ -56,6 +56,19 @@ tagged template.
    `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including
    aliases the resolver can follow. A parameterized test registration,
    including one that uses an AVA macro, counts once at its invocation site.
+
+   A registration without a body is not a case, because Vitest, Mocha and
+   `node:test` pass it without running anything (`test-emptied-to-its-title`).
+   `ts/no-assertionless-tests` reports it unless it is a skip. The title and an
+   argument the runner never calls, such as a fourth one, are no body. Only
+   `node:test` also takes the body first or as `fn` in its options, and there
+   `fn` replaces a function passed beside it. A value the resolver cannot read,
+   such as an imported name, a call or an unreadable spread, counts as a body
+   (`unreadable-options-removed`). A function added to an array or an object
+   after its literal, and one wrapped in `new Proxy`, reads as no body. AVA
+   refuses a test without a body, so the judge does not look for one there. A
+   Playwright skip inside a body, such as `test.skip(slow, 'why')`, is no case
+   either (`playwright-skip-removed`).
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
    assert modules. When the resolver finds no runner, a site also counts
@@ -88,6 +101,11 @@ are judged separately.
   assertion count stays the same.
 - A call of what a registration returns, such as
   `test('first', check)?.('second', check)`, which counts and registers nothing.
+- A test whose body is a value the resolver cannot read and that is no
+  function, such as `test.concurrent('title', Math.PI)` or a variable that is
+  never assigned, and a table without rows, `test.each([])`.
+- A Mocha test whose function is its third argument. Mocha never runs it,
+  Vitest does, and global names do not tell the two apart.
 - An assertion weakened or replaced with another counted assertion.
 - A test or assertion replaced, moved, or offset by another counted site
   while both counts stay level in each judged file. Moving a test between
