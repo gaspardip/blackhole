@@ -75,11 +75,12 @@ Reported at the assertion, also beside others that can fail:
 | `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
 
 The rule knows the matchers in `reject/value-matchers`. They ship with Vitest,
-Jest, Jasmine, Bun, chai or Testing Library, and judge `a` by itself, by their
-arguments or by a stored snapshot. Any other may read what the code under test
-did, so it is not judged (`accept/own-matchers`): one of your own, as in
-`expect('unknown option').toHaveBeenWarned()`, or one that reads the calls of a
-spy, as in `expect(spy).toHaveBeenCalledWith(spy)`.
+Jest, Jasmine, Bun, chai, jest-extended or Testing Library, and can pass on a
+constant, or on `a` compared with itself, whatever the code under test did. Any
+other may be reading what that code did, so it is not judged
+(`accept/own-matchers`): one of your own, as in
+`expect('unknown option').toHaveBeenWarned()`, or one that needs a spy, as in
+`expect(spy).toHaveBeenCalledWith(spy)`.
 
 `expect` and `assert` include the ones Vitest and `node:test` hand to the test
 (`reject/vitest-context-expect`, `reject/node-context-assert`).
@@ -109,8 +110,8 @@ Anything outside the list above. For example:
   `assertX` or `expectX` that asserts nothing, an `expect` of your own that
   `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
-- A constant given to a matcher the rule does not know, such as jest-extended's
-  `expect('#fff').toBeHexadecimal()`, or one of your own that always passes.
+- A constant, or a value compared with itself, given to a matcher the rule does
+  not know, such as one of your own that always passes.
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
@@ -144,6 +145,8 @@ the rule does not follow from the test. For example:
   (`accept/supertest`, `reject/supertest`).
 - A check that is a method of something else: Cypress's `.should('exist')`,
   chai's `total.should.equal(1)`, AVA's `t.try(...)`.
+- One of your own matchers after Jasmine's `withContext(...)`:
+  `expect('unknown option').withContext('compile').toHaveBeenWarned()`.
 - An assertion in a hook, in a class method, in an overloaded function, in a
   function passed on by name (`promise.then(check)`) or in one taken out of an
   object (`const {check} = checks`).
