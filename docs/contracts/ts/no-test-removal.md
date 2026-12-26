@@ -5,9 +5,11 @@ Blocking in `blackhole ci` under the `tests` gate.
 ## Catches
 
 The judge starts with files that the base commit judges. A file qualifies
-when a dot-delimited segment of its name is `test`, `spec`, `fixture`,
-`mock`, `setup` or `commands`, or when a directory segment is `__tests__`,
-`test`, `tests`, `testing` or `test-utils`.
+when a dot-delimited segment of its name is `test`, `spec`, `fixture` or
+`mock`, when one is `setup` or `commands` in a JavaScript or TypeScript file
+(`test-setup-deleted`, `test-commands-deleted`, `python-setup-deleted`), or
+when a directory segment is `__tests__`, `test`, `tests`, `testing` or
+`test-utils`.
 
 The gate reports a qualifying file that disappears, including a rename
 into a base-excluded path. For a file that remains, it compares test cases
