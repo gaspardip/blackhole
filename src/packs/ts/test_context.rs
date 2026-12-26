@@ -1,3 +1,4 @@
+use super::ava_contexts::{AVA, NODE, VITEST};
 use super::values::MemberKeys;
 use super::values::{
     Invocation, Origin, Properties, binding_value, call_expr, declaration, initializer, invoked,
@@ -347,14 +348,32 @@ impl Runner<'_> {
     // Whether calling `name` on the callback's parameter at `index` skips the test or expects it to
     // fail. Vitest hands `test.for` the row first and `test.each` nothing but rows.
     pub(super) fn context_skips(&self, index: usize, name: &str) -> bool {
-        let (context, names): (usize, &[&str]) = match (self.option_syntax, self.last) {
-            (OptionSyntax::Node, _) => (0, &["skip", "todo"]),
-            (OptionSyntax::Playwright, _) => (1, &["skip", "fixme", "fail"]),
-            (OptionSyntax::Flexible, Some("for")) => (1, &["skip"]),
-            (OptionSyntax::Flexible, last) if last != Some("each") => (0, &["skip"]),
-            _ => return false,
+        let names: &[&str] = match self.option_syntax {
+            OptionSyntax::Node => &["skip", "todo"],
+            OptionSyntax::Playwright => &["skip", "fixme", "fail"],
+            _ => &["skip"],
         };
-        index == context && names.contains(&name) && self.test_or_hook()
+        names.contains(&name) && self.context_index() == Some(index)
+    }
+
+    fn context_index(&self) -> Option<usize> {
+        let index = match (self.option_syntax, self.last) {
+            (OptionSyntax::Flexible, Some("each")) => return None,
+            (OptionSyntax::Playwright, _) | (OptionSyntax::Flexible, Some("for")) => 1,
+            (OptionSyntax::Node | OptionSyntax::Flexible, _) => 0,
+            _ => return None,
+        };
+        self.test_or_hook().then_some(index)
+    }
+
+    // The parameter that brings a callback its assertions, and the module that defines them.
+    pub(super) fn context(&self) -> Option<(usize, &'static [&'static str])> {
+        match self.option_syntax {
+            OptionSyntax::Ava => self.test_not_hook().then_some((0, AVA)),
+            OptionSyntax::Flexible => Some((self.context_index()?, VITEST)),
+            OptionSyntax::Node => Some((self.context_index()?, NODE)),
+            _ => None,
+        }
     }
 
     pub(super) fn is_playwright(&self) -> bool {

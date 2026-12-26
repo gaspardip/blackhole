@@ -935,14 +935,15 @@ fn repeated_races_over_one_array_scale_linearly() {
 }
 
 #[test]
-fn ava_contexts_scale_linearly() {
+fn contexts_scale_linearly() {
     let rule = registry()
         .iter()
         .find(|r| r.id == "ts/no-assertionless-tests")
         .unwrap();
     let each = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
-    for label in ["helpers", "calls", "wrappers", "parameters"] {
+    for label in ["helpers", "calls", "wrappers", "parameters", "subtests"] {
         let [small, large] = [100, 800].map(|n| {
+            let runner = if label == "subtests" { "node:test" } else { "ava" };
             let (body, reported) = match label {
                 "helpers" => (
                     each(n, &|i| format!("const f{i} = t => {{ f{}(t); }};\n", i + 1))
@@ -961,6 +962,14 @@ fn ava_contexts_scale_linearly() {
                     }) + "f0(c => c.log(1));\n",
                     n,
                 ),
+                "subtests" => (
+                    String::from("test('x', async t => {\n")
+                        + &each(n, &|i| {
+                            format!("await t.test('{i}', t => t.assert.equal(f(), {i}));\n")
+                        })
+                        + "});\n",
+                    0,
+                ),
                 _ => (
                     format!(
                         "export const f = ({}) => {{ {} }};\n{}",
@@ -971,7 +980,7 @@ fn ava_contexts_scale_linearly() {
                     0,
                 ),
             };
-            let text = String::from("import test from 'ava';\n") + &body;
+            let text = format!("import test from '{runner}';\n") + &body;
             let (hits, work) =
                 run_with_work(std::slice::from_ref(rule), "case.test.ts", text.as_bytes());
             assert_eq!(hits.len(), reported, "{label}");
