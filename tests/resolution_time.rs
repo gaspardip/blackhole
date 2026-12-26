@@ -903,3 +903,33 @@ fn repeated_package_manifest_lookups_respect_the_work_budget() {
         assert_growth(small, large, 4, kind);
     }
 }
+
+#[test]
+fn repeated_races_over_one_array_scale_linearly() {
+    let rule = registry()
+        .iter()
+        .find(|r| r.id == "ts/no-fixed-sleep")
+        .unwrap();
+    for (label, dropped) in [("dropped races", true), ("asserted races", false)] {
+        let [small, large] = [100, 800].map(|n| {
+            let mut text = String::from("test('x', async () => { const arms = [work(),\n");
+            for i in 0..n {
+                writeln!(text, "scheduler.wait(1).then(() => {i}),").unwrap();
+            }
+            text.push_str("];\n");
+            for i in 0..n {
+                if dropped {
+                    text.push_str("await Promise.race(arms);\n");
+                } else {
+                    writeln!(text, "expect(await Promise.race(arms)).toBe({i});").unwrap();
+                }
+            }
+            text.push_str("});");
+            let (hits, work) =
+                run_with_work(std::slice::from_ref(rule), "case.test.ts", text.as_bytes());
+            assert_eq!(hits.len(), n, "{label}");
+            work
+        });
+        assert_growth(small, large, 9, label);
+    }
+}

@@ -79,9 +79,10 @@ pub(super) fn single_value<'a>(callback: &'a Expression<'a>) -> Option<&'a Expre
 pub(super) fn single_return<'a>(callback: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
     // A generator returns an iterator, and a parameter default or pattern can throw first.
     let plain = |params: &FormalParameters<'_>| {
-        params.items.iter().all(|p| {
-            p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
-        })
+        params.rest.is_none()
+            && params.items.iter().all(|p| {
+                p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+            })
     };
     match callback {
         Expression::FunctionExpression(f) if f.generator || !plain(&f.params) => return None,

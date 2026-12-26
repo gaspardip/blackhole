@@ -3,19 +3,19 @@ use super::test_context::{
 };
 use super::values::{
     Origin, any_assigned_path, call_expr, const_initializer, enclosing_functions, invoked, outer,
-    path, resolve, resolves_to_global, symbol,
+    path, resolve, symbol,
 };
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::ast::{
     AstKind,
-    ast::{Argument, AwaitExpression, Expression, NewExpression},
+    ast::{Argument, ArrayExpression, AwaitExpression, Expression, NewExpression},
 };
 use oxc::semantic::AstNode;
 use oxc::{
     span::{GetSpan, Span},
     syntax::node::NodeId,
 };
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-fixed-sleep",
     family: Family::Tests,
@@ -144,58 +144,45 @@ fn constant<'a>(ctx: &TsCtx<'a>, mut value: &'a Expression<'a>) -> &'a Expressio
     value.get_inner_expression()
 }
 
-// A value the sleep arm provably fulfils with: a primitive literal or a fresh `Symbol()`, never a
-// thenable the race would adopt.
-fn fulfilled<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
-    if !matches!(
-        value.get_inner_expression(),
-        Expression::Identifier(_)
-            | Expression::CallExpression(_)
-            | Expression::StringLiteral(_)
-            | Expression::NumericLiteral(_)
-            | Expression::BigIntLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::NullLiteral(_)
-    ) {
-        return None;
-    }
-    let value = constant(ctx, value);
-    match value {
-        Expression::StringLiteral(_)
-        | Expression::NumericLiteral(_)
-        | Expression::BigIntLiteral(_)
-        | Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_) => Some(value),
-        // A description that is not a string literal may throw when converted.
-        Expression::CallExpression(call)
-            if resolves_to_global(ctx, &call.callee, "Symbol")
-                && matches!(call.arguments.as_slice(), [] | [Argument::StringLiteral(_)]) =>
-        {
-            Some(value)
+// `Made` is known only by the place that made it: field reads and objects are never folded.
+#[derive(PartialEq, Eq, Hash)]
+enum Value<'a> {
+    String(&'a [u8]),
+    Number(u64),
+    BigInt(&'a str),
+    Boolean(bool),
+    Null,
+    Made(Span),
+}
+
+fn evaluated<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Value<'a> {
+    match constant(ctx, value) {
+        Expression::StringLiteral(x) => {
+            ctx.record_string_work(x.value.len());
+            Value::String(x.value.as_bytes())
         }
-        _ => None,
+        Expression::NumericLiteral(x) => Value::Number(x.value.to_bits()),
+        Expression::BigIntLiteral(x) => {
+            ctx.record_string_work(x.value.len());
+            Value::BigInt(x.value.as_str())
+        }
+        Expression::BooleanLiteral(x) => Value::Boolean(x.value),
+        Expression::NullLiteral(_) => Value::Null,
+        made => Value::Made(made.span()),
     }
 }
 
-// Whether an expected value provably equals what the sleep arm fulfils with: the same `const`
-// initializer or an equal primitive literal. Field reads and objects are never folded.
-fn equal<'a>(ctx: &TsCtx<'a>, won: &'a Expression<'a>, expected: &'a Expression<'a>) -> bool {
-    use super::values::{same_key, same_string_bytes};
-    let expected = constant(ctx, expected);
-    match (won, expected) {
-        (Expression::StringLiteral(x), Expression::StringLiteral(y)) => {
-            same_string_bytes(ctx, x.value.as_bytes(), y.value.as_bytes())
-        }
-        (Expression::NumericLiteral(x), Expression::NumericLiteral(y)) => {
-            x.value.to_bits() == y.value.to_bits()
-        }
-        (Expression::BigIntLiteral(x), Expression::BigIntLiteral(y)) => {
-            same_key(ctx, x.value.as_str(), y.value.as_str())
-        }
-        (Expression::BooleanLiteral(x), Expression::BooleanLiteral(y)) => x.value == y.value,
-        (Expression::NullLiteral(_), Expression::NullLiteral(_)) => true,
-        _ => won.span() == expected.span(),
+// A value the sleep arm provably fulfils with: a primitive literal or a fresh `Symbol()`, never a
+// thenable the race would adopt.
+fn fulfilled<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<Value<'a>> {
+    if let Expression::CallExpression(call) = constant(ctx, value) {
+        // A description that is not a string literal may throw when converted.
+        let fresh = matches!(call.arguments.as_slice(), [] | [Argument::StringLiteral(_)])
+            && matches!(constant(ctx, &call.callee), Expression::Identifier(id)
+                if id.name == "Symbol" && ctx.semantic.is_reference_to_global_variable(id));
+        return fresh.then_some(Value::Made(call.span));
     }
+    Some(evaluated(ctx, value)).filter(|won| !matches!(won, Value::Made(_)))
 }
 
 // The literal an equality assertion holds `subject` to: `t.is(x, 'a')`, `assert.equal(x, 'a')` or
@@ -260,13 +247,10 @@ fn asserted<'a>(ctx: &TsCtx<'a>, subject: Span, id: NodeId) -> Option<&'a Expres
         .then(|| assertion.arguments.first()?.as_expression())?
 }
 
-// What the test reads of an awaited race: `None` when it drops the result, else the literals
+// What the test reads of an awaited race: `None` when it drops the result, else the values
 // equality assertions in the same function hold it to, directly or through a `const`.
-fn checked<'a>(
-    ctx: &TsCtx<'a>,
-    wait: &AwaitExpression<'a>,
-    id: NodeId,
-) -> Option<Vec<&'a Expression<'a>>> {
+fn checked<'a>(ctx: &TsCtx<'a>, wait: &AwaitExpression<'a>, id: NodeId) -> Option<Vec<Value<'a>>> {
+    let expected = |subject, id| Some(evaluated(ctx, asserted(ctx, subject, id)?));
     let scoping = ctx.semantic.scoping();
     match outer(ctx, id) {
         Some(AstKind::ExpressionStatement(_)) => None,
@@ -284,102 +268,98 @@ fn checked<'a>(
                     .filter(|r| function(r.node_id()) == race)
                     .filter_map(|r| {
                         let span = ctx.semantic.nodes().get_node(r.node_id()).span();
-                        asserted(ctx, span, r.node_id())
+                        expected(span, r.node_id())
                     })
                     .collect(),
             )
         }
-        _ => Some(asserted(ctx, wait.span, id).into_iter().collect()),
+        _ => Some(expected(wait.span, id).into_iter().collect()),
     }
 }
 
-// Sleeps raced through `Promise.race` or `Promise.any` whose winning the test accepts: the race's
-// result is dropped, or asserted equal to what the sleep's `.then` returns. A watchdog's winning
-// fails the test instead.
-fn raced_waits<'a>(
-    ctx: &TsCtx<'a>,
-    wait: &AwaitExpression<'a>,
-    id: NodeId,
-    value: &'a Expression<'a>,
-) -> Vec<u32> {
-    let Some(call) = call_expr(value) else {
-        return Vec::new();
-    };
-    let race = invoked(ctx, call);
+fn race_arms<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
+    let race = invoked(ctx, call_expr(value)?);
     if !matches!(
         path(ctx, race.callee).as_deref(),
         Some(["Promise", "race" | "any"])
     ) {
-        return Vec::new();
+        return None;
     }
-    let Some(Expression::ArrayExpression(arms)) = race.arg(0).map(|a| resolve(ctx, a)) else {
-        return Vec::new();
-    };
-    let checked = checked(ctx, wait, id);
-    let mut waits = Vec::new();
-    for arm in arms.elements.iter().filter_map(|arm| arm.as_expression()) {
-        let arm = resolve(ctx, arm);
-        // The arm's value when the sleep wins: `None` for a bare sleep. A `.then` returning
-        // anything but a primitive or a `Symbol()` may fail the test, so that arm is not judged.
-        let (base, won) = match call_expr(arm).and_then(|c| Some((c, c.callee.get_member_expr()?)))
-        {
-            Some((c, m))
-                if c.arguments.len() == 1
-                    && super::values::MemberKeys(ctx).read(m) == Some("then") =>
-            {
-                let Some(won) = c.arguments[0]
-                    .as_expression()
-                    .and_then(|cb| single_return(constant(ctx, cb)))
-                    .and_then(|won| fulfilled(ctx, won))
-                else {
-                    continue;
-                };
-                (m.object(), Some(won))
-            }
-            _ => (arm, None),
-        };
-        let base = resolve(ctx, base);
-        if !sleep(ctx, base) {
-            continue;
-        }
-        let accepted = checked.as_ref().is_none_or(|expected| {
-            won.is_some_and(|won| expected.iter().any(|e| equal(ctx, won, e)))
-        });
-        if accepted {
-            waits.push(base.span().start);
-        }
+    match resolve(ctx, race.arg(0)?) {
+        Expression::ArrayExpression(arms) => Some(arms),
+        _ => None,
     }
-    waits
+}
+
+// Every awaited race over one array, judged together so a shared array is walked once.
+struct Races<'a> {
+    arms: &'a ArrayExpression<'a>,
+    dropped: bool,
+    expected: HashSet<Value<'a>>,
+}
+
+impl<'a> Races<'a> {
+    // Sleeps whose winning the test accepts: a race's result is dropped, or asserted equal to what
+    // the sleep's `.then` returns. A watchdog's winning fails the test instead.
+    fn waits(&self, ctx: &TsCtx<'a>) -> impl Iterator<Item = u32> {
+        ctx.counted(self.arms.elements.iter())
+            .filter_map(|arm| arm.as_expression())
+            .filter_map(|arm| {
+                let arm = resolve(ctx, arm);
+                // The arm's value when the sleep wins: `None` for a bare sleep. A `.then` returning
+                // anything but a primitive or a `Symbol()` may fail the test, so that arm is not judged.
+                let (base, won) =
+                    match call_expr(arm).and_then(|c| Some((c, c.callee.get_member_expr()?))) {
+                        Some((c, m))
+                            if c.arguments.len() == 1
+                                && super::values::MemberKeys(ctx).read(m) == Some("then") =>
+                        {
+                            let callback = constant(ctx, c.arguments[0].as_expression()?);
+                            let won = fulfilled(ctx, single_return(callback)?)?;
+                            (m.object(), Some(won))
+                        }
+                        _ => (arm, None),
+                    };
+                let base = resolve(ctx, base);
+                let accepted = self.dropped || won.is_some_and(|won| self.expected.contains(&won));
+                (accepted && sleep(ctx, base)).then_some(base.span().start)
+            })
+    }
 }
 
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     if super::test_context::test_file(ctx) {
         super::values::tracked_uses::report(ctx, RULE.id, findings);
     }
-    let mut reported = HashSet::new();
+    let mut races = BTreeMap::new();
     for (id, node) in ctx.nodes_with_ids() {
         let AstKind::AwaitExpression(wait) = node.kind() else {
             continue;
         };
         let value = resolve(ctx, &wait.argument);
-        let found: Vec<(u32, Option<&str>)> = if sleep(ctx, value) {
-            vec![(wait.span.start, None)]
-        } else {
-            raced_waits(ctx, wait, id, value)
-                .into_iter()
-                .map(|start| (start, Some(RACED)))
-                .collect()
-        };
-        if !found.is_empty()
+        let arms = race_arms(ctx, value);
+        if (arms.is_some() || sleep(ctx, value))
             && let Some(function) = enclosing_functions(ctx, id).next()
             && callback_sites(ctx, function.id())
                 .any(|site| site.test() || site.runner.hook().is_some())
         {
-            for (start, note) in found {
-                if reported.insert(start) {
-                    findings.report(start as usize, note);
-                }
+            let Some(arms) = arms else {
+                findings.report(wait.span.start as usize, None);
+                continue;
+            };
+            let races = races.entry(arms.span.start).or_insert_with(|| Races {
+                arms,
+                dropped: false,
+                expected: HashSet::new(),
+            });
+            match checked(ctx, wait, id) {
+                Some(expected) => races.expected.extend(expected),
+                None => races.dropped = true,
             }
         }
+    }
+    let waits: BTreeSet<_> = races.values().flat_map(|races| races.waits(ctx)).collect();
+    for start in waits {
+        findings.report(start as usize, Some(RACED));
     }
 }
