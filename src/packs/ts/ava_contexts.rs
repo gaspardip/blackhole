@@ -15,7 +15,7 @@ use oxc::{
     syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     hash::Hash,
     rc::Rc,
 };
@@ -43,18 +43,21 @@ const SKIPPING: [(Held, &str, Held); 6] = [
 pub(super) type Holder = (SymbolId, Held);
 // Code that skips each test that runs it, or only a test that hands the holder its context.
 type Skip = (NodeId, Option<Holder>);
+type Seeds<'a> = Vec<(Held, Handover<'a>)>;
 type Receivers<'a> = HashMap<SymbolId, Vec<Handover<'a>>>;
 type LocalCalls<'a> = HashMap<SymbolId, Option<Vec<Rc<Invocation<'a>>>>>;
 
 struct Handover<'a> {
     call: NodeId,
-    receiver: &'a BindingPattern<'a>,
+    receiver: &'a FormalParameter<'a>,
     registers: bool,
 }
 
 pub(crate) struct Contexts {
-    // Per holder, the calls that hand it over, each with the holder it came from.
-    held: HashMap<Holder, Vec<Skip>>,
+    held: HashSet<Holder>,
+    // Per holder, and per name the file may have given another value, the calls that hand it over,
+    // each with the holder it came from.
+    skipping: HashMap<Holder, Vec<Skip>>,
     // Per function, its calls and registrations, each with the context it is registered on.
     runs: HashMap<NodeId, Vec<(NodeId, Option<SymbolId>)>>,
     left_to_importers: HashSet<SymbolId>,
@@ -62,7 +65,7 @@ pub(crate) struct Contexts {
 
 impl Contexts {
     pub(super) fn holds(&self, symbol: SymbolId, held: Held) -> bool {
-        self.held.contains_key(&(symbol, held))
+        self.held.contains(&(symbol, held))
     }
 
     // `t.assert.equal(...)` and `({expect}) => expect(...).toBe(...)`, read as the imported ones.
@@ -115,11 +118,16 @@ impl Contexts {
                 Some(name) => (name == skip).then_some((symbol, context)),
                 None => Some((symbol, member)),
             })
-            .find(|holder| self.held.contains_key(holder))
+            .find(|holder| self.skipping.contains_key(holder))
     }
 
-    // A skip counts where it is written, and once more for each further call this returns.
-    pub(super) fn further_runs(&self, ctx: &TsCtx<'_>, mut skips: Vec<Skip>) -> Vec<NodeId> {
+    // A skip counts where it is written, and once more for each further run this returns.
+    pub(super) fn further_runs(
+        &self,
+        ctx: &TsCtx<'_>,
+        mut skips: Vec<Skip>,
+        reported: &BTreeSet<usize>,
+    ) -> Vec<usize> {
         let span = |id| ctx.semantic.nodes().get_node(id).span();
         let encloses = |function, id| span(function).contains_inclusive(span(id));
         let mut further = Vec::new();
@@ -143,10 +151,11 @@ impl Contexts {
             };
             let mut runs = Vec::new();
             if let Some(holder) = holder.filter(|_| receiving == Some(function)) {
-                runs.extend(ctx.counted(self.held[&holder].iter()));
+                runs.extend(ctx.counted(self.skipping[&holder].iter()));
             } else {
                 let calls = ctx.counted(self.runs.get(&function).into_iter().flatten());
-                let calls = calls.filter(|(_, on)| on.is_none_or(|on| self.holds(on, NODE)));
+                let calls = calls
+                    .filter(|(_, on)| on.is_none_or(|on| self.skipping.contains_key(&(on, NODE))));
                 runs.extend(calls.map(|&(call, _)| (call, holder)));
                 // A callback written inline runs where it stands. A stored or returned one may not.
                 if enclosing_call(ctx, function).is_some() {
@@ -156,10 +165,15 @@ impl Contexts {
             // A function that calls itself skips no further test, nor does one called again within
             // the function that received the context.
             runs.retain(|&(call, _)| !encloses(function, call));
-            let calls = runs.iter().skip(1).map(|&(call, _)| call);
-            further.extend(
-                calls.filter(|&call| receiving.is_none_or(|receiving| !encloses(receiving, call))),
-            );
+            let within = |call| receiving.is_some_and(|receiving| encloses(receiving, call));
+            let beyond = runs.iter().filter(|&&(call, _)| !within(call));
+            let beyond = beyond.map(|&(call, _)| span(call).start as usize);
+            // Every skip in the function stands for the same run, or a new run could take its place.
+            let counted = beyond
+                .clone()
+                .min_by_key(|at| (!reported.contains(at), *at));
+            let counted = counted.filter(|_| !runs.iter().any(|&(call, _)| within(call)));
+            further.extend(beyond.filter(|&at| Some(at) != counted));
             skips.extend(runs);
         }
         further
@@ -181,7 +195,7 @@ impl Contexts {
 
 pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
     ctx.resolution.contexts.get_or_init(|| {
-        let mut tests = VecDeque::new();
+        let mut tests = Seeds::new();
         let mut handed = Receivers::new();
         let mut runs = HashMap::<_, Vec<_>>::new();
         let mut called = Vec::new();
@@ -200,8 +214,12 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
                     if let Some((index, held)) = runner.context()
                         && let Some(receiver) = callback_receiver(ctx, arg, index)
                     {
-                        let received = received(ctx, receiver, held);
-                        tests.extend(received.into_iter().map(|holder| (holder, (call, None))));
+                        let handover = Handover {
+                            call,
+                            receiver,
+                            registers: true,
+                        };
+                        tests.push((held, handover));
                     }
                 }
             } else if let Some(helper) = callback_kind(ctx, site.call.callee) {
@@ -212,7 +230,7 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
                     {
                         handed.entry(value).or_default().push(Handover {
                             call,
-                            receiver: &receiver.pattern,
+                            receiver,
                             registers: false,
                         });
                     }
@@ -241,7 +259,8 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
             }
         }
         Contexts {
-            held: held(ctx, tests, &handed),
+            held: held(ctx, &tests, &handed, true).into_keys().collect(),
+            skipping: held(ctx, &tests, &handed, false),
             runs,
             left_to_importers: left_to_importers(ctx, called),
         }
@@ -250,25 +269,30 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
 
 fn held<'a>(
     ctx: &TsCtx<'a>,
-    mut pending: VecDeque<(Holder, Skip)>,
+    tests: &Seeds<'a>,
     handed: &Receivers<'a>,
+    certain: bool,
 ) -> HashMap<Holder, Vec<Skip>> {
-    let mut held = HashMap::<Holder, Vec<Skip>>::new();
-    while let Some((holder, from)) = pending.pop_front() {
-        ctx.record_work(1);
-        match held.entry(holder) {
-            Entry::Occupied(mut calls) => calls.get_mut().push(from),
-            Entry::Vacant(calls) => {
-                calls.insert(vec![from]);
-                for handover in ctx.counted(handed.get(&holder.0).into_iter().flatten()) {
-                    let from = (handover.call, (!handover.registers).then_some(holder));
-                    let received = received(ctx, handover.receiver, holder.1);
-                    pending.extend(received.into_iter().map(|holder| (holder, from)));
-                }
+    let tests = ctx.counted(tests.iter());
+    let mut pending = VecDeque::from_iter(tests.map(|(held, handover)| (*held, None, handover)));
+    let mut parameters = HashMap::new();
+    let mut skips = HashMap::<Holder, Vec<Skip>>::new();
+    while let Some((held, from, handover)) = pending.pop_front() {
+        let skip = (handover.call, from.filter(|_| !handover.registers));
+        let read = (handover.receiver.node_id(), handover.registers, held);
+        let received = parameters
+            .entry(read)
+            .or_insert_with(|| received(ctx, handover, held, certain));
+        for &holder in ctx.counted(received.iter()) {
+            let calls = skips.entry(holder).or_default();
+            if calls.is_empty() {
+                let handed = ctx.counted(handed.get(&holder.0).into_iter().flatten());
+                pending.extend(handed.map(|handover| (holder.1, Some(holder), handover)));
             }
+            calls.push(skip);
         }
     }
-    held
+    skips
 }
 
 pub(super) fn skips(held: Held, name: &str) -> bool {
@@ -285,21 +309,28 @@ fn callback_receiver<'a>(
     ctx: &TsCtx<'a>,
     callback: &'a Expression<'a>,
     index: usize,
-) -> Option<&'a BindingPattern<'a>> {
-    let receiver = parameter(callback_kind(ctx, callback)?, index)?;
+) -> Option<&'a FormalParameter<'a>> {
+    parameter(callback_kind(ctx, callback)?, index)
+}
+
+fn received<'a>(
+    ctx: &TsCtx<'a>,
+    handover: &Handover<'a>,
+    held: Held,
+    certain: bool,
+) -> Vec<Holder> {
+    let parameter = handover.receiver;
     // Mocha passes nothing to a callback whose only parameter has a default.
-    receiver.initializer.is_none().then_some(&receiver.pattern)
-}
-
-// What the file assigns to may no longer be what the runner handed over.
-fn bound(ctx: &TsCtx<'_>, pattern: &BindingPattern<'_>) -> Option<SymbolId> {
-    let symbol = pattern.get_binding_identifier()?.symbol_id.get()?;
-    (!is_written(ctx, symbol)).then_some(symbol)
-}
-
-fn received<'a>(ctx: &TsCtx<'a>, pattern: &'a BindingPattern<'a>, held: Held) -> Vec<Holder> {
-    let BindingPattern::ObjectPattern(object) = pattern else {
-        return Vec::from_iter(bound(ctx, pattern).map(|symbol| (symbol, held)));
+    if certain && handover.registers && parameter.initializer.is_some() {
+        return Vec::new();
+    }
+    let bound = |pattern: &BindingPattern<'a>| {
+        let symbol = pattern.get_binding_identifier()?.symbol_id.get()?;
+        // What the file assigns to may no longer be what the runner handed over.
+        (!certain || !is_written(ctx, symbol)).then_some(symbol)
+    };
+    let BindingPattern::ObjectPattern(object) = &parameter.pattern else {
+        return Vec::from_iter(bound(&parameter.pattern).map(|symbol| (symbol, held)));
     };
     ctx.counted(object.properties.iter())
         .filter_map(|property| {
@@ -308,7 +339,7 @@ fn received<'a>(ctx: &TsCtx<'a>, pattern: &'a BindingPattern<'a>, held: Held) ->
                 .into_iter()
                 .chain(SKIPPING)
                 .find(|&(context, member, _)| context == held && member == name)?;
-            Some((bound(ctx, &property.value)?, member))
+            Some((bound(&property.value)?, member))
         })
         .collect()
 }

@@ -164,9 +164,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
             skips.extend(skip);
         }
     }
-    let further = contexts.further_runs(ctx, skips);
-    let start = |call| ctx.semantic.nodes().get_node(call).span().start as usize;
-    locations.extend(further.into_iter().map(start));
+    locations.extend(contexts.further_runs(ctx, skips, &locations));
     for at in locations {
         findings.report(at, None);
     }

@@ -40,3 +40,11 @@ const readsBoth = ({expect}) => {
 test('through a helper of a helper', context => {
 	readsBoth(context);
 });
+
+const readsGiven = ({expect} = {}) => {
+	expect(parse('1')).toBe(1);
+};
+
+test('through a helper with a default', context => {
+	readsGiven(context);
+});
