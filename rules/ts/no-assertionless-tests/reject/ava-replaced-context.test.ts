@@ -19,3 +19,14 @@ const isOne = t => {
 test('with a default', (t = pretends) => {
 	t.is(parse('1'), 1);
 });
+
+test('planned after it was replaced', t => {
+	[t] = [pretends];
+	t.plan(1);
+	t.pass();
+});
+
+test('planned on a default', (t = pretends) => {
+	t.plan(1);
+	t.pass();
+});

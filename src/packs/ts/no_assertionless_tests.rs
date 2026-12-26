@@ -72,24 +72,26 @@ const VALUE_MATCHERS: &str = "toAppearAfter toAppearBefore toBe toBeAfter toBeAf
     toBeArray toBeArrayOfSize toBeBefore toBeBeforeOrEqualTo toBeBetween toBeBigInt toBeBoolean \
     toBeCloseTo toBeDate toBeDateString toBeDefined toBeEmpty toBeEmptyObject toBeEven \
     toBeExtensible toBeFalse toBeFalsy toBeFinite toBeFrozen toBeFunction toBeGreaterThan \
-    toBeGreaterThanOrEqual toBeHexadecimal toBeInTheDOM toBeInTheDocument toBeInteger \
-    toBeLessThan toBeLessThanOrEqual toBeNaN toBeNegative toBeNegativeInfinity toBeNil toBeNull \
-    toBeNullable toBeNullish toBeNumber toBeObject toBeOdd toBeOnTheScreen toBePositive \
-    toBePositiveInfinity toBeSealed toBeString toBeSymbol toBeTrue toBeTruthy toBeTypeOf \
-    toBeUndefined toBeValidDate toBeVisible toBeWithin toContain toContainAllEntries \
-    toContainAllKeys toContainAllValues toContainAnyEntries toContainAnyValues toContainElement \
-    toContainEntry toContainEqual toContainKey toContainValue toContainValues toEndWith toEqual \
-    toEqualCaseInsensitive toEqualIgnoringWhitespace toHaveBeenCalledAfter \
-    toHaveBeenCalledBefore toHaveBeenCalledExactlyOnceWith toHaveBeenCalledOnce toHaveLength \
-    toHaveProperty toHaveSize toInclude toIncludeAllMembers toIncludeAllPartialMembers \
-    toIncludeAnyMembers toIncludeMultiple toIncludeRepeated toIncludeSameMembers \
-    toIncludeSamePartialMembers toMatch toMatchFileSnapshot toMatchInlineSnapshot toMatchObject \
-    toMatchSnapshot toPartiallyContain toSatisfyAny toStartWith toStrictEqual toThrow \
-    toThrowError toThrowWithMessage a above an approximately below by closeTo contain contains \
-    containSubset eq eql eqls equal equals fail greaterThan greaterThanOrEqual gt gte \
-    haveOwnProperty haveOwnPropertyDescriptor include includes key keys least length lengthOf \
-    lessThan lessThanOrEqual lt lte match matches matchSnapshot members most nothing ownProperty \
-    ownPropertyDescriptor pass property respondsTo respondTo string withContext within withTest";
+    toBeGreaterThanOrEqual toBeHexadecimal toBeInTheDOM toBeInTheDocument toBeInstanceOf \
+    toBeInteger toBeLessThan toBeLessThanOrEqual toBeNaN toBeNegative toBeNegativeInfinity \
+    toBeNil toBeNull toBeNullable toBeNullish toBeNumber toBeObject toBeOdd toBeOnTheScreen \
+    toBeOneOf toBePositive toBePositiveInfinity toBeSealed toBeString toBeSymbol toBeTrue \
+    toBeTruthy toBeTypeOf toBeUndefined toBeValidDate toBeVisible toBeWithin toContain \
+    toContainAllEntries toContainAllKeys toContainAllValues toContainAnyEntries \
+    toContainAnyValues toContainElement toContainEntry toContainEqual toContainKey \
+    toContainValue toContainValues toEndWith toEqual toEqualCaseInsensitive \
+    toEqualIgnoringWhitespace toHaveBeenCalledAfter toHaveBeenCalledBefore \
+    toHaveBeenCalledExactlyOnceWith toHaveBeenCalledOnce toHaveLength toHaveProperty toHaveSize \
+    toInclude toIncludeAllMembers toIncludeAllPartialMembers toIncludeAnyMembers \
+    toIncludeMultiple toIncludeRepeated toIncludeSameMembers toIncludeSamePartialMembers toMatch \
+    toMatchFileSnapshot toMatchInlineSnapshot toMatchObject toMatchSnapshot toPartiallyContain \
+    toSatisfyAny toStartWith toStrictEqual toThrow toThrowError toThrowWithMessage a above an \
+    approximately below by calledAfter calledBefore closeTo contain contains containSubset eq \
+    eql eqls equal equals fail greaterThan greaterThanOrEqual gt gte haveOwnProperty \
+    haveOwnPropertyDescriptor include includes instanceOf instanceof key keys least length \
+    lengthOf lessThan lessThanOrEqual lt lte match matches matchSnapshot members most nothing \
+    oneOf ownProperty ownPropertyDescriptor pass property respondsTo respondTo string \
+    withContext within withTest";
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
@@ -169,11 +171,10 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
         "plan" | "pass" => context_parameter(ctx, owner, |r, index| {
             index == 0 && r.is_ava() && r.test_not_hook()
         }),
-        _ if AVA_ASSERTIONS.contains(&key) => {
-            named_symbol(ctx, owner).filter(|&id| contexts(ctx).holds(id, AVA))
-        }
+        _ if AVA_ASSERTIONS.contains(&key) => named_symbol(ctx, owner),
         _ => None,
-    }?;
+    }
+    .filter(|&id| contexts(ctx).holds(id, AVA))?;
     Some((id, key))
 }
 
@@ -182,7 +183,7 @@ fn supertest_check<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<u3
     let member = super::values::inner(ctx, callee).get_member_expr()?;
     (super::values::MemberKeys(ctx).read(member) == Some("expect")
         && made_by_supertest(ctx, member.object()))
-    .then(|| super::values::member_span(ctx, member).start)
+    .then(|| member.object().span().end)
 }
 
 fn made_by_supertest<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> bool {

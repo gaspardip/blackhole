@@ -93,9 +93,12 @@ tagged template.
    - An AVA assertion method on the first parameter of a test callback, but
      not on a name destructured in the parameter list.
 
-   None of these parameters counts when it has a default, when the file assigns
-   to it, or when the callback is in a wrapper, as in
-   `test(title, wrap(({expect}) => ...))`.
+   None of these parameters counts when the parameter itself has a default, as in
+   `(t = wrap) => ...`, when the file assigns to it, or when the callback is in a
+   wrapper, as in `test(title, wrap(({expect}) => ...))`. What such a parameter
+   hands on, as in `t.test('title', a => a.assert.equal(...))`, does not count
+   either. A default inside the pattern, `({expect = wrap}) => ...`, changes
+   nothing.
 
    Except for AVA's `pass`, they also count in a function of the same file
    that the judge can resolve and that is handed the context, or a parameter
@@ -116,10 +119,11 @@ tagged template.
    `request(app).get('/').expect(200)`, through `request.agent(app)`, through a
    variable or an object field the judge can resolve, or through a function of
    this file that ends by returning it, such as
-   `const get = path => request(app).get(path)`. A request that is a parameter,
-   comes from another file, sits on `this` or in a variable assigned more than
-   once does not count, nor does one from
-   `import request = require('supertest')` or `new Test(...)`.
+   `const get = path => request(app).get(path)`. A request that comes from another
+   file or sits on `this` does not count, nor does one from
+   `import request = require('supertest')` or `new Test(...)`. One in a parameter
+   or a variable does not count when the judge cannot tell which value that
+   holds.
 
    The judge counts each source position once across the file, including
    top-level assertions and assertions in helpers.

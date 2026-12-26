@@ -111,7 +111,8 @@ Anything outside the list above. For example:
   `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
 - A constant, or a value compared with itself, given to a matcher the rule does
-  not know, such as one of your own that always passes.
+  not know, such as one of your own that always passes or
+  `expect(spy).not.toHaveBeenCalledTimes(spy)`.
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
