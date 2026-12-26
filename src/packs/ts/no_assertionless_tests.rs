@@ -1,4 +1,4 @@
-use super::contexts::{AVA, contexts};
+use super::ava_contexts::{AVA, contexts};
 use super::test_context::{
     Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
 };

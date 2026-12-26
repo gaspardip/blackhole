@@ -406,6 +406,9 @@ rules/ts/no-assertionless-tests/reject/ava-context-log.test.ts:4:1 ts/no-asserti
 rules/ts/no-assertionless-tests/reject/ava-destructured-context.test.ts:3:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:4:14 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:8:16 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:19:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:5:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-second-argument-is-not-the-context.test.ts:4:15 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-serial-without-an-assertion.test.ts:3:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:4:17 ts/no-skipped-tests
@@ -454,6 +457,7 @@ rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:26:1 ts/no-as
 rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:32:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:39:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:44:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:49:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-context-assert.test.ts:5:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:10:18 ts/no-flake-masking
@@ -513,6 +517,7 @@ rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:41:1 ts/no-
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:49:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:55:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:60:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:64:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:6:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-overridden-test.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:11:1 ts/no-assertionless-tests

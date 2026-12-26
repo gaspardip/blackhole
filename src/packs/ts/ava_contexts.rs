@@ -8,7 +8,7 @@ use crate::engine::TsCtx;
 use oxc::{
     ast::{
         AstKind,
-        ast::{BindingPattern, FormalParameter},
+        ast::{BindingPattern, Expression, FormalParameter},
     },
     span::GetSpan,
     syntax::symbol::SymbolId,
@@ -65,9 +65,6 @@ impl Contexts {
                 break symbol(ctx, expr.get_identifier_reference()?)?;
             }
         };
-        if is_written(ctx, owner) {
-            return None;
-        }
         keys.reverse();
         ASSERTING.into_iter().find_map(|(context, name, member)| {
             let rest = if self.holds(owner, member) {
@@ -108,12 +105,8 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
             if !runner.is_empty() {
                 if let Some((index, held)) = runner.context() {
                     for arg in site.call.callbacks(ctx, runner) {
-                        // Mocha passes nothing to a callback whose only parameter has a default.
-                        if let Some(parameter) =
-                            callback_kind(ctx, arg).and_then(|callback| parameter(callback, index))
-                            && parameter.initializer.is_none()
-                        {
-                            tests.extend(received(ctx, &parameter.pattern, held));
+                        if let Some(receiver) = callback_receiver(ctx, arg, index) {
+                            tests.extend(received(ctx, receiver, held));
                         }
                     }
                 }
@@ -134,8 +127,7 @@ pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
                 handed.entry(context).or_default().extend(
                     site.call
                         .callbacks(ctx, runner)
-                        .filter_map(|arg| parameter(callback_kind(ctx, arg)?, index))
-                        .map(|parameter| &parameter.pattern),
+                        .filter_map(|arg| callback_receiver(ctx, arg, index)),
                 );
             } else if let Some(callee) = named_symbol(ctx, site.call.callee) {
                 called.push(callee);
@@ -156,8 +148,20 @@ fn parameter(function: AstKind<'_>, index: usize) -> Option<&FormalParameter<'_>
     parameters(function)?.items.get(index)
 }
 
-fn bound(pattern: &BindingPattern<'_>) -> Option<SymbolId> {
-    pattern.get_binding_identifier()?.symbol_id.get()
+fn callback_receiver<'a>(
+    ctx: &TsCtx<'a>,
+    callback: &'a Expression<'a>,
+    index: usize,
+) -> Option<&'a BindingPattern<'a>> {
+    let receiver = parameter(callback_kind(ctx, callback)?, index)?;
+    // Mocha passes nothing to a callback whose only parameter has a default.
+    receiver.initializer.is_none().then_some(&receiver.pattern)
+}
+
+// What the file assigns to may no longer be what the runner handed over.
+fn bound(ctx: &TsCtx<'_>, pattern: &BindingPattern<'_>) -> Option<SymbolId> {
+    let symbol = pattern.get_binding_identifier()?.symbol_id.get()?;
+    (!is_written(ctx, symbol)).then_some(symbol)
 }
 
 fn received<'a>(
@@ -166,7 +170,7 @@ fn received<'a>(
     held: Held,
 ) -> Vec<(SymbolId, Held)> {
     let BindingPattern::ObjectPattern(object) = pattern else {
-        return Vec::from_iter(bound(pattern).map(|symbol| (symbol, held)));
+        return Vec::from_iter(bound(ctx, pattern).map(|symbol| (symbol, held)));
     };
     ctx.counted(object.properties.iter())
         .filter_map(|property| {
@@ -174,7 +178,7 @@ fn received<'a>(
             let (_, _, member) = ASSERTING
                 .into_iter()
                 .find(|&(context, member, _)| context == held && member == name)?;
-            Some((bound(&property.value)?, member))
+            Some((bound(ctx, &property.value)?, member))
         })
         .collect()
 }

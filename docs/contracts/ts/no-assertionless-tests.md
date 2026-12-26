@@ -122,9 +122,10 @@ the rule does not follow from the test. For example:
   `assert`, or called as a member: `opened(page)`, `h.assertOpen(page)`.
 - `expect` or `assert` imported from a module the linked list does not name,
   such as chai or your own fixtures file.
-- The `expect` or `assert` of a test context when it is an argument or inside a
-  nested pattern: `check(context.expect, value)`,
-  `({assert: {equal}}) => ...`.
+- The `expect` or `assert` of a test context inside a nested pattern,
+  `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
+  `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
+  A parameter is followed: `({expect}) => check(expect, value)`.
 - A check that is a method of something else: supertest's `.expect(200)`,
   Cypress's `.should('exist')`, chai's `total.should.equal(1)`, AVA's
   `t.try(...)`.
@@ -134,6 +135,8 @@ the rule does not follow from the test. For example:
 - An assertion on the parameter that a function of this file gives a callback,
   as in `each(t, c => c.is(...))` (`reject/ava-context-in-a-parameter`) or
   `each(context, ({expect}) => ...)`.
+- An assertion on a context that has a default or that the file assigns to, such
+  as `t = prepared(t)` (`reject/ava-replaced-context`).
 - In AVA, a planned `t.pass()` in a helper (`reject/ava-context-in-a-helper`).
 - A test that fails only by throwing, such as one that ends in Testing
   Library's `screen.getByText(...)`.

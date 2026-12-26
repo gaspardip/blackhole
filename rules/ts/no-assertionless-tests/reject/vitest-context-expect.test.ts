@@ -60,3 +60,12 @@ test('replaced by one that checks nothing', ({expect}) => {
 it('a runner without contexts leaves the default', ({expect} = {expect: pretends}) => {
 	expect(parse('1')).toBe(1);
 });
+
+test('replaced before a helper gets it', ({expect}) => {
+	[expect] = [pretends];
+	isOne(expect);
+});
+
+const isOne = expect => {
+	expect(parse('1')).toBe(1);
+};

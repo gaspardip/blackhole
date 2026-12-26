@@ -89,18 +89,21 @@ tagged template.
      under `test.each` with none. In `node:test` they also come with the first
      parameter of a function given to `t.test(...)` or to a hook of the context,
      such as `t.beforeEach(...)`. The global `test` and `it` are read as
-     Vitest's. Such a parameter does not count when it has a default or when the
-     file assigns to it, and neither does one of a callback in a wrapper, as in
-     `test(title, wrap(({expect}) => ...))`.
+     Vitest's.
    - An AVA assertion method on the first parameter of a test callback, but
      not on a name destructured in the parameter list.
 
+   None of these parameters counts when it has a default, when the file assigns
+   to it, or when the callback is in a wrapper, as in
+   `test(title, wrap(({expect}) => ...))`.
+
    Except for AVA's `pass`, they also count in a function of the same file
-   that the judge can resolve and that is handed the context, or a variable
+   that the judge can resolve and that is handed the context, or a parameter
    that holds its `expect` or `assert`, as a plain argument
    (`ava-helper-assertion-removed`). So the count drops when such a helper
    moves to another file, when it is handed `{t, value}` in place of
-   `t, value` or `t.assert` in place of `t`, and when `check.bind(null, t)` is
+   `t, value`, `t.assert` in place of `t` or a constant such as
+   `const {assert} = t`, and when `check.bind(null, t)` is
    passed on to another function. The AVA methods are `pass`, `fail`,
    `assert`, `truthy`, `falsy`, `true`, `false`, `is`, `not`, `deepEqual`,
    `notDeepEqual`, `like`, `throws`, `throwsAsync`, `notThrows`,

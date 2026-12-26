@@ -45,3 +45,10 @@ test('only a plan', t => {
 	t.plan(1);
 	parse('1');
 });
+
+test('replaced before its subtest', async t => {
+	[t] = [suite];
+	await t.test('inner', inner => {
+		inner.assert.equal(parse('1'), 1);
+	});
+});
