@@ -114,6 +114,14 @@ fn modifier(name: &str) -> bool {
     )
 }
 
+// Members that return the function to register with. Bun has `if`, `serialIf` and more like them.
+fn factory(name: &str) -> bool {
+    matches!(
+        name,
+        "each" | "for" | "extend" | "override" | "scoped" | "if"
+    ) || name.ends_with("If")
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ModuleRoot {
     #[default]
@@ -140,6 +148,7 @@ pub(crate) struct Runner<'a> {
     option_syntax: OptionSyntax,
     pub(super) module: Option<&'a str>,
     pub(super) last: Option<&'a str>,
+    case: bool,
     pub(super) skipped: bool,
     pub(super) skip_at: Option<usize>,
     pub(super) todo: bool,
@@ -221,6 +230,16 @@ impl<'a> Runner<'a> {
         if let Some(slot) = self.prefix.get_mut(self.length) {
             *slot = name;
         }
+        // Any other member, such as `test.setTimeout` or `test.step`, registers no test.
+        self.case = if self.length == 0 {
+            is_test(name)
+        } else {
+            self.case
+                && (is_test(name)
+                    || modifier(name)
+                    || factory(name)
+                    || matches!(name, "concurrent" | "sequential" | "serial" | "macro"))
+        };
         self.skipped |= self.length > 0 && modifier(name);
         self.todo |= name == "todo";
         self.length += 1;
@@ -299,8 +318,18 @@ impl Runner<'_> {
     pub(super) fn test(&self) -> bool {
         self.first().is_some_and(|name| is_test(name))
     }
-    pub(super) fn case(&self) -> bool {
+    pub(super) fn test_not_hook(&self) -> bool {
         self.test() && !self.hook()
+    }
+    // Whether a call on this path registers a test. `test.each` does not: calling its result does.
+    pub(super) fn case<'a>(&self, callee: &'a Expression<'a>) -> bool {
+        self.case && !self.factory(callee)
+    }
+    // Takes the callee an `Invocation` holds, which is already resolved.
+    pub(super) fn factory<'a>(&self, callee: &'a Expression<'a>) -> bool {
+        self.last.is_some_and(factory)
+            && call_expr(callee).is_none()
+            && !matches!(callee, Expression::TaggedTemplateExpression(_))
     }
     pub(super) fn test_or_suite(&self) -> bool {
         self.test() || self.first().is_some_and(|name| suite(name))
@@ -720,7 +749,7 @@ pub(super) struct CallbackSite<'a> {
 
 impl CallbackSite<'_> {
     pub(super) fn test(&self) -> bool {
-        self.runner.case()
+        self.runner.test_not_hook()
     }
 }
 

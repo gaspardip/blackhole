@@ -160,19 +160,13 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                     }
                     None if p.is_playwright()
                         && p == ["test", "setTimeout"]
-                        && enclosing_runners(ctx, n.id())
-                            .next()
-                            .is_some_and(|owner| owner.is_playwright() && owner.case()) =>
+                        && enclosing_runners(ctx, n.id()).next().is_some_and(|owner| {
+                            owner.is_playwright() && owner.test_not_hook()
+                        }) =>
                     {
                         findings.report(c.span.start as usize, None);
                     }
-                    None if p.test_or_suite()
-                        && (super::values::call_expr(call.callee).is_some()
-                            || !matches!(
-                                p.last,
-                                Some("each" | "for" | "extend" | "scoped" | "override")
-                            )) =>
-                    {
+                    None if p.test_or_suite() && !p.factory(call.callee) => {
                         for slot in p.test_options(ctx, &call).into_iter().flatten() {
                             match slot {
                                 TestOption::Object(arg, props) => {

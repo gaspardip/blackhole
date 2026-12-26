@@ -376,6 +376,7 @@ rules/ts/no-assertionless-tests/reject/ava-destructured-context.test.ts:3:1 ts/n
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:4:14 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:8:16 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-second-argument-is-not-the-context.test.ts:4:15 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-serial-without-an-assertion.test.ts:3:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:4:17 ts/no-skipped-tests
 rules/ts/no-assertionless-tests/reject/ava-skipped-hook.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:11:2 ts/no-assertionless-tests
@@ -385,10 +386,25 @@ rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:21:2 ts/no-assertio
 rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:26:2 ts/no-assertionless-tests `t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced
 rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:4:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-tautology.test.ts:7:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:13:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant-assert.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/curried.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/empty.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:13:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:16:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:19:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:25:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:7:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:7:8 ts/no-skipped-tests
+rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-named-step.spec.ts:4:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:6:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/renamed-expect.test.ts:2:19 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/review-assertion-anything.test.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/review-assertion-assertion-count.test.ts:1:1 ts/no-assertionless-tests
@@ -417,6 +433,7 @@ rules/ts/no-assertionless-tests/reject/upstream-no-flake-masking-accepts-tests-t
 rules/ts/no-assertionless-tests/reject/upstream-no-flake-masking-accepts-tests-that-do-not-mask-flakes-03.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-flake-masking-accepts-tests-that-do-not-mask-flakes-04.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/upstream-no-flake-masking-upstream-reject-rejects-allowlisted-files-without-timeouts-01.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/vitest-overridden-test.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-chained-type-assertions/reject/angle-bracket-chain-03.ts:1:15 ts/no-chained-type-assertions
 rules/ts/no-chained-type-assertions/reject/as-chain-01.ts:1:15 ts/no-chained-type-assertions
 rules/ts/no-chained-type-assertions/reject/mixed-const-chain-04.ts:1:15 ts/no-chained-type-assertions
@@ -548,7 +565,6 @@ rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fix
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:11:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })` before that code starts and, here, once per wait, `t.mock.timers.tick(ms)` between two `await new Promise((r) => setImmediate(r))`
 rules/ts/no-fixed-sleep/reject/node-test-sleep.test.ts:6:2 ts/no-fixed-sleep
-rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:10:8 ts/no-assertionless-tests
 rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:12:3 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
 rules/ts/no-fixed-sleep/reject/playwright-sleep.spec.ts:5:2 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
 rules/ts/no-fixed-sleep/reject/raced-array-asserted-then-dropped.test.ts:10:3 ts/no-fixed-sleep when this sleep wins the race, the test carries on as after a fixed sleep; a watchdog fails it instead: `Promise.race([work, delay(ms).then(() => { throw new Error('timed out') })])`
@@ -651,6 +667,9 @@ rules/ts/no-flake-masking/reject/configure-retries.test.ts:1:27 ts/no-flake-mask
 rules/ts/no-flake-masking/reject/const-options.test.ts:1:13 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/parenthesized-options.test.ts:1:14 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/parenthesized-vitest.test.ts:1:18 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/playwright-timeout-in-a-step-shared-with-a-hook.spec.ts:4:2 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/playwright-timeout-in-a-suite-and-a-step.spec.ts:4:2 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/playwright-timeout-in-a-suite-and-a-step.spec.ts:7:4 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/rejects-per-test-timeout-bumps-01.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-flake-masking/reject/rejects-per-test-timeout-bumps-01.ts:1:31 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/rejects-per-test-timeout-bumps-02.ts:1:1 ts/no-assertionless-tests
@@ -708,6 +727,8 @@ rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted
 rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted-files-01.ts:1:32 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted-files-02.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-flake-masking/reject/upstream-accept-accepts-timeouts-in-allowlisted-files-02.ts:1:18 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/vitest-retry-on-a-table.test.ts:10:19 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/vitest-retry-on-a-table.test.ts:6:20 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:42 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:79 ts/no-non-null-assertion
 rules/ts/no-flake-masking/reject/wrapped-optional-config.test.ts:1:83 ts/no-flake-masking
