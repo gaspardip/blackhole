@@ -129,6 +129,7 @@ pub(crate) struct Runner<'a> {
     length: usize,
     module_root: ModuleRoot,
     option_syntax: OptionSyntax,
+    pub(super) module: Option<&'a str>,
     pub(super) last: Option<&'a str>,
     pub(super) skipped: bool,
     pub(super) skip_at: Option<usize>,
@@ -144,6 +145,7 @@ impl<'a> Runner<'a> {
                 (_, Some("ava")) => OptionSyntax::Ava,
                 _ => OptionSyntax::Named,
             },
+            module: parts.first().copied().filter(|_| origin != Origin::Global),
             ..Self::default()
         };
         let names = match (origin, parts) {

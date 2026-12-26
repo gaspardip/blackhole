@@ -1,5 +1,5 @@
 use super::test_context::{
-    callback_sites, context_parameter, runner, single_effect, single_return,
+    Runner, callback_sites, context_parameter, runner, single_effect, single_return,
 };
 use super::values::{
     Origin, any_assigned_path, call_expr, const_initializer, enclosing_functions, invoked, outer,
@@ -21,7 +21,7 @@ pub(crate) const RULE: Rule = Rule {
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Port of landmines testing/no-fixed-sleep.",
-    fix: "With fake timers, advance them (for example, await vi.advanceTimersByTimeAsync(ms)) instead of scheduling a timeout in the test. Otherwise, await a signal from the code under test.",
+    fix: "Await the signal the test needs, such as the promise the code under test returns or an event it emits. If that code waits on a global timer, move the runner's fake clock instead, for example with `vi.advanceTimersByTimeAsync(ms)` in Vitest or `jest.advanceTimersByTimeAsync(ms)` in Jest.",
     run: Run::Ts(check),
 };
 #[derive(PartialEq, Eq)]
@@ -327,6 +327,35 @@ impl<'a> Races<'a> {
     }
 }
 
+// Hooks get none: a clock faked there stays fake for later tests, and `beforeAll` has no `page`.
+fn clock(runner: &Runner<'_>) -> Option<&'static str> {
+    let member_hook = matches!(
+        runner.last,
+        Some("before" | "beforeEach" | "beforeAll" | "after" | "afterEach" | "afterAll")
+    );
+    if member_hook || runner.hook().is_some() {
+        return None;
+    }
+    Some(match runner.module? {
+        "vitest" => {
+            "if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`"
+        }
+        "@jest/globals" => {
+            "if the code under test waits on a global timer, call `jest.useFakeTimers()` before that code starts, `await jest.advanceTimersByTimeAsync(ms)` here, and `jest.useRealTimers()` in `afterEach`"
+        }
+        "node:test" => {
+            "if the code under test waits on a global timer, call `t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })` before that code starts and, here, once per wait, `t.mock.timers.tick(ms)` between two `await new Promise((r) => setImmediate(r))`"
+        }
+        "@playwright/test" => {
+            "if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here"
+        }
+        "ava" => {
+            "if the code under test waits on a global timer, register the test with `test.serial`, call `const clock = FakeTimers.install()` from `@sinonjs/fake-timers` and `t.teardown(() => clock.uninstall())` before that code starts, and `await clock.tickAsync(ms)` here"
+        }
+        _ => return None,
+    })
+}
+
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     if super::test_context::test_file(ctx) {
         super::values::tracked_uses::report(ctx, RULE.id, findings);
@@ -340,11 +369,11 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         let arms = race_arms(ctx, value);
         if (arms.is_some() || sleep(ctx, value))
             && let Some(function) = enclosing_functions(ctx, id).next()
-            && callback_sites(ctx, function.id())
-                .any(|site| site.test() || site.runner.hook().is_some())
+            && let Some(site) = callback_sites(ctx, function.id())
+                .find(|site| site.test() || site.runner.hook().is_some())
         {
             let Some(arms) = arms else {
-                findings.report(wait.span.start as usize, None);
+                findings.report(wait.span.start as usize, clock(&site.runner));
                 continue;
             };
             let races = races.entry(arms.span.start).or_insert_with(|| Races {
