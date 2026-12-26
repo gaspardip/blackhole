@@ -9,3 +9,8 @@ test.describe('signed in', () => {
 		await expect(page).toHaveTitle('Orders');
 	});
 });
+test.describe(() => {
+	test.beforeEach(() => {
+		expect(true).toBe(true);
+	});
+});

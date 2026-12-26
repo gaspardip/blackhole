@@ -412,10 +412,16 @@ rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:12:1 ts/no-as
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:13:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:15:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:16:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:17:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:18:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:19:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:20:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:9:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-named-step.spec.ts:4:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:14:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:6:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/renamed-expect.test.ts:2:19 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/review-assertion-anything.test.ts:1:1 ts/no-assertionless-tests
@@ -455,6 +461,7 @@ rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:18:1 ts/no-
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:20:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:21:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:22:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:27:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:3:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-without-a-body.test.ts:5:1 ts/no-assertionless-tests
@@ -1055,6 +1062,8 @@ rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:11:2 ts/no-sk
 rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:12 ts/no-skipped-tests cannot read how `this` is used here; call it by name
 rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:2 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-skip-beside-an-unread-option.test.ts:13:5 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-skip-beside-an-unread-option.test.ts:6:5 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-body-in-the-options.test.ts:7:5 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:5:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:9:28 ts/no-skipped-tests

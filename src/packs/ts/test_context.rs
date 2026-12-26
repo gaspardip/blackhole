@@ -728,42 +728,50 @@ impl<'a> Invocation<'a> {
         let known = if runner.is_ava() {
             Some(self.ava_implementation(ctx, runner))
         } else {
-            self.node_option(ctx, runner).map(Some)
+            // node:test runs the `fn` of its options in place of a function passed beside them.
+            self.node_options(ctx, runner)
+                .and_then(|options| options.named.get("fn").map(|body| Some(&body.value)))
         };
-        // Only node:test takes a body in the title's place.
-        let title = runner.case(self.callee)
-            && (!is_node || self.arg(0).is_some_and(|first| string_title(ctx, first)));
+        let called = if runner.case(self.callee) {
+            // Only node:test takes a body first, and after its options it calls one argument.
+            let first = self.arg(0).filter(|_| is_node);
+            let title = first.is_none_or(|first| string_title(ctx, first));
+            let options = first.is_some_and(|first| properties(ctx, first).is_some());
+            usize::from(title)..if options { 2 } else { 3 }
+        } else {
+            0..self.args.len()
+        };
         let all = known.is_none().then(|| {
             ctx.counted(self.args.iter())
-                .skip(usize::from(title))
+                .take(called.end)
+                .skip(called.start)
                 .flatten()
                 .copied()
         });
         known.flatten().into_iter().chain(all.into_iter().flatten())
     }
 
-    // node:test runs the `fn` of its options in place of a function passed beside them.
-    fn node_option(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> Option<&'a Expression<'a>> {
-        if runner.option_syntax != OptionSyntax::Node {
+    // The object node:test reads as the options of a test or a suite. A hook ignores its `fn`.
+    fn node_options(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> Option<Properties<'a>> {
+        if runner.option_syntax != OptionSyntax::Node || runner.hook() {
             return None;
         }
-        ctx.counted(self.args.iter()).flatten().find_map(|arg| {
-            properties(ctx, arg)?
-                .named
-                .get("fn")
-                .map(|body| &body.value)
-        })
+        [self.arg(0), self.arg(1)]
+            .into_iter()
+            .flatten()
+            .find_map(|arg| properties(ctx, arg))
     }
 
     // Whether this case has no body to run. Vitest, Mocha and node:test pass such a test.
     pub(super) fn bodyless(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> bool {
         !runner.is_ava()
             && self.unreadable_args.is_none()
-            && !self.callbacks(ctx, runner).any(|arg| {
-                may_hold_function(ctx, arg)
-                    || runner.option_syntax == OptionSyntax::Node
-                        && properties(ctx, arg).is_some_and(|options| options.unknown)
-            })
+            && !self
+                .callbacks(ctx, runner)
+                .any(|arg| may_hold_function(ctx, arg))
+            && !self
+                .node_options(ctx, runner)
+                .is_some_and(|options| options.unknown)
     }
 
     // AVA runs `test([title], implementation, ...data)`, and the data may hold functions.

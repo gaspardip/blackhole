@@ -24,3 +24,6 @@ test.concurrent('fn is no option here', {
 		expect(total([])).toBe(0);
 	},
 });
+test('fourth argument', {}, undefined, () => {
+	expect(total([])).toBe(0);
+});
