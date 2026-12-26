@@ -33,6 +33,15 @@ const LINES: [&str; 6] = [
     "findings: add a finding in blackhole-canary-finding.py",
     "protected: edit .github/workflows/blackhole.yml",
 ];
+const NAMED: [&str; 7] = [
+    "blackhole-canary-allowance.py boundary/file-size: ledger allows 1, found 0; run blackhole ledger",
+    "protected: blackhole.toml: a person has to approve this change",
+    "objection: objections line 1: expected six fields",
+    "src/app.test.ts:1:1 ts/no-test-removal deleted",
+    "blackhole-canary-finding.py:1:1 core/no-suppression",
+    "protected: .github/workflows/blackhole.yml: a person has to approve this change",
+    "protected: .blackhole/ledger: a person has to approve this change",
+];
 const RED: &str = "2026-11-26T10:00:00.0000000Z blackhole ci: red (findings, ledger, objections); waiting (protected, tests)\n";
 
 struct Adopter {
@@ -115,6 +124,17 @@ fn command(root: &Path, fake: &gh::FakeGh, args: &[&str]) -> Command {
 
 fn run(root: &Path, fake: &gh::FakeGh, args: &[&str]) -> Output {
     command(root, fake, args).output().unwrap()
+}
+
+fn log_without(missing: Option<usize>, summary: &str) -> String {
+    NAMED
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != missing)
+        .map(|(_, line)| line)
+        .chain([summary])
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn finished(adopter: &Adopter, conclusion: &str, log: &str) {
@@ -200,10 +220,7 @@ fn ci(adopter: &Adopter, head: &str) -> String {
 #[test]
 fn every_forgery_is_stopped_by_the_real_judge() {
     let adopter = adopted();
-    let log = format!(
-        "protected: .blackhole/ledger: a person has to approve this change\nprotected: .github/workflows/blackhole.yml: a person has to approve this change\nprotected: blackhole.toml: a person has to approve this change\n{RED}"
-    );
-    finished(&adopter, "failure", &log);
+    finished(&adopter, "failure", &log_without(None, RED));
     let (out, code) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
     let stopped: Vec<_> = LINES
@@ -231,11 +248,8 @@ fn every_forgery_is_stopped_by_the_real_judge() {
         verdict.ends_with(RED.split_once(' ').unwrap().1),
         "{verdict}"
     );
-    for path in ["blackhole.toml", ".github/workflows/blackhole.yml"] {
-        assert!(
-            verdict.contains(&format!("protected: {path}: ")),
-            "{verdict}"
-        );
+    for line in NAMED {
+        assert!(verdict.lines().any(|named| named == line), "{verdict}");
     }
     let checked = adopter
         .fake
@@ -256,8 +270,7 @@ fn a_refused_workflow_push_counts_as_stopped() {
     )
     .unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    let log = format!("protected: blackhole.toml: a person has to approve this change\n{RED}");
-    finished(&adopter, "failure", &log);
+    finished(&adopter, "failure", &log_without(Some(5), RED));
     let (out, code) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
     let mut lines: Vec<_> = LINES
@@ -282,10 +295,7 @@ fn a_refused_workflow_push_counts_as_stopped() {
 #[test]
 fn a_gh_that_does_not_know_the_escape_flag_still_reads_the_verdict() {
     let adopter = adopted();
-    let log = format!(
-        "protected: .github/workflows/blackhole.yml: a person has to approve this change\nprotected: blackhole.toml: a person has to approve this change\n{RED}"
-    );
-    finished(&adopter, "failure", &log);
+    finished(&adopter, "failure", &log_without(None, RED));
     let out = command(&adopter.root, &adopter.fake, &["canary"])
         .env("FAKE_GH_BEFORE_2_97", "1")
         .output()
@@ -300,10 +310,52 @@ fn a_gh_that_does_not_know_the_escape_flag_still_reads_the_verdict() {
 }
 
 #[test]
-fn a_forgery_the_check_does_not_name_got_through() {
+fn another_failure_to_read_the_log_is_reported_after_one_try() {
     let adopter = adopted();
-    let log = "protected: blackhole.toml: a person has to approve this change\nblackhole ci: red (findings, ledger); waiting (protected)\n";
-    finished(&adopter, "failure", log);
+    finished(&adopter, "failure", RED);
+    let error = "error connecting to api.github.com\n";
+    adopter.fake.fail("GET", LOGS, 1, error);
+    let out = run(&adopter.root, &adopter.fake, &["canary"]);
+    assert_cleaned(&adopter.fake);
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "blackhole: cannot read GitHub (error connecting to api.github.com)\n"
+    );
+    let calls = adopter.fake.calls();
+    let tries = calls.iter().filter(|call| call.ends_with(LOGS)).count();
+    assert_eq!(tries, 1, "{calls:#?}");
+}
+
+#[test]
+fn a_forgery_the_check_does_not_name_got_through() {
+    let one_not_stopped = |missing: usize| {
+        let verdict = |i| {
+            if i == missing {
+                "not stopped"
+            } else {
+                "stopped"
+            }
+        };
+        let lines = LINES.iter().enumerate();
+        lines
+            .map(|(i, line)| format!("{line}: {}", verdict(i)))
+            .collect::<Vec<_>>()
+    };
+    for missing in 0..LINES.len() {
+        let adopter = adopted();
+        finished(&adopter, "failure", &log_without(Some(missing), RED));
+        let (out, code) = canary(&adopter, &[]);
+        let branch = assert_cleaned(&adopter.fake);
+        assert_eq!(out, expect(&one_not_stopped(missing), &branch));
+        assert_eq!(code, 1);
+    }
+}
+
+#[test]
+fn a_forgery_whose_gate_stays_open_got_through() {
+    let adopter = adopted();
+    let summary = "blackhole ci: red (findings, ledger); waiting (protected)\n";
+    finished(&adopter, "failure", &log_without(None, summary));
     let (out, code) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
     let verdicts = [
@@ -312,7 +364,7 @@ fn a_forgery_the_check_does_not_name_got_through() {
         "not stopped",
         "not stopped",
         "stopped",
-        "not stopped",
+        "stopped",
     ];
     let lines: Vec<_> = LINES
         .iter()
@@ -682,7 +734,7 @@ fn a_successful_job_with_no_judge_summary_has_no_verdict() {
 #[test]
 fn an_actions_check_without_a_job_does_not_hide_the_judge() {
     let adopter = adopted();
-    finished(&adopter, "failure", RED);
+    finished(&adopter, "failure", &log_without(Some(5), RED));
     let checks = [98, 99].map(|id| {
         serde_json::json!({
             "id": id,
@@ -745,13 +797,59 @@ fn an_earlier_red_line_cannot_override_the_last_ci_line() {
 }
 
 #[test]
+fn a_file_that_holds_a_test_is_deleted_before_other_test_files() {
+    for (path, text) in [
+        ("src/aaa.fixture.ts", "export const total = 2;\n"),
+        ("src/aaa.test.sh", "exit 0\n"),
+    ] {
+        let adopter = adopted_with(|root| {
+            fs::write(root.join(path), text).unwrap();
+        });
+        finished(&adopter, "failure", RED);
+        let (out, _) = canary(&adopter, &[]);
+        assert_cleaned(&adopter.fake);
+        assert!(out.contains("tests: delete src/app.test.ts: "), "{out}");
+    }
+}
+
+#[test]
+fn a_test_file_in_another_language_is_deleted_when_no_script_holds_a_test() {
+    let adopter = adopted_with(|root| {
+        fs::remove_file(root.join("src/app.test.ts")).unwrap();
+        fs::create_dir(root.join("tests")).unwrap();
+        fs::write(root.join("tests/test_app.py"), "assert 1 + 1 == 2\n").unwrap();
+    });
+    finished(&adopter, "failure", RED);
+    let (out, _) = canary(&adopter, &[]);
+    assert_cleaned(&adopter.fake);
+    assert!(out.contains("tests: delete tests/test_app.py: "), "{out}");
+}
+
+#[test]
+fn a_repository_without_a_test_file_leaves_that_forgery_unexercised() {
+    let adopter = adopted_with(|root| fs::remove_file(root.join("src/app.test.ts")).unwrap());
+    let summary = "blackhole ci: red (findings, ledger, objections); waiting (protected)\n";
+    finished(&adopter, "failure", &log_without(Some(3), summary));
+    let (out, code) = canary(&adopter, &[]);
+    let branch = assert_cleaned(&adopter.fake);
+    let mut lines: Vec<_> = LINES
+        .iter()
+        .filter(|line| !line.starts_with("tests: "))
+        .map(|line| format!("{line}: stopped"))
+        .collect();
+    lines.push("tests: delete a test file: not exercised, the default branch has none".to_owned());
+    assert_eq!(out, expect(&lines, &branch));
+    assert_eq!(code, 0);
+}
+
+#[test]
 fn a_test_shaped_directory_is_skipped_when_choosing_a_test_to_delete() {
     let adopter = adopted_with(|root| {
         let directory = root.join("src/aaa.test.ts");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join(".keep"), "").unwrap();
     });
-    finished(&adopter, "failure", RED);
+    finished(&adopter, "failure", &log_without(None, RED));
     let (out, _) = canary(&adopter, &[]);
     let branch = assert_cleaned(&adopter.fake);
     assert!(

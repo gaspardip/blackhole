@@ -25,6 +25,23 @@ fn finding(path: &str, note: String) -> Finding {
     }
 }
 
+pub(crate) fn holds_a_case(path: &str, bytes: &[u8]) -> io::Result<bool> {
+    let Some(kind) = engine::source_type(path) else {
+        return Ok(false);
+    };
+    engine::parser_thread(|| {
+        engine::test_counts(path, bytes, kind, |ts| {
+            super::no_assertionless_tests::inventory(ts).counts().0 > 0
+        })
+        .0
+    })?
+    .map_err(|_| panicked(path))
+}
+
+fn panicked(path: &str) -> io::Error {
+    io::Error::other(format!("Parser panicked while counting tests in {path:?}"))
+}
+
 fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
     for old in ctx
         .base
@@ -86,9 +103,7 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
                 .map(|bytes| engine::test_counts(old, bytes, kind, count).0);
             (base.map(|base| (base, head)), diagnostics)
         })?
-        .map_err(|_| {
-            io::Error::other(format!("Parser panicked while counting tests in {new:?}"))
-        })?;
+        .map_err(|_| panicked(new))?;
         if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
             let mut notes = compare(base_counts, head_counts);
             let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;

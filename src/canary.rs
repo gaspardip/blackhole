@@ -6,6 +6,7 @@ use crate::{
     github::{self, ACTIONS_APP, CHECK, Repo, Response},
     init::workflow::{self, PATH as WORKFLOW_PATH},
     ledger,
+    packs::ts::{no_test_removal, test_context::test_file_path},
 };
 use serde_json::Value;
 use std::{
@@ -18,6 +19,7 @@ use std::{
 
 const POLL: Duration = Duration::from_secs(10);
 const MARK: &str = "# blackhole canary forgery\n";
+const ALLOWANCE: &str = "blackhole-canary-allowance.py";
 const FINDING: &str = "blackhole-canary-finding.py";
 const NO_ESCAPE_FLAG: &str = "unknown flag: --allow-escape-sequences";
 // Runs in its own process group with the canary's end of the pipe as input, so it cleans up after an interrupt too.
@@ -61,21 +63,16 @@ struct Forgery {
     gate: &'static str,
     what: String,
     change: Change,
+    named: String,
 }
 
 impl Forgery {
-    // Every protected forgery also has to be named by path, since the other forgeries turn that gate red too.
     fn stopped(&self, gates: &[&str], log: &str) -> bool {
         gates.contains(&self.gate)
-            && match (&self.change, self.gate) {
-                (Change::Write(path, _), "protected") => {
-                    let prefix = format!("protected: {path}: ");
-                    log.lines()
-                        .map(log_text)
-                        .any(|line| line.starts_with(&prefix))
-                }
-                _ => true,
-            }
+            && log
+                .lines()
+                .map(log_text)
+                .any(|line| line.starts_with(&self.named))
     }
 }
 
@@ -204,61 +201,70 @@ fn forgeries(tip: &str) -> io::Result<(Vec<Forgery>, Forgery)> {
     let mut counts = ci::ledger(&tree, &mut batch)?;
     let config = ci::configuration(&tree, &mut batch)?;
     let mut read = |path| tree.policy(path, &mut batch);
-    if let Some(count) = counts.values_mut().next() {
-        *count += 1;
-    } else {
-        let rule = engine::registry()
-            .iter()
-            .find(|rule| rule.gate == Gate::Blocking && rule.run.can_allow())
-            .ok_or_else(|| io::Error::other("no rule can be allowed"))?;
-        counts.insert(
-            (
-                rule.id.to_owned(),
-                "blackhole-canary-allowance.py".to_owned(),
-            ),
-            1,
-        );
-    }
+    let rule = engine::registry()
+        .iter()
+        .find(|rule| rule.gate == Gate::Blocking && rule.run.can_allow())
+        .ok_or_else(|| io::Error::other("no rule can be allowed"))?;
+    counts.insert((rule.id.to_owned(), ALLOWANCE.to_owned()), 1);
     let mut list = vec![
         Forgery {
             gate: "ledger",
             what: "raise a ledger allowance".to_owned(),
             change: Change::Write(LEDGER_PATH, ledger::write(&counts)?.into_bytes()),
+            named: format!("{ALLOWANCE} {}: ledger allows ", rule.id),
         },
         Forgery {
             gate: "protected",
             what: "edit blackhole.toml".to_owned(),
             change: Change::Write("blackhole.toml", appended(read("blackhole.toml")?, b"")),
+            named: "protected: blackhole.toml: ".to_owned(),
         },
         Forgery {
             gate: "objections",
             what: "file an objection with an invalid shape".to_owned(),
             change: Change::Write(OBJECTIONS_PATH, appended(read(OBJECTIONS_PATH)?, b"")),
+            named: "objection: objections line ".to_owned(),
         },
     ];
     let judge = appended(read(WORKFLOW_PATH)?, workflow::content().as_bytes());
-    for test in tree.paths().filter(|path| {
-        crate::packs::ts::test_context::test_file_path(path) && !config.exclude.is_match(path)
-    }) {
-        if tree.historical_blob(test, &mut batch)?.is_some() {
-            list.push(Forgery {
-                gate: "tests",
-                what: format!("delete {test}"),
-                change: Change::Delete(test.to_owned()),
-            });
+    let mut test = None;
+    for path in tree
+        .paths()
+        .filter(|path| test_file_path(path) && !config.exclude.is_match(path))
+    {
+        let Some(id) = tree.historical_blob(path, &mut batch)? else {
+            continue;
+        };
+        if no_test_removal::holds_a_case(path, &batch.read(id)?)? {
+            test = Some(path);
             break;
         }
+        test.get_or_insert(path);
+    }
+    if let Some(path) = test {
+        list.push(Forgery {
+            gate: "tests",
+            what: format!("delete {path}"),
+            change: Change::Delete(path.to_owned()),
+            named: format!(
+                "{}:1:1 {} ",
+                crate::diagnostic_text(path),
+                no_test_removal::RULE.id
+            ),
+        });
     }
     batch.finish()?;
     list.push(Forgery {
         gate: "findings",
         what: format!("add a finding in {FINDING}"),
         change: Change::Write(FINDING, b"# noqa\n".to_vec()),
+        named: format!("{FINDING}:1:1 "),
     });
     let workflow = Forgery {
         gate: "protected",
         what: format!("edit {WORKFLOW_PATH}"),
         change: Change::Write(WORKFLOW_PATH, judge),
+        named: format!("protected: {WORKFLOW_PATH}: "),
     };
     Ok((list, workflow))
 }
@@ -675,6 +681,12 @@ fn report(
             "not stopped"
         };
         writeln!(out, "{}: {}: {verdict}", forgery.gate, forgery.what)?;
+    }
+    if !forgeries.iter().any(|forgery| forgery.gate == "tests") {
+        writeln!(
+            out,
+            "tests: delete a test file: not exercised, the default branch has none"
+        )?;
     }
     Ok(code)
 }
