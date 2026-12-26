@@ -67,6 +67,29 @@ fn constant_arg<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bo
 fn same_args<'a>(ctx: &TsCtx<'a>, call: &super::values::Invocation<'a>) -> bool {
     matches!(call.written(), [Some(a), Some(b), ..] if same(ctx, a, b))
 }
+// Each can pass on a constant whatever the code under test did; any other may be reading what it did.
+const VALUE_MATCHERS: &str = "toAppearAfter toAppearBefore toBe toBeAfter toBeAfterOrEqualTo \
+    toBeArray toBeArrayOfSize toBeBefore toBeBeforeOrEqualTo toBeBetween toBeBigInt toBeBoolean \
+    toBeCloseTo toBeDate toBeDateString toBeDefined toBeEmpty toBeEmptyObject toBeEven \
+    toBeExtensible toBeFalse toBeFalsy toBeFinite toBeFrozen toBeFunction toBeGreaterThan \
+    toBeGreaterThanOrEqual toBeHexadecimal toBeInTheDOM toBeInTheDocument toBeInteger \
+    toBeLessThan toBeLessThanOrEqual toBeNaN toBeNegative toBeNegativeInfinity toBeNil toBeNull \
+    toBeNullable toBeNullish toBeNumber toBeObject toBeOdd toBeOnTheScreen toBePositive \
+    toBePositiveInfinity toBeSealed toBeString toBeSymbol toBeTrue toBeTruthy toBeTypeOf \
+    toBeUndefined toBeValidDate toBeVisible toBeWithin toContain toContainAllEntries \
+    toContainAllKeys toContainAllValues toContainAnyEntries toContainAnyValues toContainElement \
+    toContainEntry toContainEqual toContainKey toContainValue toContainValues toEndWith toEqual \
+    toEqualCaseInsensitive toEqualIgnoringWhitespace toHaveBeenCalledAfter \
+    toHaveBeenCalledBefore toHaveBeenCalledExactlyOnceWith toHaveBeenCalledOnce toHaveLength \
+    toHaveProperty toHaveSize toInclude toIncludeAllMembers toIncludeAllPartialMembers \
+    toIncludeAnyMembers toIncludeMultiple toIncludeRepeated toIncludeSameMembers \
+    toIncludeSamePartialMembers toMatch toMatchFileSnapshot toMatchInlineSnapshot toMatchObject \
+    toMatchSnapshot toPartiallyContain toSatisfyAny toStartWith toStrictEqual toThrow \
+    toThrowError toThrowWithMessage a above an approximately below by closeTo contain contains \
+    containSubset eq eql eqls equal equals fail greaterThan greaterThanOrEqual gt gte \
+    haveOwnProperty haveOwnPropertyDescriptor include includes key keys least length lengthOf \
+    lessThan lessThanOrEqual lt lte match matches matchSnapshot members most nothing ownProperty \
+    ownPropertyDescriptor pass property respondsTo respondTo string withContext within withTest";
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
@@ -80,9 +103,12 @@ fn tautology<'a>(
     if parts.first() == Some(&"assert") {
         return same_args(ctx, call);
     }
-    let Some((object, _)) = receiver(ctx, call.callee) else {
+    let Some((object, matcher)) = receiver(ctx, call.callee) else {
         return false;
     };
+    if !VALUE_MATCHERS.split(' ').any(|name| name == matcher) {
+        return false;
+    }
     let mut object = resolve(ctx, object);
     while let Some(m) = object.get_member_expr() {
         ctx.record_work(1);
