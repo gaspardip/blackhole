@@ -31,6 +31,7 @@ test('says something about a constant', () => {
   expect(1).toBeHexadecimal(1);
   expect(1).toBeInTheDOM(1);
   expect(1).toBeInTheDocument(1);
+  expect(1).toBeInstanceOf(1);
   expect(1).toBeInteger(1);
   expect(1).toBeLessThan(1);
   expect(1).toBeLessThanOrEqual(1);
@@ -45,6 +46,7 @@ test('says something about a constant', () => {
   expect(1).toBeObject(1);
   expect(1).toBeOdd(1);
   expect(1).toBeOnTheScreen(1);
+  expect(1).toBeOneOf(1);
   expect(1).toBePositive(1);
   expect(1).toBePositiveInfinity(1);
   expect(1).toBeSealed(1);
@@ -106,6 +108,8 @@ test('says something about a constant', () => {
   expect(1).to.approximately(1);
   expect(1).to.below(1);
   expect(1).to.by(1);
+  expect(1).to.calledAfter(1);
+  expect(1).to.calledBefore(1);
   expect(1).to.closeTo(1);
   expect(1).to.contain(1);
   expect(1).to.contains(1);
@@ -124,6 +128,8 @@ test('says something about a constant', () => {
   expect(1).to.haveOwnPropertyDescriptor(1);
   expect(1).to.include(1);
   expect(1).to.includes(1);
+  expect(1).to.instanceOf(1);
+  expect(1).to.instanceof(1);
   expect(1).to.key(1);
   expect(1).to.keys(1);
   expect(1).to.least(1);
@@ -139,6 +145,7 @@ test('says something about a constant', () => {
   expect(1).to.members(1);
   expect(1).to.most(1);
   expect(1).nothing(1);
+  expect(1).to.oneOf(1);
   expect(1).to.ownProperty(1);
   expect(1).to.ownPropertyDescriptor(1);
   expect(1).pass(1);

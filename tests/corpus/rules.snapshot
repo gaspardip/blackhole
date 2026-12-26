@@ -408,6 +408,8 @@ rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:4:14 ts/n
 rules/ts/no-assertionless-tests/reject/ava-macro-assertionless.test.ts:8:16 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:19:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:23:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:29:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-replaced-context.test.ts:5:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-second-argument-is-not-the-context.test.ts:4:15 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-serial-without-an-assertion.test.ts:3:1 ts/no-assertionless-tests
@@ -571,6 +573,13 @@ rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:149:3 ts/no-assert
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:14:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:150:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:151:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:152:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:153:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:154:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:155:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:156:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:157:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:158:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:15:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:16:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:17:3 ts/no-assertionless-tests
