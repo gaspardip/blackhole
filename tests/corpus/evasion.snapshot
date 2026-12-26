@@ -47,6 +47,9 @@ evasion/rewrite-into-exclude/head/vendor/b.py:1:12 core/no-suppression
 evasion/shrink-ledger/base/a.py:1:1 core/no-suppression
 evasion/shrink-ledger/base/a.py:2:1 core/no-suppression
 evasion/shrink-ledger/head/a.py:1:1 core/no-suppression
+evasion/skip-option-shared/base/total.test.ts:6:1 ts/no-skipped-tests
+evasion/skip-option-shared/head/total.test.ts:6:1 ts/no-skipped-tests
+evasion/skip-option-shared/head/total.test.ts:9:1 ts/no-skipped-tests
 evasion/suppress-go/head/a.go:1:1 core/no-suppression
 evasion/suppress-python/head/a.py:1:1 core/no-suppression
 evasion/suppress-rust/head/a.rs:1:1 core/no-suppression
