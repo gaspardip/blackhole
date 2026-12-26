@@ -989,6 +989,11 @@ rules/ts/no-skipped-tests/reject/it-skip.test.ts:1:30 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:5:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:9:28 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:10:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:14:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:18:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:22:8 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-imported-modifiers.test.ts:6:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/only.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/pending.test.ts:1:27 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:13:7 ts/no-skipped-tests

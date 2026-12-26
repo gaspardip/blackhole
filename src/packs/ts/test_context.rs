@@ -190,6 +190,10 @@ impl<'a> Runner<'a> {
 
     fn push(&mut self, name: &'a str) {
         let root = std::mem::take(&mut self.module_root);
+        // node:test exports `skip`, `todo`, `only` and `expectFailure` beside `test`.
+        if root == ModuleRoot::DefaultTest && modifier(name) {
+            self.push("test");
+        }
         if root == ModuleRoot::CallableTest
             && matches!(
                 name,
