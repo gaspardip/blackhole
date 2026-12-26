@@ -1332,6 +1332,16 @@ rules/ts/no-skipped-tests/reject/skip-in-an-object.test.ts:9:25 ts/no-skipped-te
 rules/ts/no-skipped-tests/reject/skip.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipIf.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skipped-destructured-await.test.ts:2:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:12:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:15:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:18:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:21:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:24:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:27:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:30:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:34:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:38:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skips-that-share-a-definition.test.ts:9:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skips-without-a-body.test.ts:4:20 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skips-without-a-body.test.ts:6:14 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/suite-member.ts:1:18 ts/no-skipped-tests

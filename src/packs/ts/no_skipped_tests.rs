@@ -147,7 +147,9 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         } else {
             None
         };
-        locations.extend(position);
+        // An alias, a name or options several skips share are defined outside each of their calls.
+        let span = c.span.start as usize..c.span.end as usize;
+        locations.extend(position.map(|at| if span.contains(&at) { at } else { span.start }));
     }
     for at in locations {
         findings.report(at, None);
