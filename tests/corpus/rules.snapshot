@@ -987,8 +987,14 @@ rules/ts/no-skipped-tests/reject/fit.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/fixme.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/it-skip.test.ts:1:30 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:5:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-test-expect-failure.test.ts:9:28 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/only.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/pending.test.ts:1:27 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:13:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:18:14 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:5:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/playwright-fail.spec.ts:8:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/restore-through-alias-of-skip.test.ts:5:19 ts/no-skipped-tests cannot read how `saved` is used here; call it by name
 rules/ts/no-skipped-tests/reject/review-named-import.test.ts:1:39 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/review-overlap-body-wrapped.test.ts:1:20 ts/no-skipped-tests
@@ -1009,9 +1015,14 @@ rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-29.fixture.tsx:
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-31.fixture.tsx:1:75 ts/no-skipped-tests cannot read how `context` is used here; call it by name
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-35.fixture.tsx:1:63 ts/no-skipped-tests cannot read how `context` is used here; call it by name
 rules/ts/no-skipped-tests/reject/upstream-accept-unbound-context-40.fixture.tsx:1:72 ts/no-skipped-tests cannot read how `context` is used here; call it by name
+rules/ts/no-skipped-tests/reject/vitest-options.test.ts:14:27 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-options.test.ts:4:26 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/vitest-options.test.ts:8:27 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/wrapped-focused.test.ts:1:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/xcontext.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/xdescribe.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/xit.ts:1:1 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/xspecify.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/xtest.ts:1:1 ts/no-skipped-tests
 rules/ts/no-test-aware-code/reject/bracket.ts:1:5 ts/no-test-aware-code
 rules/ts/no-test-aware-code/reject/compare-import-meta-env-mode.ts:1:5 ts/no-test-aware-code

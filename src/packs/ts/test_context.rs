@@ -101,7 +101,16 @@ pub(super) fn suite(name: &str) -> bool {
 fn modifier(name: &str) -> bool {
     matches!(
         name,
-        "skip" | "only" | "todo" | "skipIf" | "runIf" | "fixme" | "fails" | "failing"
+        "skip"
+            | "only"
+            | "todo"
+            | "skipIf"
+            | "runIf"
+            | "fixme"
+            | "fail"
+            | "fails"
+            | "failing"
+            | "expectFailure"
     )
 }
 
@@ -296,7 +305,7 @@ impl Runner<'_> {
     pub(super) fn legacy_skip(&self) -> bool {
         matches!(
             self.first().copied(),
-            Some("xit" | "xtest" | "xdescribe" | "fit" | "fdescribe")
+            Some("xit" | "xtest" | "xspecify" | "xdescribe" | "xcontext" | "fit" | "fdescribe")
         )
     }
 
