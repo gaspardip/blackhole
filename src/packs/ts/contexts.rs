@@ -1,0 +1,285 @@
+use super::local_alias::is_exported;
+use super::test_context::{Runner, callback_kind, named_symbol, parameters, runner};
+use super::values::{
+    Invocation, Origin, call_expr, enclosing_functions, invoked, is_written, key, outer,
+    parameter_index, receiver, resolve, site, symbol, type_reference,
+};
+use crate::engine::TsCtx;
+use oxc::{
+    ast::{
+        AstKind,
+        ast::{BindingPattern, FormalParameter},
+    },
+    span::GetSpan,
+    syntax::symbol::SymbolId,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+};
+
+// What a runner hands a test, as the import path that names the same thing.
+type Held = &'static [&'static str];
+pub(super) const AVA: Held = &["ava"];
+pub(super) const VITEST: Held = &["vitest"];
+pub(super) const NODE: Held = &["node:test"];
+const ASSERTING: [(Held, &str, Held); 2] = [
+    (VITEST, "expect", &["vitest", "expect"]),
+    (NODE, "assert", &["node:test", "assert"]),
+];
+
+type Receivers<'a> = HashMap<SymbolId, Vec<&'a BindingPattern<'a>>>;
+type LocalCalls<'a> = HashMap<SymbolId, Option<Vec<Rc<Invocation<'a>>>>>;
+
+pub(crate) struct Contexts {
+    held: HashSet<(SymbolId, Held)>,
+    left_to_importers: HashSet<SymbolId>,
+}
+
+impl Contexts {
+    pub(super) fn holds(&self, symbol: SymbolId, held: Held) -> bool {
+        self.held.contains(&(symbol, held))
+    }
+
+    // `t.assert.equal(...)` and `({expect}) => expect(...).toBe(...)`, read as the imported ones.
+    pub(super) fn asserting<'a>(
+        &self,
+        ctx: &TsCtx<'a>,
+        call: &Invocation<'a>,
+    ) -> Option<Runner<'a>> {
+        let mut keys = Vec::new();
+        let mut seen = HashSet::new();
+        let mut expr = call.callee;
+        let owner = loop {
+            expr = resolve(ctx, expr);
+            if !seen.insert(expr.span()) {
+                return None;
+            }
+            if let Some((object, key)) = receiver(ctx, expr) {
+                keys.push(key);
+                expr = object;
+            } else if let Some(inner) = call_expr(expr) {
+                expr = invoked(ctx, inner).callee;
+            } else {
+                break symbol(ctx, expr.get_identifier_reference()?)?;
+            }
+        };
+        if is_written(ctx, owner) {
+            return None;
+        }
+        keys.reverse();
+        ASSERTING.into_iter().find_map(|(context, name, member)| {
+            let rest = if self.holds(owner, member) {
+                &keys[..]
+            } else if self.holds(owner, context) {
+                keys.strip_prefix(&[name])?
+            } else {
+                return None;
+            };
+            Runner::from_path(ctx, Origin::Module, &[member, rest].concat())
+        })
+    }
+
+    pub(super) fn hands_one_to_importers<'a>(
+        &self,
+        ctx: &TsCtx<'a>,
+        call: &Invocation<'a>,
+    ) -> bool {
+        named_symbol(ctx, call.callee)
+            .is_some_and(|callee| self.left_to_importers.contains(&callee))
+            && ctx
+                .counted(call.args.iter())
+                .flatten()
+                .any(|arg| named_symbol(ctx, arg).is_some_and(|value| self.holds(value, AVA)))
+    }
+}
+
+pub(super) fn contexts<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx Contexts {
+    ctx.resolution.contexts.get_or_init(|| {
+        let mut tests = Vec::new();
+        let mut handed = Receivers::new();
+        let mut called = Vec::new();
+        for node in ctx.nodes() {
+            let Some(site) = site(ctx, node.kind()) else {
+                continue;
+            };
+            let runner = runner(ctx, &site.call);
+            if !runner.is_empty() {
+                if let Some((index, held)) = runner.context() {
+                    for arg in site.call.callbacks(ctx, runner) {
+                        // Mocha passes nothing to a callback whose only parameter has a default.
+                        if let Some(parameter) =
+                            callback_kind(ctx, arg).and_then(|callback| parameter(callback, index))
+                            && parameter.initializer.is_none()
+                        {
+                            tests.extend(received(ctx, &parameter.pattern, held));
+                        }
+                    }
+                }
+            } else if let Some(helper) = callback_kind(ctx, site.call.callee) {
+                for (index, arg) in ctx.counted(site.call.args.iter()).enumerate() {
+                    if let Some(value) = arg.and_then(|arg| named_symbol(ctx, arg))
+                        && let Some(receiver) = parameter(helper, index)
+                    {
+                        handed.entry(value).or_default().push(&receiver.pattern);
+                    }
+                }
+            } else if let Some((owner, name)) = receiver(ctx, site.call.callee)
+                && let Some(context) = named_symbol(ctx, owner)
+                // `t.test`, `t.beforeEach`: a node:test context registers the way its module does.
+                && let Some(runner) = Runner::from_path(ctx, Origin::Module, &[NODE[0], name])
+                && let Some((index, _)) = runner.context()
+            {
+                handed.entry(context).or_default().extend(
+                    site.call
+                        .callbacks(ctx, runner)
+                        .filter_map(|arg| parameter(callback_kind(ctx, arg)?, index))
+                        .map(|parameter| &parameter.pattern),
+                );
+            } else if let Some(callee) = named_symbol(ctx, site.call.callee) {
+                called.push(callee);
+            }
+        }
+        Contexts {
+            held: flood(ctx, tests, |(symbol, held)| {
+                ctx.counted(handed.get(&symbol).into_iter().flatten())
+                    .flat_map(|receiver| received(ctx, receiver, held))
+                    .collect()
+            }),
+            left_to_importers: left_to_importers(ctx, called),
+        }
+    })
+}
+
+fn parameter(function: AstKind<'_>, index: usize) -> Option<&FormalParameter<'_>> {
+    parameters(function)?.items.get(index)
+}
+
+fn bound(pattern: &BindingPattern<'_>) -> Option<SymbolId> {
+    pattern.get_binding_identifier()?.symbol_id.get()
+}
+
+fn received<'a>(
+    ctx: &TsCtx<'a>,
+    pattern: &'a BindingPattern<'a>,
+    held: Held,
+) -> Vec<(SymbolId, Held)> {
+    let BindingPattern::ObjectPattern(object) = pattern else {
+        return Vec::from_iter(bound(pattern).map(|symbol| (symbol, held)));
+    };
+    ctx.counted(object.properties.iter())
+        .filter_map(|property| {
+            let name = key(ctx, &property.key)?;
+            let (_, _, member) = ASSERTING
+                .into_iter()
+                .find(|&(context, member, _)| context == held && member == name)?;
+            Some((bound(&property.value)?, member))
+        })
+        .collect()
+}
+
+fn flood<T: Copy + Eq + Hash>(
+    ctx: &TsCtx<'_>,
+    mut pending: Vec<T>,
+    next: impl Fn(T) -> Vec<T>,
+) -> HashSet<T> {
+    let mut reached = HashSet::new();
+    while let Some(value) = pending.pop() {
+        ctx.record_work(1);
+        if reached.insert(value) {
+            pending.extend(next(value));
+        }
+    }
+    reached
+}
+
+fn left_to_importers(ctx: &TsCtx<'_>, called: Vec<SymbolId>) -> HashSet<SymbolId> {
+    let mut pending = called;
+    let mut seen = HashSet::new();
+    let mut supplied_here = Vec::new();
+    let mut forwards = HashMap::<_, Vec<_>>::new();
+    let mut calls = LocalCalls::new();
+    while let Some(parameter) = pending.pop() {
+        if !seen.insert(parameter) {
+            continue;
+        }
+        let Some(sources) = parameters_forwarded_into(ctx, parameter, &mut calls) else {
+            supplied_here.push(parameter);
+            continue;
+        };
+        for source in sources {
+            forwards.entry(source).or_default().push(parameter);
+            pending.push(source);
+        }
+    }
+    let supplied_here = flood(ctx, supplied_here, |parameter| {
+        ctx.counted(forwards.get(&parameter).into_iter().flatten())
+            .copied()
+            .collect()
+    });
+    seen.retain(|parameter| !supplied_here.contains(parameter));
+    seen
+}
+
+fn parameters_forwarded_into<'a>(
+    ctx: &TsCtx<'a>,
+    parameter: SymbolId,
+    calls: &mut LocalCalls<'a>,
+) -> Option<Vec<SymbolId>> {
+    let AstKind::FormalParameter(declared) = ctx.semantic.symbol_declaration(parameter).kind()
+    else {
+        return None;
+    };
+    if declared.initializer.is_some() || is_written(ctx, parameter) {
+        return None;
+    }
+    let function = enclosing_functions(ctx, declared.node_id()).next()?;
+    let index = parameter_index(parameters(function.kind())?, parameter)?;
+    let named = match function.kind() {
+        AstKind::Function(function) => function.id.as_ref(),
+        _ => None,
+    };
+    let name = match (named, outer(ctx, function.id())?) {
+        (Some(name), _) => name,
+        (None, AstKind::VariableDeclarator(declarator)) => {
+            declarator.id.get_binding_identifier()?
+        }
+        (None, AstKind::ExportDefaultDeclaration(_)) => return Some(Vec::new()),
+        _ => return None,
+    }
+    .symbol_id
+    .get()?;
+    calls
+        .entry(name)
+        .or_insert_with(|| calls_of_a_module_export(ctx, name))
+        .as_ref()?
+        .iter()
+        .map(|call| named_symbol(ctx, call.arg(index)?))
+        .collect()
+}
+
+fn calls_of_a_module_export<'a>(
+    ctx: &TsCtx<'a>,
+    name: SymbolId,
+) -> Option<Vec<Rc<Invocation<'a>>>> {
+    let scoping = ctx.semantic.scoping();
+    if scoping.symbol_scope_id(name) != scoping.root_scope_id() || !is_exported(ctx, name) {
+        return None;
+    }
+    let mut calls = Vec::new();
+    for reference in ctx.counted(scoping.get_resolved_references(name)) {
+        let written = ctx.semantic.nodes().get_node(reference.node_id());
+        match outer(ctx, written.id())? {
+            _ if type_reference(reference) => {}
+            AstKind::ExportSpecifier(_) | AstKind::ExportDefaultDeclaration(_) => {}
+            user @ AstKind::CallExpression(call)
+                if call.callee.get_inner_expression().span() == written.span() =>
+            {
+                calls.push(site(ctx, user)?.call);
+            }
+            _ => return None,
+        }
+    }
+    Some(calls)
+}

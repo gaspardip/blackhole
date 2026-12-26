@@ -1,5 +1,8 @@
-use super::ava_contexts::ava_contexts;
-use super::test_context::{callback_body, callback_kind, context_parameter, named_symbol};
+use super::contexts::{AVA, contexts};
+use super::test_context::{
+    Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
+};
+use super::values::Invocation;
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{ast::ast::Expression, span::GetSpan, syntax::symbol::SymbolId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -83,7 +86,7 @@ fn tautology<'a>(
     };
     let expect = invoked(ctx, expect);
     matches!(
-        super::test_context::runner(ctx, &expect).short(),
+        assertion_runner(ctx, &expect).short(),
         Some(["expect"] | ["expect", "soft"])
     ) && expect.arg(0).is_some_and(|subject| {
         literal(ctx, binding_value(ctx, subject))
@@ -93,6 +96,13 @@ fn tautology<'a>(
                 .all(|arg| arg.is_some_and(|value| literal(ctx, binding_value(ctx, value))))
             || first.is_some_and(|arg| same(ctx, subject, arg))
     })
+}
+fn assertion_runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
+    let named = runner(ctx, call);
+    if !named.is_empty() {
+        return named;
+    }
+    contexts(ctx).asserting(ctx, call).unwrap_or_default()
 }
 type Finding = (usize, Option<&'static str>);
 const PRESUMED_TITLE: &str = "cannot read the first argument, so the function after it counts as the test; if the first is a macro, put a title before it";
@@ -127,7 +137,7 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
             index == 0 && r.is_ava() && r.test_not_hook()
         }),
         _ if AVA_ASSERTIONS.contains(&key) => {
-            named_symbol(ctx, owner).filter(|&id| ava_contexts(ctx).holds(id))
+            named_symbol(ctx, owner).filter(|&id| contexts(ctx).holds(id, AVA))
         }
         _ => None,
     }?;
@@ -218,12 +228,12 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             oxc::ast::AstKind::CallExpression(call) => super::values::call_position(ctx, call),
             _ => c.span.start as usize,
         };
-        let parts = super::test_context::runner(ctx, &inv);
+        let parts = assertion_runner(ctx, &inv);
         if parts.is_empty() {
             if let Some(body) = callback_kind(ctx, inv.callee).and_then(callback_body) {
                 helpers.insert(c.span.start, body);
             }
-            if ava_contexts(ctx).hands_one_to_importers(ctx, &inv) {
+            if contexts(ctx).hands_one_to_importers(ctx, &inv) {
                 unseen.insert(c.span.start);
             }
             record_assertion(

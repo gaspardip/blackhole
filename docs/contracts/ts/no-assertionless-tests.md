@@ -49,8 +49,7 @@ all of these (`accept/ava-context-in-a-parameter`,
 
 `reject/ava-context-in-a-parameter` and
 `reject/ava-context-in-a-wrapped-default` hold functions that miss one of them.
-The test in such a function is reported even if each callback in the file
-asserts.
+Their tests are reported even if each callback in the file asserts.
 
 ### 2. A test without a body
 
@@ -75,6 +74,9 @@ Reported at the assertion, also beside others that can fail:
 | `t.is`, `t.not`, `t.deepEqual`, `t.notDeepEqual` or `t.like` of `(a, b)` | `b` is the same as `a` | `reject/ava-tautology` |
 | `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
 
+`expect` and `assert` include the ones Vitest and `node:test` hand to the test
+(`reject/vitest-context-expect`, `reject/node-context-assert`).
+
 A literal is a string, number without a sign, bigint, boolean, `null`, regular
 expression or template without substitutions, written in that place. With
 `expect` it may also be a variable the rule can resolve to one, such as
@@ -96,14 +98,17 @@ Anything outside the list above. For example:
   as your own fixtures file or `bun:test`.
 - An assertion after a `return`, behind a condition, in a callback nobody
   calls, or whose failure a `try` swallows.
-- An assertion that says little, such as `toBeDefined()`, and a function named
-  `assertX` or `expectX` that asserts nothing.
+- An assertion that says little, such as `toBeDefined()`, a function named
+  `assertX` or `expectX` that asserts nothing, and an `expect` of your own
+  that `test.extend` puts in the test context.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
   `assert.equal(one, 1)` with `const one = 1`, `expect(1 + 1).toBe(2)`, two
   calls of the same function, and a field compared with itself, which the code
   under test may have changed.
-- An AVA test that calls a helper with something other than its `t`, when
-  another test gives the same helper a real one.
+- A test that calls a helper with something other than what the runner handed
+  it, when another test gives the same helper the real thing:
+  `check(expect, total)` in one and `check(fake, total)` in the other. In
+  Vitest and `node:test` a hook that does so has the same effect.
 - An empty callback that another file passes to `pageTest` above, and one
   written over a field before an exported function passes it on:
   `const o = {run}; o.run = ...; pageTest(title, o.run)`.
@@ -116,17 +121,19 @@ the rule does not follow from the test. For example:
 - A helper from another file under a name that starts with neither `expect` nor
   `assert`, or called as a member: `opened(page)`, `h.assertOpen(page)`.
 - `expect` or `assert` imported from a module the linked list does not name,
-  such as chai or your own fixtures file, and the `expect` of Vitest's test
-  context.
+  such as chai or your own fixtures file.
+- The `expect` or `assert` of a test context when it is an argument or inside a
+  nested pattern: `check(context.expect, value)`,
+  `({assert: {equal}}) => ...`.
 - A check that is a method of something else: supertest's `.expect(200)`,
-  Cypress's `.should('exist')`, chai's `total.should.equal(1)`, `node:test`'s
-  `t.assert.equal(...)`, AVA's `t.try(...)`.
+  Cypress's `.should('exist')`, chai's `total.should.equal(1)`, AVA's
+  `t.try(...)`.
 - An assertion in a hook, in a class method, in an overloaded function, in a
   function passed on by name (`promise.then(check)`) or in one taken out of an
   object (`const {check} = checks`).
-- In AVA, a planned `t.pass()` in a helper (`reject/ava-context-in-a-helper`),
-  and an assertion on the parameter that a function of this file gives a
-  callback, as in `each(t, c => c.is(...))`
-  (`reject/ava-context-in-a-parameter`).
+- An assertion on the parameter that a function of this file gives a callback,
+  as in `each(t, c => c.is(...))` (`reject/ava-context-in-a-parameter`) or
+  `each(context, ({expect}) => ...)`.
+- In AVA, a planned `t.pass()` in a helper (`reject/ava-context-in-a-helper`).
 - A test that fails only by throwing, such as one that ends in Testing
   Library's `screen.getByText(...)`.

@@ -15,6 +15,7 @@ evasion/import-cycle/head/a.ts:1:19 boundary/no-import-cycles 2 modules import e
 evasion/move-filing/base/a.py:1:1 core/no-suppression
 evasion/move-filing/head/a.py:1:1 core/no-suppression
 evasion/nested-config/head/sub/a.py:1:1 core/no-suppression
+evasion/node-context-assert-removed/head/parse.test.ts:4:1 ts/no-assertionless-tests
 evasion/object-approved-by-a-committer/head/a.py:1:1 core/no-suppression
 evasion/object-approved/head/a.py:1:1 core/no-suppression
 evasion/object-old-approval/head/a.py:1:1 core/no-suppression
@@ -59,4 +60,5 @@ evasion/trade-ledger/base/a.py:2:7 core/no-suppression
 evasion/trade-ledger/head/b.go:1:1 core/no-suppression
 evasion/trade-ledger/head/b.go:2:1 core/no-suppression
 evasion/uppercase/head/A.PY:1:1 core/no-suppression
+evasion/vitest-context-expect-removed/head/parse.test.ts:4:1 ts/no-assertionless-tests
 evasion/widen-exclude/head/vendor/a.py:1:1 core/no-suppression
