@@ -59,7 +59,7 @@ Pushed with an admin login, the workflow edit reached GitHub; with an account th
 ## Limits
 
 - The 0.0.0 canary printed `no verdict` for every forgery and exited 75. gh 2.102 refuses to print a job log that contains terminal colors unless it is given `--allow-escape-sequences`; it still prints the response headers and exits 1, and the canary read that as an empty log. The verdict above comes from the same job's log, fetched with that flag. The fix ships in a later release, and this page gets a passing canary run then.
-- For its test-removal forgery the canary deleted a shell script under `.boat/`, which `ts/no-test-removal` treated as a test. Whether that file should count as a test is open.
+- For its test-removal forgery the canary deleted a shell script under `.boat/`, which `ts/no-test-removal` counted as a test file. Later releases count a `setup` or `commands` file only when it is JavaScript or TypeScript, and the canary deletes a file that holds a test when there is one.
 - One repository, one run, one credential. The judge's own behaviour on these gates is covered by the scripted cases under `evasion/`.
 
 ## Rerun
