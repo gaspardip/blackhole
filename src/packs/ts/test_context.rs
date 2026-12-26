@@ -3,7 +3,7 @@ use super::values::{
     Invocation, Origin, Properties, binding_value, call_expr, declaration, initializer, invoked,
     origin_path, properties, resolve, resolves_to_global, symbol, unwrapped,
 };
-use crate::engine::TsCtx;
+use crate::engine::{TsCtx, source_type};
 use oxc::ast::{
     AstKind,
     ast::{
@@ -22,11 +22,10 @@ pub(super) fn test_file(ctx: &TsCtx<'_>) -> bool {
 pub(crate) fn test_file_path(path: &str) -> bool {
     let mut parts = path.rsplit(['/', '\\']);
     let file = parts.next().unwrap_or_default();
-    file.split('.').any(|part| {
-        matches!(
-            part,
-            "test" | "spec" | "fixture" | "mock" | "setup" | "commands"
-        )
+    file.split('.').any(|part| match part {
+        "test" | "spec" | "fixture" | "mock" => true,
+        "setup" | "commands" => source_type(path).is_some(),
+        _ => false,
     }) || parts.any(|part| {
         matches!(
             part,
