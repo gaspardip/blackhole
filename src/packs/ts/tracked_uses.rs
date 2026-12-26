@@ -97,7 +97,7 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     if let Expression::ThisExpression(t) = super::resolve(ctx, value)
         && super::super::test_context::enclosing_runners(ctx, t.node_id.get())
             .next()
-            .is_some_and(|r| r.test_or_suite())
+            .is_some_and(super::super::test_context::callback_owner)
     {
         return Some("ts/no-skipped-tests");
     }

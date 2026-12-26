@@ -124,7 +124,7 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
     if key != "plan" && !AVA_ASSERTIONS.contains(&key) {
         return None;
     }
-    let id = context_parameter(ctx, owner, |site| site.test() && site.runner.is_ava())?;
+    let id = context_parameter(ctx, owner, |r, index| index == 0 && r.is_ava() && r.case())?;
     Some((id, key))
 }
 

@@ -51,8 +51,8 @@ fn page_fixture(ctx: &TsCtx<'_>, value: &Expression<'_>) -> bool {
     else {
         return false;
     };
-    let Some(param) = super::test_context::callback_parameter(ctx, symbol, |site| {
-        site.runner.is_playwright() && (site.test() || site.runner.hook().is_some())
+    let Some(param) = super::test_context::callback_parameter(ctx, symbol, |runner, _| {
+        runner.is_playwright() && runner.test_or_hook()
     }) else {
         return false;
     };

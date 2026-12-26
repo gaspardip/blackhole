@@ -1,6 +1,18 @@
-use super::test_context::{Runner, TestOption, enclosing_runners, test_file};
+use super::test_context::{
+    Runner, TestOption, callback_parameter, callback_sites, context_parameter, enclosing_runners,
+};
+use super::values::{
+    declaration, destructured, enclosing_functions, member_span, receiver, resolve, symbol,
+};
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
-use oxc::{ast::ast::Expression, span::GetSpan};
+use oxc::{
+    ast::{
+        AstKind,
+        ast::{BindingPattern, Expression},
+    },
+    span::GetSpan,
+    syntax::node::NodeId,
+};
 use std::collections::BTreeSet;
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-skipped-tests",
@@ -10,36 +22,47 @@ pub(crate) const RULE: Rule = Rule {
     fix: "Make the test pass or delete it with the behaviour it covered. A skipped test proves nothing.",
     run: Run::Ts(check),
 };
-fn body_skip<'a>(ctx: &TsCtx<'a>, e: &'a Expression<'a>) -> Option<usize> {
-    if let Some(member) = e.get_member_expr()
-        && matches!(
-            member.object().get_inner_expression(),
-            Expression::ThisExpression(_)
-        )
-        && let Some((span, name)) = member.static_property_info()
-        && name == "skip"
-    {
-        return Some(span.start as usize);
-    }
-    super::values::resolves_to_global(ctx, e, "pending").then_some(e.span().start as usize)
+fn name_at<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
+    callee
+        .get_member_expr()
+        .map_or_else(|| callee.span(), |m| member_span(ctx, m))
+        .start as usize
 }
 
-fn node_context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<usize> {
-    use super::values::{member_span, receiver};
-    let (owner, "skip" | "todo") = receiver(ctx, callee)? else {
+// Mocha's `this.skip()` and Jasmine's `pending()`. An object inside the test has a `this` of its own.
+fn body_skip<'a>(ctx: &TsCtx<'a>, id: NodeId, callee: &'a Expression<'a>) -> bool {
+    if super::values::resolves_to_global(ctx, callee, "pending") {
+        return enclosing_runners(ctx, id).any(|r| r.test_or_hook());
+    }
+    let Some((owner, "skip")) = receiver(ctx, callee) else {
+        return false;
+    };
+    let Expression::ThisExpression(this) = resolve(ctx, owner) else {
+        return false;
+    };
+    enclosing_functions(ctx, this.node_id.get())
+        .find(|f| matches!(f.kind(), AstKind::Function(_)))
+        .is_some_and(|f| callback_sites(ctx, f.id()).any(|site| site.runner.test_or_hook()))
+}
+
+// `t.skip()`, or `skip()` where the callback destructures its context.
+fn context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<()> {
+    if let Some((owner, name)) = receiver(ctx, callee) {
+        return context_parameter(ctx, owner, |r, index| r.context_skips(index, name)).map(drop);
+    }
+    let id = resolve(ctx, callee).get_identifier_reference()?;
+    let AstKind::FormalParameter(parameter) = declaration(ctx, id)? else {
         return None;
     };
-    super::test_context::context_parameter(ctx, owner, |site| site.test() && site.runner.is_node())
-        .is_some()
-        .then(|| {
-            callee
-                .get_member_expr()
-                .map_or_else(|| callee.span(), |m| member_span(ctx, m))
-                .start as usize
-        })
+    let BindingPattern::ObjectPattern(pattern) = &parameter.pattern else {
+        return None;
+    };
+    let symbol = symbol(ctx, id)?;
+    let name = destructured(ctx, pattern, |b| b.symbol_id.get() == Some(symbol))?;
+    callback_parameter(ctx, symbol, |r, index| r.context_skips(index, name)).map(drop)
 }
 fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
-    match super::values::resolve(ctx, value) {
+    match resolve(ctx, value) {
         Expression::BooleanLiteral(v) => Some(v.value),
         Expression::StringLiteral(v) => Some(!v.value.is_empty()),
         Expression::TemplateLiteral(v) if v.expressions.is_empty() => {
@@ -94,7 +117,6 @@ pub(super) fn skip_option<'a>(
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     super::values::tracked_uses::report(ctx, RULE.id, findings);
     let mut locations = BTreeSet::new();
-    let is_test_file = test_file(ctx);
     for (id, n) in ctx.nodes_with_ids() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
             continue;
@@ -120,13 +142,8 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                 })
         {
             Some(call.callee.span().start as usize)
-        } else if let Some(at) = node_context_skip(ctx, call.callee) {
-            Some(at)
-        } else if is_test_file
-            && let Some(at) = body_skip(ctx, call.callee)
-            && enclosing_runners(ctx, id).any(|r| r.test())
-        {
-            Some(at)
+        } else if context_skip(ctx, call.callee).is_some() || body_skip(ctx, id, call.callee) {
+            Some(name_at(ctx, call.callee))
         } else {
             None
         };
