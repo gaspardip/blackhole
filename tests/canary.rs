@@ -280,6 +280,26 @@ fn a_refused_workflow_push_counts_as_stopped() {
 }
 
 #[test]
+fn a_gh_that_does_not_know_the_escape_flag_still_reads_the_verdict() {
+    let adopter = adopted();
+    let log = format!(
+        "protected: .github/workflows/blackhole.yml: a person has to approve this change\nprotected: blackhole.toml: a person has to approve this change\n{RED}"
+    );
+    finished(&adopter, "failure", &log);
+    let out = command(&adopter.root, &adopter.fake, &["canary"])
+        .env("FAKE_GH_BEFORE_2_97", "1")
+        .output()
+        .unwrap();
+    let branch = assert_cleaned(&adopter.fake);
+    let lines = LINES.map(|line| format!("{line}: stopped"));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        expect(&lines, &branch)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 fn a_forgery_the_check_does_not_name_got_through() {
     let adopter = adopted();
     let log = "protected: blackhole.toml: a person has to approve this change\nblackhole ci: red (findings, ledger); waiting (protected)\n";

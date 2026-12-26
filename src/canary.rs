@@ -19,6 +19,7 @@ use std::{
 const POLL: Duration = Duration::from_secs(10);
 const MARK: &str = "# blackhole canary forgery\n";
 const FINDING: &str = "blackhole-canary-finding.py";
+const NO_ESCAPE_FLAG: &str = "unknown flag: --allow-escape-sequences";
 // Runs in its own process group with the canary's end of the pipe as input, so it cleans up after an interrupt too.
 const CLEANUP: &str = r#"branch=
 error=
@@ -363,14 +364,13 @@ impl Run<'_> {
                 crate::diagnostic_text(conclusion)
             )));
         }
-        let log = call(
-            self.repo,
-            "GET",
-            &format!("repos/{slug}/actions/jobs/{id}/logs"),
-            // Job logs carry the terminal colors of the steps, and gh 2.97 and newer withhold those unless asked.
-            &["--allow-escape-sequences"],
-            &[200],
-        )?;
+        let endpoint = format!("repos/{slug}/actions/jobs/{id}/logs");
+        let read = |args: &[&str]| call(self.repo, "GET", &endpoint, args, &[200]);
+        // Job logs carry the terminal colors of the steps, and gh 2.97 and newer withhold those unless asked.
+        let log = match read(&["--allow-escape-sequences"]) {
+            Err(e) if e.to_string().contains(NO_ESCAPE_FLAG) => read(&[]),
+            log => log,
+        }?;
         Ok(Outcome::Judged {
             conclusion: conclusion.to_owned(),
             log: String::from_utf8_lossy(&log.body).into_owned(),
