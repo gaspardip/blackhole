@@ -4,8 +4,9 @@ Blocking. A name such as `reject/empty` is a fixture under
 `rules/ts/no-assertionless-tests`, without `.ts`, `.js`, `.test` or `.spec`.
 
 The rule reads JavaScript and TypeScript files, whatever their names. It judges
-what is written, not what runs. Which calls are tests and which are assertions
-is defined once, in the numbered list of
+what is written, not what runs, and leaves out only code that is plainly never
+reached. Which calls are tests, which are assertions and which code is never
+reached is defined once, in the numbered list of
 [`ts/no-test-removal`](no-test-removal.md). Names, aliases and object fields
 are followed inside one file where the rule can resolve them; the lists at the
 end name common cases where it cannot.
@@ -26,7 +27,10 @@ an imported function or a parameter (`test(title, run)`), is not judged
 A callback holds an assertion that is written in its body, nested functions
 included (`accept/nested-helper`), or in the body of a function of this file
 that is called there and that the rule can resolve, and so on from that
-function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`).
+function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`). Code
+that is never reached, item 4 of that list, holds none, and a test that stands in
+such code is reported whatever its callback holds (`reject/after-a-return`,
+`accept/after-a-return`).
 
 `test(name, t => { ... })` may pass AVA a macro instead of a title. When the
 rule cannot read the first argument, the function after it counts as the test,
@@ -107,8 +111,10 @@ Anything outside the list above. For example:
 
 - A test whose `test` comes from a module the linked list does not name, such
   as your own fixtures file or `bun:test`.
-- An assertion after a `return`, behind a condition, in a callback nobody
-  calls, or whose failure a `try` swallows.
+- An assertion behind a condition the rule cannot read, such as
+  `if (!server) return;` before it, in a callback nobody calls, or whose failure
+  a `try` swallows. The linked list names more code that is never reached and
+  still counts.
 - An assertion that says little, such as `toBeDefined()`, a function named
   `assertX` or `expectX` that asserts nothing, an `expect` of your own that
   `test.extend` puts in the test context, and a function given to supertest
@@ -160,5 +166,7 @@ the rule does not follow from the test. For example:
 - An assertion on a context that has a default or that the file assigns to, such
   as `t = prepared(t)` (`reject/ava-replaced-context`).
 - In AVA, a planned `t.pass()` in a helper (`reject/ava-context-in-a-helper`).
+- A type check that only the compiler reads, `if (0) { expect(a).toBe(b); }`, in
+  a test that holds nothing else.
 - A test that fails only by throwing, such as one that ends in Testing
   Library's `screen.getByText(...)`.

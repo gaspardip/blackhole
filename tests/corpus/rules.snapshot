@@ -370,6 +370,22 @@ rules/core/unparseable/reject/broken.ts:1:7 core/unparseable Unexpected token
 rules/core/unparseable/reject/broken.tsx:1:7 core/unparseable Unexpected token
 rules/core/unparseable/reject/duplicate-eval-alias.ts:1:6 core/unparseable Cannot assign to 'eval' in strict mode
 rules/core/unparseable/reject/rejects-aliased-native-responses-in-config-06/tree/vitest.config.cjs:1:34 core/unparseable Cannot use export statement outside a module
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:14:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:18:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:22:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:28:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:34:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:39:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:44:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:49:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:56:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:62:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:69:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:73:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:81:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:86:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/after-a-return.test.ts:87:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:11:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:12:15 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:13:1 ts/no-assertionless-tests
@@ -1401,9 +1417,11 @@ rules/ts/no-skipped-tests/reject/shared-function-that-skips.test.js:5:2 ts/no-sk
 rules/ts/no-skipped-tests/reject/shared-function-that-skips.test.js:7:33 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/shared-function-that-skips.test.js:9:24 ts/no-assertionless-tests
 rules/ts/no-skipped-tests/reject/shared-function-that-skips.test.js:9:27 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skip-after-a-return.test.ts:5:10 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skip-in-an-object.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-skipped-tests/reject/skip-in-an-object.test.ts:6:3 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skip-in-an-object.test.ts:9:25 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/skip-option-named-like-a-global.test.ts:6:19 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skip-through-a-helper-node.test.ts:10:23 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/skip-through-a-helper-node.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-skipped-tests/reject/skip-through-a-helper-node.test.ts:17:1 ts/no-assertionless-tests

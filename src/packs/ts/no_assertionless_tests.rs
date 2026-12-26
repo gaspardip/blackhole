@@ -2,6 +2,7 @@ use super::ava_contexts::{AVA, contexts};
 use super::test_context::{
     Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
 };
+use super::unreached::unreached;
 use super::values::Invocation;
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
@@ -18,7 +19,7 @@ pub(crate) const RULE: Rule = Rule {
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Agents write tests that exercise code without assertions or assert a constant.",
-    fix: "Assert the behaviour the test names, on a value the code under test produced.",
+    fix: "Assert the behaviour the test names, on a value the code under test produced, in code the test reaches.",
     run: Run::Ts(check),
 };
 fn literal(ctx: &TsCtx<'_>, e: &Expression<'_>) -> bool {
@@ -307,6 +308,25 @@ impl Inventory {
     }
 }
 
+fn checks_nothing(parts: Runner<'_>) -> bool {
+    matches!(
+        parts.short(),
+        Some([
+            "expect",
+            "assertions"
+                | "hasAssertions"
+                | "any"
+                | "anything"
+                | "arrayContaining"
+                | "arrayOf"
+                | "objectContaining"
+                | "stringContaining"
+                | "stringMatching"
+                | "closeTo"
+        ])
+    )
+}
+
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = Vec::new();
     let mut assertions = BTreeMap::<u32, Option<Finding>>::new();
@@ -314,6 +334,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut unseen = BTreeSet::new();
     let mut tests = Vec::new();
     let mut plans = Plans::default();
+    let unreached = unreached(ctx);
     for n in ctx.nodes() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
             continue;
@@ -324,6 +345,11 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             _ => c.span.start as usize,
         };
         let parts = assertion_runner(ctx, &inv);
+        let runs = !unreached[n.id().index()];
+        // A test that never runs is still reported, as one that asserts nothing.
+        if !runs && !parts.test_not_hook() {
+            continue;
+        }
         if parts.is_empty() {
             if let Some(body) = callback_kind(ctx, inv.callee).and_then(callback_body) {
                 helpers.insert(c.span.start, body);
@@ -343,22 +369,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             continue;
         };
         if base.starts_with("expect") || base.starts_with("assert") {
-            if matches!(
-                parts.short(),
-                Some([
-                    "expect",
-                    "assertions"
-                        | "hasAssertions"
-                        | "any"
-                        | "anything"
-                        | "arrayContaining"
-                        | "arrayOf"
-                        | "objectContaining"
-                        | "stringContaining"
-                        | "stringMatching"
-                        | "closeTo"
-                ])
-            ) {
+            if checks_nothing(parts) {
                 continue;
             }
             if matches!(
@@ -393,14 +404,14 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         let body = inv.test_body(ctx, parts);
         let bodyless = case && body.is_none() && inv.bodyless(ctx, parts);
         // A macro's body is judged where it is declared, and each registration is the case.
-        if case && !bodyless && !parts.ava_macro() {
+        if case && runs && !bodyless && !parts.ava_macro() {
             cases.push(n.id());
         }
         // A suite or a step needs no assertion of its own, but a constant one inside it is reported.
         // A skip without a body is reported as a skip.
         if body.is_some() || bodyless && !parts.skipped && skip.is_none() {
             let note = inv.presumes_title(ctx, parts).then_some(PRESUMED_TITLE);
-            tests.push((case.then(|| (position(), note)), body));
+            tests.push((case.then(|| (position(), note)), body.filter(|_| runs)));
         }
     }
     plans.settle(&mut assertions);

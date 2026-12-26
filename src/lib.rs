@@ -62,6 +62,7 @@ mod packs {
         pub(crate) mod test_context;
         pub(crate) mod test_file_names;
         mod transports;
+        mod unreached;
         pub(crate) mod values;
 
         fn script_extension(extension: &str) -> bool {

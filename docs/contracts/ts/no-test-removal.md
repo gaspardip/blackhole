@@ -135,6 +135,20 @@ tagged template.
    `expect.arrayContaining`, `expect.arrayOf`, `expect.objectContaining`,
    `expect.stringContaining`, `expect.stringMatching` and `expect.closeTo`
    are excluded.
+4. Code that is never reached holds no test case and no assertion
+   (`assertion-after-a-return`, `test-returns-before-its-assertion`,
+   `suite-returns-before-its-tests`, `test-under-a-false-condition`), and a call
+   there hands no context to a helper (`context-helper-called-after-a-return`).
+   So it can go without an approval (`dead-assertion-removed`). It is what
+   stands, nested functions included:
+   - After a statement that ends the list it is in, which is a file, a function
+     body, a block or a `case`. Such a statement is a `return`, `throw`, `break`
+     or `continue`, a block that holds one of them, or an `if` whose taken
+     branch, or both branches, end that way. A function declared further down
+     still counts, because the code before the end can call it.
+   - In the branch that an `if` never takes because its condition is constant: a
+     literal, such as `false` or `0`, or a `const` whose own initializer is a
+     literal.
 
 ## Tests outside a skip
 
@@ -171,7 +185,8 @@ test to another (`skip-moved-between-tests`).
    (`running-suite-of-a-shared-body-dropped`). A function whose calls the
    judge cannot see, such as `cases` in `[1].forEach(cases)`, runs where its
    name is used, or the name of the variable, object or class that holds it.
-   One whose name nothing uses runs where it is written.
+   One whose name nothing uses runs where it is written. A call or a use in
+   code that is never reached, item 4 of the list above, runs nothing.
 
 ## Approval
 
@@ -201,9 +216,21 @@ are judged separately.
   shows none of its tests.
 - A test that stops because another one gains `.only`, or that moves out of a
   suite marked `.only`.
-- A test in a function nothing calls, in one assigned to a property or a
-  variable, as in `suites.a = () => { ... }`, or after an early `return`, which
-  counts as running.
+- A test in a function nothing calls, or in one assigned to a property or a
+  variable, as in `suites.a = () => { ... }`, which counts as running.
+- A test or an assertion that is never reached for another reason than item 4
+  gives: a `return` under a condition the judge cannot read
+  (`if (!server) return;`); one inside a loop, `switch`, `try` or labelled block
+  that ends the code after it too; `while (false)`, `false && expect(...)`, a
+  `switch` on a literal or a loop over an empty list; a condition such as
+  `!false`, a field, a `let`, or a `const` that names another; a call that does
+  not come back, such as `process.exit(0)`.
+- An assertion that goes away in code that counts as never reached although
+  something reads it: a type check under `if (0)`, or a `vi.mock` factory, which
+  Vitest moves to the top of the file.
+- A helper that asserts and that a test no longer calls, while the test keeps
+  another assertion or holds the helper itself: its assertions are counted where
+  they are written, unless they need a context the test hands over.
 - A test that moves under a skip `ts/no-skipped-tests` does not report, such as
   one in a fixture or another file, or under one that a function of the file
   adds: `const maybe = (title, body) => describe.skip(title, body)` stops its
@@ -242,5 +269,7 @@ These ask for an approval although no test stops:
 - A test under a skip that starts to read what a call returned, when the call's
   callback registers tests and nothing else reads the result, as in
   `const seen = names.map((name) => { it(name, ...); return name; })`.
+- An exported function of tests that nothing in the file uses, when the file
+  gains a call of it that is never reached.
 - A function used under a skip that starts to be used in a way the judge cannot
   see as well, and two exported functions that call only each other.

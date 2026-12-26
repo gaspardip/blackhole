@@ -1058,3 +1058,55 @@ fn skips_in_shared_functions_scale_linearly() {
         assert_growth(small, large, 9, label);
     }
 }
+
+#[test]
+fn code_that_is_never_reached_scales_linearly() {
+    let rule = registry()
+        .iter()
+        .find(|r| r.id == "ts/no-assertionless-tests")
+        .unwrap();
+    let each = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
+    for label in ["returns", "list", "blocks", "conditions"] {
+        let [small, large] = [100, 800].map(|n| {
+            let (body, reported) = match label {
+                "returns" => (
+                    each(n, &|i| {
+                        format!("test('{i}', () => {{ return; expect(f()).toBe({i}); }});\n")
+                    }),
+                    n,
+                ),
+                "list" => (
+                    format!(
+                        "test('x', () => {{ return;\n{} }});\n",
+                        each(n, &|i| format!("expect(f()).toBe({i});\n"))
+                    ),
+                    1,
+                ),
+                "blocks" => (
+                    format!(
+                        "test('x', () => {{ {} return; {} }});\n",
+                        "{".repeat(n),
+                        each(n, &|i| format!("expect(f()).toBe({i}); }}\n"))
+                    ),
+                    1,
+                ),
+                _ => (
+                    String::from("var on = false;\n")
+                        + &each(n, &|_| String::from("on = false;\n"))
+                        + &each(n, &|i| {
+                            format!(
+                                "test('{i}', () => {{ if (on) return; expect(f()).toBe({i}); }});\n"
+                            )
+                        }),
+                    0,
+                ),
+            };
+            let text = String::from("import {expect, test} from 'vitest';\n") + &body;
+            let (hits, work) =
+                run_with_work(std::slice::from_ref(rule), "case.test.js", text.as_bytes());
+            assert_eq!(hits.len(), reported, "{label}");
+            work
+        });
+        assert_growth(small, large, 9, label);
+    }
+}
