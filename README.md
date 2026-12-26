@@ -463,11 +463,25 @@ Release one publishes the `blackhole judge` check from the `blackhole-judge` App
 only for pull requests targeting `main` in `gaspardip/blackhole`. Adopters use
 the workflow `blackhole init` writes (see [Adopting blackhole](#adopting-blackhole)).
 
-On open, reopen, head update or retarget, `judge.yml` builds `blackhole` from the
-tip of `main` when the event fired, in a job without secrets or token permissions. It fetches
-the PR head into a fresh bare Git repository and judges it as commit data.
-The verdict excludes review data. The workflow omits `--approvals`, so a
-protected change or test removal waits for a person and requires a maintainer merge.
+On open, reopen, head update, edit or review refresh, `judge.yml` serializes
+runs by PR number. Once a run starts it reads the current tip of `main` and
+the live PR head. It builds `blackhole` from that base and fetches the head
+into a fresh bare Git repository as commit data. The build, Git commands
+and CLI run without a token.
+
+If a protected change or test removal needs review, the judge checks the
+PR's commits against Git and reads the reviews and current permissions.
+It runs the same CLI again with `--approvals`, even when a finding also
+blocks the PR. A valid objection can then cover its finding. Unrelated
+findings still block. The reviewer must be a person with write access
+whose last non-comment review approves this head. The PR opener and all
+commit authors and committers are ineligible. Missing identities or
+incomplete evidence leave the original verdict in place.
+
+Writers can request a refresh with a `repository_dispatch` event of type
+`blackhole-review-change` and a `client_payload` such as `{"number": 73}`.
+Only the PR number comes from the sender. A delayed PR event uses the same
+live lookup as a refresh.
 
 The check run follows the exit code of `ci`. Exit 0 publishes success and exit
 1 failure. Exit 3 publishes `action_required`, titled `blackhole ci: waiting on a
@@ -484,8 +498,10 @@ from it. Renaming the head branch of an open PR closes that PR.
 
 A separate job runs the publisher from the same commit. It verifies the current
 PR head, target branch and tip of `main` through the GitHub API and uses an App
-installation token with `checks: write`. A failed or cancelled judge job yields
-a failure check for that head when the publisher runs.
+installation token with `checks: write`. Before publishing an approval-based
+success it collects the evidence again and compares its digest. Changed or
+unreadable evidence produces a failure check. A failed or cancelled judge job
+also yields a failure check when the publisher has a verified head and runs.
 
 Configure GitHub in this order. Steps 1 to 5 come before the workflow runs.
 
@@ -507,10 +523,20 @@ Configure GitHub in this order. Steps 1 to 5 come before the workflow runs.
    branches to be up to date before merging. Without the pull request rule, a
    writer can push a judged commit straight to `main`, and a PR whose head
    already contains it keeps its old check.
-7. Open an up-to-date pull request with a change outside the protected paths and
-   wait for the App's `blackhole judge` check to succeed. GitHub offers an App as
-   a check's source only after a successful run in the repository within the past
-   seven days. Then require the `blackhole judge` check from the App's numeric ID.
+7. Keep the App check optional until an independent trusted webhook receiver
+   dispatches a refresh on review submission and dismissal. A manual refresh
+   alone leaves old approvals active. Require GitHub to dismiss stale approvals
+   and require approval of the latest push. Commit identities cannot identify
+   the last pusher.
+8. Verify an ordinary green PR and an unrelated red finding. On a protected
+   PR, verify waiting, then success after independent approval. Dismiss that
+   approval without changing the head while a coauthor's approval still counts
+   for GitHub. Confirm the new blocking check supersedes the previous success.
+   Delivery delays, a failed signing job or an unavailable Checks API can leave
+   a previous success active.
+9. After those proofs, require `blackhole judge` from the App's verified numeric
+   ID. GitHub offers an App as a check source only after a successful run in
+   the repository within the past seven days.
 
 The publisher checks the tip of `main` and the judge's UTC date before issuing green.
 If the date is missing or from another day, it posts failure. Re-run the whole
