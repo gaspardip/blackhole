@@ -84,6 +84,9 @@ other may be reading what that code did, so it is not judged
 
 `expect` and `assert` include the ones Vitest and `node:test` hand to the test
 (`reject/vitest-context-expect`, `reject/node-context-assert`).
+An assertion on what the runner hands to the test, AVA's `t` included, is judged
+only when that parameter has no default and nothing in the file assigns to it
+(`reject/ava-replaced-context`).
 
 A literal is a string, number without a sign, bigint, boolean, `null`, regular
 expression or template without substitutions, written in that place. With
