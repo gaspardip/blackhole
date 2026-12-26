@@ -96,6 +96,23 @@ fn a_path_is_resolved_the_way_the_filesystem_does() {
     assert!(found.starts_with(b"real/clean.py:1:1 core/no-suppression\n"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_descriptor_only_link_cannot_silently_disappear_from_a_scan() {
+    use std::os::fd::AsRawFd;
+    let dir = repo();
+    let root = dir.path();
+    let file = tempfile::tempfile().unwrap();
+    let target = format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd());
+    std::os::unix::fs::symlink(&target, root.join("alias.py")).unwrap();
+    let out = check(root, &["alias.py"], 1);
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("cannot read alias.py: use a regular file")
+    );
+}
+
 #[test]
 fn git_variables_cannot_point_at_another_repository() {
     let dir = repo();

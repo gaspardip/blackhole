@@ -111,21 +111,41 @@ pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
     }
 }
 
+#[cfg(unix)]
+mod unix;
+
+fn read_source(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+    let path = root.join(name);
+    #[cfg(unix)]
+    match fs::read_link(&path) {
+        Ok(target) => return unix::read_link(&path, target),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {}
+        Err(error) => return Err(error),
+    }
+    let meta = fs::symlink_metadata(&path)?;
+    #[cfg(not(unix))]
+    if meta.is_symlink() {
+        let target = fs::metadata(&path)?;
+        if target.is_dir() {
+            return Ok(None);
+        }
+        if target.is_file() {
+            return fs::read(&path).map(Some);
+        }
+    }
+    if meta.is_file() {
+        read_regular(&path, &meta).map(Some)
+    } else if meta.is_dir() && !tracked_file(root, name)? {
+        Ok(None)
+    } else {
+        Err(io::Error::other("expected a regular file"))
+    }
+}
+
 // A link to a file is read under the link's name, or a link could hide what kind of file it is.
 pub(crate) fn read(root: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
-    let path = root.join(name);
     crate::deadline::activity(|| format!("reading {}", crate::diagnostic_text(name)));
-    let found = fs::symlink_metadata(&path).and_then(|meta| {
-        let link = meta.is_symlink();
-        let meta = if link { fs::metadata(&path)? } else { meta };
-        if meta.is_file() {
-            fs::read(&path).map(Some)
-        } else if meta.is_dir() && (link || !tracked_file(root, name)?) {
-            Ok(None)
-        } else {
-            Err(io::Error::other("expected a regular file"))
-        }
-    });
+    let found = read_source(root, name);
     match found {
         Err(e)
             if matches!(
@@ -199,19 +219,319 @@ pub(crate) fn policy(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let Some(named) = regular(path)? else {
         return Ok(None);
     };
-    // shortcut: a link swapped in after the look is still opened, and read only when it leads to the same file, and opening a device can have an effect of its own; open without following links once a crate that names the flag is approved
-    let mut file = fs::File::open(path)?;
-    // The name can become a link between the look and the open, so the opened file must be the one that was looked at.
-    if same(&named, &file.metadata()?) {
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        return Ok(Some(bytes));
+    match read_regular(path, &named) {
+        Err(error) if error.kind() == io::ErrorKind::IsADirectory => Err(not_regular(path)),
+        result => result.map(Some),
     }
-    Err(not_regular(path))
+}
+
+fn read_regular(path: &Path, named: &fs::Metadata) -> io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    let file = unix::open(rustix::fs::CWD, path)?;
+    #[cfg(not(unix))]
+    let file = fs::File::open(path)?;
+    read_checked(file, path, |_, opened| Ok(same(named, opened)))
+}
+
+fn read_checked(
+    mut file: fs::File,
+    path: &Path,
+    matches: impl FnOnce(&fs::File, &fs::Metadata) -> io::Result<bool>,
+) -> io::Result<Vec<u8>> {
+    let opened = file.metadata()?;
+    if opened.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if !opened.is_file() || !matches(&file, &opened)? {
+        return Err(not_regular(path));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn not_regular(path: &Path) -> io::Error {
     crate::red(format!("{} must be a regular file", path.display()))
+}
+
+#[cfg(all(test, unix))]
+mod checked_reads {
+    use super::{fs, io, read_regular, unix::linked_source};
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn the_captured_target_survives_replacement_of_the_source_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("alias");
+        let original = dir.path().join("original");
+        fs::write(&original, "initial").unwrap();
+        symlink("original", &path).unwrap();
+        let captured = fs::read_link(&path).unwrap();
+        symlink("other", dir.path().join("new")).unwrap();
+        fs::rename(dir.path().join("new"), &path).unwrap();
+        let (resolved, named) = linked_source(&path, captured.clone()).unwrap();
+        let expected = rustix::fs::stat(&original).unwrap();
+        assert_eq!(
+            (named.st_dev, named.st_ino),
+            (expected.st_dev, expected.st_ino)
+        );
+        assert_eq!(resolved.read(&named).unwrap(), b"initial");
+        fs::remove_file(&original).unwrap();
+        assert_eq!(
+            resolved.read(&named).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            linked_source(&path, captured).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_long_relative_payload_does_not_need_to_fit_an_absolute_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("file"), "initial").unwrap();
+        let target = format!("{}file", "./".repeat(2040));
+        symlink(target, root.join("alias")).unwrap();
+        assert_eq!(super::read(root, "alias").unwrap().unwrap(), b"initial");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_trailing_directory_requirement_survives_a_long_relative_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("file"), "initial").unwrap();
+        for (name, suffix) in [("slash", "/"), ("dot", "/.")] {
+            symlink(
+                format!("{}file{suffix}", "./".repeat(2040)),
+                root.join(name),
+            )
+            .unwrap();
+            assert_eq!(super::read(root, name).unwrap(), None);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_display_name_of_a_deleted_file_cannot_substitute_for_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = fs::File::create(root.join("gone")).unwrap();
+        fs::remove_file(root.join("gone")).unwrap();
+        fs::write(root.join("gone (deleted)"), "other").unwrap();
+        let error = read_descriptor(root, &file).unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_decoy_cannot_hide_an_unlinked_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = fs::File::create(root.join("gone")).unwrap();
+        fs::remove_file(root.join("gone")).unwrap();
+        fs::create_dir(root.join("gone (deleted)")).unwrap();
+        let error = read_descriptor(root, &file).unwrap_err();
+        assert_eq!(error.to_string(), "use a regular file with a stable path");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_regular_decoy_does_not_turn_a_directory_descriptor_into_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("gone")).unwrap();
+        let folder = fs::File::open(root.join("gone")).unwrap();
+        fs::remove_dir(root.join("gone")).unwrap();
+        fs::write(root.join("gone (deleted)"), "other").unwrap();
+        assert_eq!(read_descriptor(root, &folder).unwrap(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_loop_at_the_display_name_cannot_hide_a_directory_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("gone")).unwrap();
+        let folder = fs::File::open(root.join("gone")).unwrap();
+        fs::remove_dir(root.join("gone")).unwrap();
+        symlink("gone (deleted)", root.join("gone (deleted)")).unwrap();
+        assert_eq!(read_descriptor(root, &folder).unwrap(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pipe_descriptor_is_nonregular_even_when_its_display_name_is_absent() {
+        let (pipe, _writer) = std::io::pipe().unwrap();
+        assert_nonregular(&pipe);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_socket_descriptor_is_nonregular_even_when_its_display_name_is_absent() {
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_nonregular(&socket);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_nonregular(file: &impl std::os::fd::AsRawFd) {
+        let dir = tempfile::tempdir().unwrap();
+        let error = read_descriptor(dir.path(), file).unwrap_err();
+        assert_eq!(error.to_string(), "expected a regular file");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_descriptor(
+        root: &super::Path,
+        file: &impl std::os::fd::AsRawFd,
+    ) -> io::Result<Option<Vec<u8>>> {
+        symlink(
+            format!("/proc/self/fd/{}", file.as_raw_fd()),
+            root.join("alias"),
+        )?;
+        super::read(root, "alias")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_source_link_counts_toward_the_limit_before_skipping_a_directory_or_missing_path() {
+        assert_link_limit("sub", 39);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn directory_components_count_toward_the_kernel_link_limit() {
+        assert_link_limit("parent", 38);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_link_limit(parent: &str, allowed: usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("sub")).unwrap();
+        symlink("sub", root.join("parent")).unwrap();
+        fs::write(root.join("sub/file"), "original").unwrap();
+        fs::create_dir(root.join("sub/folder")).unwrap();
+        for end in ["file", "folder", "missing"] {
+            let mut target = end.to_owned();
+            for n in 1..=allowed + 1 {
+                let name = format!("{end}-{n}");
+                symlink(target, root.join("sub").join(&name)).unwrap();
+                target = name;
+            }
+            let valid = format!("{end}-valid");
+            symlink(format!("{parent}/{end}-{allowed}"), root.join(&valid)).unwrap();
+            assert_eq!(
+                super::read(root, &valid).unwrap(),
+                (end == "file").then(|| b"original".to_vec())
+            );
+            symlink(format!("{parent}/{target}"), root.join(end)).unwrap();
+            let expected = fs::metadata(root.join(end)).unwrap_err();
+            assert_eq!(
+                expected.raw_os_error(),
+                Some(rustix::io::Errno::LOOP.raw_os_error())
+            );
+            assert_eq!(
+                super::read(root, end).unwrap_err().raw_os_error(),
+                expected.raw_os_error()
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_can_use_a_chain_in_a_search_only_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("file"), "initial").unwrap();
+        symlink("file", sub.join("relay")).unwrap();
+        symlink("relay", sub.join("source")).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o111)).unwrap();
+        let read = super::read(root, "sub/source");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(read.unwrap().unwrap(), b"initial");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_short_link_can_reach_beyond_the_absolute_path_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let component = "a".repeat(250);
+        let mut parent = root.to_owned();
+        for _ in 0..15 {
+            parent.push(&component);
+            fs::create_dir(&parent).unwrap();
+        }
+        symlink(&parent, root.join("jump")).unwrap();
+        let tail = format!("jump/{component}/{component}/file");
+        let file = root.join(&tail);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "deep").unwrap();
+        symlink(tail, root.join("alias")).unwrap();
+        assert_eq!(super::read(root, "alias").unwrap().unwrap(), b"deep");
+        symlink(format!("{component}/{component}/file"), parent.join("near")).unwrap();
+        let near = parent.strip_prefix(root).unwrap().join("near");
+        assert_eq!(fs::read(root.join(&near)).unwrap(), b"deep");
+        assert_eq!(
+            super::read(root, near.to_str().unwrap()).unwrap().unwrap(),
+            b"deep"
+        );
+    }
+
+    #[test]
+    fn reject_a_final_link_even_when_it_points_to_the_inspected_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.ts");
+        fs::write(&path, "original").unwrap();
+        let named = fs::symlink_metadata(&path).unwrap();
+        fs::rename(&path, dir.path().join("original")).unwrap();
+        symlink("original", &path).unwrap();
+        assert!(read_regular(&path, &named).is_err());
+    }
+
+    #[test]
+    fn detect_replacement_before_reading_and_preserve_directory_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "initial").unwrap();
+        let named = fs::symlink_metadata(&file).unwrap();
+        let other = dir.path().join("other");
+        fs::write(&other, "changed").unwrap();
+        assert!(read_regular(&other, &named).is_err());
+        assert_eq!(
+            read_regular(dir.path(), &named).unwrap_err().kind(),
+            io::ErrorKind::IsADirectory
+        );
+    }
+
+    #[test]
+    fn a_fifo_replacement_cannot_wait_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, "initial").unwrap();
+        let named = fs::symlink_metadata(&path).unwrap();
+        fs::rename(&path, dir.path().join("original")).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(read_regular(&path, &named)).unwrap());
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .is_err()
+        );
+    }
 }
 
 pub(crate) fn regular(path: &Path) -> io::Result<Option<fs::Metadata>> {
