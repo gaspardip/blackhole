@@ -188,7 +188,7 @@ pub(super) struct Inventory {
     cases: usize,
     assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
-    tests: Vec<(usize, oxc::span::Span)>,
+    tests: Vec<(Option<usize>, oxc::span::Span)>,
 }
 
 impl Inventory {
@@ -270,18 +270,20 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                 *finding = Some((position(), None));
             }
         }
-        if !parts.case(inv.callee)
+        if !parts.test_not_hook()
             || parts.todo
             || super::no_skipped_tests::skip_option(ctx, &inv, parts).is_some_and(|(_, todo)| todo)
         {
             continue;
         }
         // A macro's body is judged where it is declared, and each registration is the case.
-        if !parts.ava_macro() {
+        let case = parts.case(inv.callee);
+        if case && !parts.ava_macro() {
             cases += 1;
         }
+        // A suite or a step needs no assertion of its own, but a constant one inside it is reported.
         if let Some(body) = inv.test_body(ctx, parts) {
-            tests.push((position(), body));
+            tests.push((case.then(position), body));
         }
     }
     plans.settle(&mut assertions);
@@ -305,13 +307,13 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 
 fn report_assertions(
     ctx: &TsCtx<'_>,
-    tests: Vec<(usize, oxc::span::Span)>,
+    tests: Vec<(Option<usize>, oxc::span::Span)>,
     assertions: &BTreeMap<u32, Option<Finding>>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     findings: &mut Findings,
 ) {
     let mut at = BTreeSet::new();
-    for (start, body) in tests {
+    for (case, body) in tests {
         let mut pending = vec![body];
         let mut seen = std::collections::HashSet::new();
         let mut asserted = false;
@@ -331,7 +333,9 @@ fn report_assertions(
                 helper
             }));
         }
-        if !asserted {
+        if let Some(start) = case
+            && !asserted
+        {
             at.insert((start, None));
         }
     }

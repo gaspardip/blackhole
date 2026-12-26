@@ -403,6 +403,8 @@ rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:25:1 ts/no-
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:7:8 ts/no-skipped-tests
+rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-named-step.spec.ts:4:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:6:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/renamed-expect.test.ts:2:19 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/review-assertion-anything.test.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/review-assertion-assertion-count.test.ts:1:1 ts/no-assertionless-tests

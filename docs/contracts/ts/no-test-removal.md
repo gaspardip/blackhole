@@ -42,20 +42,20 @@ tagged template.
 
 1. Test cases are invocation sites that register a test: the resolved runner
    path starts with `it`, `test` or `specify`, and every later name keeps it a
-   test. Those are `only`, `skip`, `fixme`, `fail`, `fails`, `failing`,
-   `expectFailure`, `concurrent`, `sequential`, `serial`, and the factories
-   `each`, `for`, `extend`, `override`, `scoped`, `if` and any name ending in
-   `If`, such as `runIf`. Hooks and every other member, such as
-   `test.setTimeout`, `test.use`, `test.step` and `test.describe`, are not cases
-   (`setting-in-place-of-a-case`). A factory registers nothing until its result
-   is called, so the call that makes the table or the extended test is excluded
-   (`factory-in-place-of-a-case`, `condition-in-place-of-a-case`,
+   test. Those are the same three, `only`, `skip`, `fixme`, `fail`, `fails`,
+   `failing`, `expectFailure`, `concurrent`, `sequential`, `serial`, and the
+   factories `each`, `for`, `extend`, `override`, `scoped`, `if` and any name
+   ending in `If`, such as `runIf`. Hooks and every other member, such as
+   `test.setTimeout`, `test.use`, `test.step` and `test.describe`, are not
+   cases (`setting-in-place-of-a-case`). A factory registers nothing until its
+   result is called, so the call that makes the table or the extended test is
+   excluded (`factory-in-place-of-a-case`, `condition-in-place-of-a-case`,
    `overridden-case-removed`), and so is an AVA `test.macro` declaration. A
    recognized `todo` modifier and a truthy `todo` runner option exclude the
    site. The runner recognizes globals and supported exports from `vitest`,
-   `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including aliases
-   the resolver can follow. A parameterized test registration, including one
-   that uses an AVA macro, counts once at its invocation site.
+   `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including
+   aliases the resolver can follow. A parameterized test registration,
+   including one that uses an AVA macro, counts once at its invocation site.
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
    assert modules. When the resolver finds no runner, a site also counts
@@ -86,6 +86,8 @@ are judged separately.
 
 - An emptied test callback when the recognized call stays and the file's
   assertion count stays the same.
+- A call of what a registration returns, such as
+  `test('first', check)?.('second', check)`, which counts and registers nothing.
 - An assertion weakened or replaced with another counted assertion.
 - A test or assertion replaced, moved, or offset by another counted site
   while both counts stay level in each judged file. Moving a test between
