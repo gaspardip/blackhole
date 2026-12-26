@@ -128,6 +128,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         };
         let call = c.call;
         let path = super::test_context::runner(ctx, &call);
+        let path = contexts.subtest(ctx, &call).unwrap_or(path);
         let skip = Some((id, None));
         let found = if path.test_or_suite() {
             if path.skipped {

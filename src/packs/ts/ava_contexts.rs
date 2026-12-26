@@ -104,6 +104,16 @@ impl Contexts {
         })
     }
 
+    // `t.test(...)`, read as a global test: node:test's reading takes a title from a loop for options.
+    pub(super) fn subtest<'a>(&self, ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Option<Runner<'a>> {
+        let (owner, "test") = receiver(ctx, call.callee)? else {
+            return None;
+        };
+        let context = named_symbol(ctx, owner)?;
+        self.skipping.get(&(context, NODE))?;
+        Runner::from_path(ctx, Origin::Global, &["test"])
+    }
+
     // `t.skip()`, and `skip()` where the context or its `skip` was handed over.
     pub(super) fn skips_through<'a>(
         &self,
