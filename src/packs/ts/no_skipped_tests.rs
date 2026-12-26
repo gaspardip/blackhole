@@ -63,8 +63,8 @@ fn context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<()> {
     let name = destructured(ctx, pattern, |b| b.symbol_id.get() == Some(symbol))?;
     callback_parameter(ctx, symbol, |r, index| r.context_skips(index, name)).map(drop)
 }
-fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
-    match resolve(ctx, value) {
+pub(super) fn truthy<'a>(ctx: &TsCtx<'a>, resolved: &'a Expression<'a>) -> Option<bool> {
+    match resolved {
         Expression::BooleanLiteral(v) => Some(v.value),
         Expression::StringLiteral(v) => Some(!v.value.is_empty()),
         Expression::TemplateLiteral(v) if v.expressions.is_empty() => {
@@ -79,9 +79,9 @@ fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
         | Expression::ClassExpression(_)
         | Expression::NewExpression(_) => Some(true),
         value if value.is_function() => Some(true),
-        value
-            if super::values::resolves_to_global(ctx, value, "undefined")
-                || super::values::resolves_to_global(ctx, value, "NaN") =>
+        Expression::Identifier(id)
+            if ["undefined", "NaN"].contains(&id.name.as_str())
+                && ctx.semantic.is_reference_to_global_variable(id) =>
         {
             Some(false)
         }
@@ -116,7 +116,7 @@ pub(super) fn skip_option<'a>(
             .into_iter()
             .filter_map(|key| {
                 let property = options.named.get(key)?;
-                let enabled = truthy(ctx, &property.value);
+                let enabled = truthy(ctx, resolve(ctx, &property.value));
                 let at = property.key.span().start as usize;
                 (enabled != Some(false)).then_some((at, enabled.map(|_| key)))
             })

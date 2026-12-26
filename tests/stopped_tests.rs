@@ -317,6 +317,28 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         "export function walk(n) { if (n) walk(n - 1); it<a> } describe.skip('s', () => { it<b> it<c> });",
         ONE_OF_TWO_STOPS,
     ),
+    // Code that is never reached runs nothing.
+    (
+        "test-after-a-throw-in-the-file",
+        VITEST,
+        "it<a> it<b>",
+        "it<a> throw new Error('later'); it<b>",
+        "test cases 2 -> 1, assertions 2 -> 1",
+    ),
+    (
+        "body-called-after-a-return",
+        VITEST,
+        "function add() { it<a> } describe('s', () => { it<b> add(); });",
+        "function add() { it<a> } describe('s', () => { it<b> return; add(); });",
+        ONE_OF_TWO_STOPS,
+    ),
+    (
+        "body-also-named-after-a-return",
+        VITEST,
+        "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> add(); });",
+        "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
+        "",
+    ),
 ];
 
 // `<name>` is a test of that name, so that a case shows its skips and nothing else.
@@ -359,7 +381,7 @@ fn notes() -> Result<BTreeMap<String, String>> {
 }
 
 #[test]
-fn tests_that_stop_under_a_skip() -> Result<()> {
+fn tests_that_stop() -> Result<()> {
     let found = notes()?;
     let mut wrong = Vec::new();
     for &(name, _, _, _, expected) in CASES {

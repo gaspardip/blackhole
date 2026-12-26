@@ -1,5 +1,6 @@
 use super::local_alias::is_exported;
 use super::test_context::{Runner, callback_kind, named_symbol, parameters, runner};
+use super::unreached::unreached;
 use super::values::{
     Invocation, Origin, call_expr, enclosing_call, enclosing_functions, invoked, is_written, key,
     outer, parameter_index, receiver, resolve, site, symbol, type_reference,
@@ -249,11 +250,12 @@ impl Contexts {
     ) -> usize {
         let nodes = ctx.semantic.nodes();
         let span = |id| nodes.get_node(id).span();
-        // Per node, the function whose code it is part of, or the file. None under a skip.
+        let unreached = unreached(ctx);
+        // Per node, the function whose code it is part of, or the file. None where nothing runs.
         let mut part_of = Vec::<Option<NodeId>>::with_capacity(nodes.len());
         for node in ctx.nodes() {
             let id = node.id();
-            part_of.push(if skipped.contains(&id) {
+            part_of.push(if skipped.contains(&id) || unreached[id.index()] {
                 None
             } else if runs_code(node.kind()) {
                 Some(id)
@@ -268,6 +270,7 @@ impl Contexts {
             let known = ctx.counted(self.runs.get(&function).into_iter().flatten());
             let mut known = known
                 .map(|&(call, _)| call)
+                .filter(|&call| !unreached[call.index()])
                 .filter(|&call| !span(function).contains_inclusive(span(call)))
                 .peekable();
             if known.peek().is_none() {
@@ -418,6 +421,10 @@ fn held<'a>(
     let mut parameters = HashMap::new();
     let mut skips = HashMap::<Holder, Vec<Skip>>::new();
     while let Some((held, from, handover)) = pending.pop_front() {
+        // A skip that is never reached is still reported.
+        if certain && unreached(ctx)[handover.call.index()] {
+            continue;
+        }
         let skip = (handover.call, from.filter(|_| !handover.registers));
         let read = (handover.receiver.node_id(), handover.registers, held);
         let received = parameters
