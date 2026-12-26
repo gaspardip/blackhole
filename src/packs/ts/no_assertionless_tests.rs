@@ -10,7 +10,7 @@ use oxc::{
         ast::{ArrowFunctionBody, Expression, Statement},
     },
     span::GetSpan,
-    syntax::symbol::SymbolId,
+    syntax::{node::NodeId, symbol::SymbolId},
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub(crate) const RULE: Rule = Rule {
@@ -294,7 +294,7 @@ fn record_assertion<'a>(
 }
 
 pub(super) struct Inventory {
-    cases: usize,
+    pub(super) cases: Vec<NodeId>,
     assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
     unseen: BTreeSet<u32>,
@@ -302,13 +302,13 @@ pub(super) struct Inventory {
 }
 
 impl Inventory {
-    pub(super) fn counts(&self) -> (usize, usize) {
-        (self.cases, self.assertions.len())
+    pub(super) fn assertion_count(&self) -> usize {
+        self.assertions.len()
     }
 }
 
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
-    let mut cases = 0;
+    let mut cases = Vec::new();
     let mut assertions = BTreeMap::<u32, Option<Finding>>::new();
     let mut helpers = BTreeMap::new();
     let mut unseen = BTreeSet::new();
@@ -386,7 +386,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             continue;
         }
         let skip = super::no_skipped_tests::skip_option(ctx, &inv, parts);
-        if skip.is_some_and(|(_, on)| on == Some("todo")) {
+        if skip.is_some_and(|(_, on, _)| on == Some("todo")) {
             continue;
         }
         let case = parts.case(inv.callee);
@@ -394,7 +394,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         let bodyless = case && body.is_none() && inv.bodyless(ctx, parts);
         // A macro's body is judged where it is declared, and each registration is the case.
         if case && !bodyless && !parts.ava_macro() {
-            cases += 1;
+            cases.push(n.id());
         }
         // A suite or a step needs no assertion of its own, but a constant one inside it is reported.
         // A skip without a body is reported as a skip.

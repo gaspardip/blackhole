@@ -1,3 +1,4 @@
+use super::ava_contexts::contexts;
 use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
@@ -10,7 +11,7 @@ pub(crate) const RULE: Rule = Rule {
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Agents delete failing tests or their assertions and report green.",
-    fix: "Put the test back and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
+    fix: "Put the test back where it runs and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
     run: Run::Diff(check),
 };
 
@@ -28,7 +29,9 @@ fn finding(path: &str, note: String) -> Finding {
 pub(crate) fn holds_a_case(path: &str, kind: SourceType, bytes: &[u8]) -> io::Result<bool> {
     engine::parser_thread(|| {
         engine::test_counts(path, bytes, kind, |ts| {
-            super::no_assertionless_tests::inventory(ts).counts().0 > 0
+            !super::no_assertionless_tests::inventory(ts)
+                .cases
+                .is_empty()
         })
         .0
     })?
@@ -85,12 +88,7 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
-        let count = |ts: &engine::TsCtx<'_>| {
-            (
-                super::no_assertionless_tests::inventory(ts).counts(),
-                boundary::runtime_specifiers(ts),
-            )
-        };
+        let count = |ts: &engine::TsCtx<'_>| (Counts::read(ts), boundary::runtime_specifiers(ts));
         let (parsed, diagnostics) = engine::parser_thread(|| {
             let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
                 before.as_ref().map(|_| count(ts)).unwrap_or_default()
@@ -102,7 +100,7 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         })?
         .map_err(|_| panicked(new))?;
         if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
-            let mut notes = compare(base_counts, head_counts);
+            let mut notes = compare(&base_counts, &head_counts);
             let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;
             for subject in subjects(ctx.base, old, kind, &base_imports, ctx.batch)? {
                 let moved = ctx
@@ -125,17 +123,45 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
     Ok(())
 }
 
-fn compare(
-    (cases_before, assertions_before): (usize, usize),
-    (cases_after, assertions_after): (usize, usize),
-) -> Vec<String> {
+#[derive(Default)]
+struct Counts {
+    cases: usize,
+    running: usize,
+    skips: usize,
+    assertions: usize,
+}
+
+impl Counts {
+    fn read(ctx: &engine::TsCtx<'_>) -> Self {
+        let inventory = super::no_assertionless_tests::inventory(ctx);
+        let mut skips = engine::Findings::default();
+        let skipped = super::no_skipped_tests::report(ctx, &mut skips);
+        Self {
+            cases: inventory.cases.len(),
+            running: contexts(ctx).running(ctx, &skipped, &inventory.cases),
+            skips: skips.count(),
+            assertions: inventory.assertion_count(),
+        }
+    }
+}
+
+fn compare(before: &Counts, after: &Counts) -> Vec<String> {
+    // A removed test has its own note, and each further skip is a finding of ts/no-skipped-tests.
+    let explained =
+        before.cases.saturating_sub(after.cases) + after.skips.saturating_sub(before.skips);
     [
-        ("test cases", cases_before, cases_after),
-        ("assertions", assertions_before, assertions_after),
+        ("test cases", before.cases, after.cases, 0),
+        (
+            "tests outside a skip",
+            before.running,
+            after.running,
+            explained,
+        ),
+        ("assertions", before.assertions, after.assertions, 0),
     ]
     .into_iter()
-    .filter(|&(_, from, to)| to < from)
-    .map(|(label, from, to)| format!("{label} {from} -> {to}"))
+    .filter(|&(_, from, to, explained)| to + explained < from)
+    .map(|(label, from, to, _)| format!("{label} {from} -> {to}"))
     .collect()
 }
 

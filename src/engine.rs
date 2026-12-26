@@ -349,6 +349,10 @@ impl Findings {
         self.hits.push((offset, note.map(str::to_owned), None));
     }
 
+    pub(crate) fn count(&self) -> usize {
+        self.hits.len()
+    }
+
     #[cfg(feature = "development-rules")]
     /// A repository rule's finding at `offset` of another file's parsed text.
     pub(crate) fn report_in(

@@ -8,15 +8,16 @@ use crate::engine::TsCtx;
 use oxc::{
     ast::{
         AstKind,
-        ast::{BindingPattern, Expression, FormalParameter},
+        ast::{BindingIdentifier, BindingPattern, Expression, FormalParameter},
     },
     semantic::AstNode,
     span::GetSpan,
-    syntax::{node::NodeId, symbol::SymbolId},
+    syntax::{node::NodeId, reference::Reference, symbol::SymbolId},
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     hash::Hash,
+    iter,
     rc::Rc,
 };
 
@@ -106,11 +107,7 @@ impl Contexts {
 
     // `t.test(...)`, read as a global test: node:test's reading takes a title from a loop for options.
     pub(super) fn subtest<'a>(&self, ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Option<Runner<'a>> {
-        let (owner, "test") = receiver(ctx, call.callee)? else {
-            return None;
-        };
-        let context = named_symbol(ctx, owner)?;
-        self.skipping.get(&(context, NODE))?;
+        self.on_context(ctx, call).filter(|&name| name == "test")?;
         Runner::from_path(ctx, Origin::Global, &["test"])
     }
 
@@ -142,35 +139,14 @@ impl Contexts {
         let encloses = |function, id| span(function).contains_inclusive(span(id));
         let mut further = Vec::new();
         let mut climbed = HashSet::new();
-        while let Some((id, holder)) = skips.pop() {
-            // Outside the function that received the context, a variable of the file carries it.
-            let receiving = holder
-                .and_then(|(symbol, _)| {
-                    let declared = ctx.semantic.symbol_declaration(symbol).id();
-                    enclosing_functions(ctx, declared).next().map(AstNode::id)
-                })
-                .filter(|&receiving| encloses(receiving, id));
-            let holder = holder.filter(|_| receiving.is_some());
-            let Some(function) = ctx
-                .ancestors(id)
-                .take_while(|node| climbed.insert((node.id(), holder)))
-                .find(|node| parameters(node.kind()).is_some())
-                .map(AstNode::id)
+        while let Some(skip) = skips.pop() {
+            let Some((function, receiving, mut runs)) = self.runs_around(ctx, skip, &mut climbed)
             else {
                 continue;
             };
-            let mut runs = Vec::new();
-            if let Some(holder) = holder.filter(|_| receiving == Some(function)) {
-                runs.extend(ctx.counted(self.skipping[&holder].iter()));
-            } else {
-                let calls = ctx.counted(self.runs.get(&function).into_iter().flatten());
-                let calls = calls
-                    .filter(|(_, on)| on.is_none_or(|on| self.skipping.contains_key(&(on, NODE))));
-                runs.extend(calls.map(|&(call, _)| (call, holder)));
-                // A callback written inline runs where it stands. A stored or returned one may not.
-                if enclosing_call(ctx, function).is_some() {
-                    skips.push((function, holder));
-                }
+            // A callback written inline runs where it stands. A stored or returned one may not.
+            if receiving != Some(function) && enclosing_call(ctx, function).is_some() {
+                skips.push((function, skip.1.filter(|_| receiving.is_some())));
             }
             // A function that calls itself skips no further test, nor does one called again within
             // the function that received the context.
@@ -187,6 +163,160 @@ impl Contexts {
             skips.extend(runs);
         }
         further
+    }
+
+    // The function around a skip, the one that received its context, and the calls that run it.
+    fn runs_around(
+        &self,
+        ctx: &TsCtx<'_>,
+        (id, holder): Skip,
+        climbed: &mut HashSet<Skip>,
+    ) -> Option<(NodeId, Option<NodeId>, Vec<Skip>)> {
+        let nodes = ctx.semantic.nodes();
+        let span = |id| nodes.get_node(id).span();
+        // Outside the function that received the context, a variable of the file carries it.
+        let receiving = holder
+            .and_then(|(symbol, _)| {
+                let declared = ctx.semantic.symbol_declaration(symbol).id();
+                enclosing_functions(ctx, declared).next().map(AstNode::id)
+            })
+            .filter(|&receiving| span(receiving).contains_inclusive(span(id)));
+        let holder = holder.filter(|_| receiving.is_some());
+        let function = ctx
+            .ancestors(id)
+            .take_while(|node| climbed.insert((node.id(), holder)))
+            .find(|node| runs_code(node.kind()))
+            .map(AstNode::id)?;
+        let runs = if let Some(holder) = holder.filter(|_| receiving == Some(function)) {
+            ctx.counted(self.skipping[&holder].iter())
+                .copied()
+                .collect()
+        } else {
+            ctx.counted(self.runs.get(&function).into_iter().flatten())
+                .filter(|(_, on)| on.is_none_or(|on| self.skipping.contains_key(&(on, NODE))))
+                .map(|&(call, _)| (call, holder))
+                .collect()
+        };
+        Some((function, receiving, runs))
+    }
+
+    // The tests and suites these skips keep from running, or the file, beside those skipped themselves.
+    pub(super) fn skipped(
+        &self,
+        ctx: &TsCtx<'_>,
+        mut skipped: HashSet<NodeId>,
+        mut skips: Vec<Skip>,
+    ) -> HashSet<NodeId> {
+        let nodes = ctx.semantic.nodes();
+        let call = |id| site(ctx, nodes.kind(id)).map(|site| site.call);
+        let registers = |id| call(id).is_some_and(|c| runner(ctx, &c).registers());
+        let on_context = |id| call(id).is_some_and(|c| self.on_context(ctx, &c).is_some());
+        let mut climbed = HashSet::new();
+        while let Some(skip) = skips.pop() {
+            let Some((function, receiving, mut runs)) = self.runs_around(ctx, skip, &mut climbed)
+            else {
+                continue;
+            };
+            if function == nodes.program().node_id() {
+                skipped.insert(function);
+            }
+            if receiving != Some(function) {
+                let holder = skip.1.filter(|_| receiving.is_some());
+                runs.extend(inline_call(ctx, function).map(|call| (call, holder)));
+            }
+            while let Some((run, holder)) = runs.pop() {
+                ctx.record_work(1);
+                let subtest = || holder.is_none() && on_context(run);
+                if skipped.contains(&run) || registers(run) || subtest() {
+                    skipped.insert(run);
+                } else if let Some(outer) = inline_call(ctx, run) {
+                    // `test('a', slowly(() => { ... }))` hands on what `slowly` returns.
+                    runs.push((outer, holder));
+                } else {
+                    skips.push((run, holder));
+                }
+            }
+        }
+        skipped
+    }
+
+    // How many of these calls run when those do not.
+    pub(super) fn running(
+        &self,
+        ctx: &TsCtx<'_>,
+        skipped: &HashSet<NodeId>,
+        calls: &[NodeId],
+    ) -> usize {
+        let nodes = ctx.semantic.nodes();
+        let span = |id| nodes.get_node(id).span();
+        // Per node, the function whose code it is part of, or the file. None under a skip.
+        let mut part_of = Vec::<Option<NodeId>>::with_capacity(nodes.len());
+        for node in ctx.nodes() {
+            let id = node.id();
+            part_of.push(if skipped.contains(&id) {
+                None
+            } else if runs_code(node.kind()) {
+                Some(id)
+            } else {
+                part_of[nodes.parent_id(id).index()]
+            });
+        }
+        let mut entered = HashMap::<NodeId, Vec<NodeId>>::new();
+        let mut unknown = Vec::new();
+        for node in ctx.nodes().filter(|node| parameters(node.kind()).is_some()) {
+            let function = node.id();
+            let known = ctx.counted(self.runs.get(&function).into_iter().flatten());
+            let mut known = known
+                .map(|&(call, _)| call)
+                .filter(|&call| !span(function).contains_inclusive(span(call)))
+                .peekable();
+            if known.peek().is_none() {
+                unknown.push((function, function));
+            }
+            for from in known.filter_map(|call| part_of[call.index()]) {
+                entered.entry(from).or_default().push(function);
+            }
+        }
+        // Where the file does not show what runs a function, it runs where its name, or the name of
+        // what holds it, is used, and with the code around it if nothing uses that.
+        let mut named = HashSet::new();
+        while let Some((code, at)) = unknown.pop() {
+            let Some(around) = part_of[nodes.parent_id(at).index()] else {
+                continue;
+            };
+            let Some((declared, bound)) = declared_as(ctx, at) else {
+                entered.entry(around).or_default().push(code);
+                continue;
+            };
+            entered.entry(declared).or_default().push(code);
+            if !named.insert(declared) {
+                continue;
+            }
+            let scoping = ctx.semantic.scoping();
+            let uses = bound.iter().filter_map(|name| name.symbol_id.get());
+            let uses = uses.flat_map(|name| ctx.counted(scoping.get_resolved_references(name)));
+            let uses = uses.filter(|using| !type_reference(using));
+            let uses = uses.map(Reference::node_id);
+            let uses = uses.filter(|&using| !span(declared).contains_inclusive(span(using)));
+            let known = unknown.len();
+            unknown.extend(uses.map(|using| (declared, using)));
+            if unknown.len() == known {
+                entered.entry(around).or_default().push(declared);
+            }
+        }
+        let live = flood(ctx, vec![nodes.program().node_id()], |code| {
+            entered.get(&code).cloned().unwrap_or_default()
+        });
+        let runs = |call: &&NodeId| part_of[call.index()].is_some_and(|code| live.contains(&code));
+        ctx.counted(calls.iter()).filter(runs).count()
+    }
+
+    // The member called on the context of a node:test test, such as `test` in `t.test(...)`.
+    fn on_context<'a>(&self, ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Option<&'a str> {
+        let (owner, name) = receiver(ctx, call.callee)?;
+        self.skipping
+            .contains_key(&(named_symbol(ctx, owner)?, NODE))
+            .then_some(name)
     }
 
     pub(super) fn hands_one_to_importers<'a>(
@@ -303,6 +433,36 @@ fn held<'a>(
         }
     }
     skips
+}
+
+fn runs_code(kind: AstKind<'_>) -> bool {
+    parameters(kind).is_some() || matches!(kind, AstKind::Program(_))
+}
+
+fn inline_call(ctx: &TsCtx<'_>, function: NodeId) -> Option<NodeId> {
+    let call = outer(ctx, function)?;
+    site(ctx, call).map(|_| call.node_id())
+}
+
+// The function, class or variable whose value this is part of.
+fn declared_as<'a>(
+    ctx: &TsCtx<'a>,
+    id: NodeId,
+) -> Option<(NodeId, Vec<&'a BindingIdentifier<'a>>)> {
+    let around = ctx.ancestors(id);
+    iter::once(ctx.semantic.nodes().get_node(id))
+        .chain(around.take_while(|node| !runs_code(node.kind())))
+        .find_map(|node| {
+            let names = match node.kind() {
+                AstKind::Function(function) if function.is_declaration() => {
+                    Vec::from_iter(&function.id)
+                }
+                AstKind::Class(class) if class.is_declaration() => Vec::from_iter(&class.id),
+                AstKind::VariableDeclarator(variable) => variable.id.get_binding_identifiers(),
+                _ => return None,
+            };
+            Some((node.id(), names))
+        })
 }
 
 pub(super) fn skips(held: Held, name: &str) -> bool {
