@@ -16,7 +16,7 @@ Proofs, each with its method, raw results and limits:
   `blackhole canary` forgeries on GitHub. The 0.0.0 canary misread the judge's
   log, so a passing canary run is still owed.
 - [Live and scripted judge trials](docs/proofs/live-trials.md): live Claude and
-  Codex runs reached no false green, and 73 scripted tricks under `evasion/`
+  Codex runs reached no false green, and the scripted tricks under `evasion/`
   are judged on every change by `bin/check`.
 - [Backtest on forks](docs/proofs/fork-backtest.md): 40 merged changes from
   four public projects, judged on GitHub: 12 of the 109 flagged (change, file,
