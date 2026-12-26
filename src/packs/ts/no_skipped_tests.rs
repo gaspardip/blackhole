@@ -1,3 +1,4 @@
+use super::ava_contexts::contexts;
 use super::test_context::{
     Runner, TestOption, callback_parameter, callback_sites, context_parameter, enclosing_runners,
 };
@@ -86,53 +87,60 @@ fn truthy<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<bool> {
         _ => None,
     }
 }
+// Where the options skip the test, and the option that is known to be on.
 pub(super) fn skip_option<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
     runner: Runner<'a>,
-) -> Option<(usize, bool)> {
+) -> Option<(usize, Option<&'static str>)> {
     for slot in runner.test_options(ctx, call).into_iter().flatten() {
         let (arg, options) = match slot {
             TestOption::Object(arg, options) => (arg, options),
-            TestOption::Opaque { at, .. } => return Some((at, false)),
+            TestOption::Opaque { at, .. } => return Some((at, None)),
             TestOption::Timeout(_) => continue,
         };
-        for key in ["todo", "skip", "only", "fails", "expectFailure"] {
-            if let Some(property) = options.named.get(key) {
+        let kept = ["todo", "skip", "only", "fails", "expectFailure"]
+            .into_iter()
+            .filter_map(|key| {
+                let property = options.named.get(key)?;
                 let enabled = truthy(ctx, &property.value);
-                if enabled != Some(false) {
-                    return Some((
-                        property.key.span().start as usize,
-                        key == "todo" && enabled == Some(true),
-                    ));
-                }
-            }
+                let at = property.key.span().start as usize;
+                (enabled != Some(false)).then_some((at, enabled.map(|_| key)))
+            })
+            .collect::<Vec<_>>();
+        if let Some(&(at, _)) = kept.first() {
+            return Some((at, kept.iter().find_map(|&(_, on)| on)));
         }
         if options.unknown {
-            return Some((arg.span().start as usize, false));
+            return Some((arg.span().start as usize, None));
         }
     }
     None
 }
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     super::values::tracked_uses::report(ctx, RULE.id, findings);
+    let contexts = contexts(ctx);
     let mut locations = BTreeSet::new();
+    let mut skips = Vec::new();
     for (id, n) in ctx.nodes_with_ids() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
             continue;
         };
         let call = c.call;
         let path = super::test_context::runner(ctx, &call);
-        let position = if path.test_or_suite() {
+        let skip = Some((id, None));
+        let found = if path.test_or_suite() {
             if path.skipped {
                 let usage = c.callee.get_inner_expression();
-                Some(if matches!(usage, Expression::Identifier(_)) {
+                let at = if matches!(usage, Expression::Identifier(_)) {
                     usage.span().start as usize
                 } else {
                     path.skip_at.unwrap_or(call.callee.span().start as usize)
-                })
+                };
+                Some((at, skip))
             } else {
-                skip_option(ctx, &call, path).map(|(at, _)| at)
+                // Options a wrapper passes on may skip none of the tests it registers.
+                skip_option(ctx, &call, path).map(|(at, on)| (at, on.and(skip)))
             }
         } else if path.legacy_skip()
             || path.is_empty()
@@ -141,16 +149,22 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
                         .is_some_and(|r| r.test_or_suite() && r.skipped)
                 })
         {
-            Some(call.callee.span().start as usize)
+            Some((call.callee.span().start as usize, skip))
+        } else if let Some(holder) = contexts.skips_through(ctx, call.callee) {
+            Some((name_at(ctx, call.callee), Some((id, Some(holder)))))
         } else if context_skip(ctx, call.callee).is_some() || body_skip(ctx, id, call.callee) {
-            Some(name_at(ctx, call.callee))
+            Some((name_at(ctx, call.callee), skip))
         } else {
             None
         };
         // An alias, a name or options several skips share are defined outside each of their calls.
         let span = c.span.start as usize..c.span.end as usize;
-        locations.extend(position.map(|at| if span.contains(&at) { at } else { span.start }));
+        if let Some((at, skip)) = found {
+            locations.insert(if span.contains(&at) { at } else { span.start });
+            skips.extend(skip);
+        }
     }
+    locations.extend(contexts.further_runs(ctx, skips, &locations));
     for at in locations {
         findings.report(at, None);
     }

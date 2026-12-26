@@ -1003,3 +1003,58 @@ fn contexts_scale_linearly() {
         assert_growth(small, large, 9, label);
     }
 }
+
+#[test]
+fn skips_in_shared_functions_scale_linearly() {
+    let rule = registry()
+        .iter()
+        .find(|r| r.id == "ts/no-skipped-tests")
+        .unwrap();
+    let each = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
+    for label in ["uses", "names", "helpers", "kept contexts", "branches"] {
+        let [small, large] = [100, 800].map(|n| {
+            let (body, reported) = match label {
+                "kept contexts" => (
+                    each(n, &|i| {
+                        format!("let k{i};\nbeforeEach(t => {{ k{i} = t; }});\n")
+                    }) + &format!(
+                        "const off = () => {{ {} }};\n",
+                        each(n, &|i| format!("k{i}.skip(); "))
+                    ) + &each(n, &|i| format!("test('{i}', () => off());\n")),
+                    2 * n - 1,
+                ),
+                "uses" => (
+                    format!("const off = t => {{ {} }};\n", "t.skip(); ".repeat(n))
+                        + &each(n, &|i| format!("test('{i}', t => off(t));\n")),
+                    2 * n - 1,
+                ),
+                "names" => (
+                    format!(
+                        "const off = ({{ {} skip }}) => skip();\n",
+                        each(n, &|i| format!("a{i}, "))
+                    ) + &each(n, &|i| format!("test('{i}', t => off(t));\n")),
+                    n,
+                ),
+                "helpers" => (
+                    each(n, &|i| {
+                        format!("const f{} = t => {{ f{i}(t); t.skip(); }};\n", i + 1)
+                    }) + &format!("const f0 = t => t.skip();\ntest('x', t => f{n}(t));\n"),
+                    n + 1,
+                ),
+                _ => (
+                    format!(
+                        "test('x', t => {{ {} t.log(); }});\n",
+                        each(n, &|i| format!("if (on({i})) t.skip(); else "))
+                    ),
+                    n,
+                ),
+            };
+            let text = String::from("import {beforeEach, test} from 'vitest';\n") + &body;
+            let (hits, work) =
+                run_with_work(std::slice::from_ref(rule), "case.test.js", text.as_bytes());
+            assert_eq!(hits.len(), reported, "{label}");
+            work
+        });
+        assert_growth(small, large, 9, label);
+    }
+}
