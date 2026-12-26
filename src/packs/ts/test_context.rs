@@ -716,6 +716,10 @@ fn may_hold_function<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> bool {
     false
 }
 
+fn declares_ava_macro<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> bool {
+    call_expr(resolve(ctx, value)).is_some_and(|call| runner(ctx, &invoked(ctx, call)).ava_macro())
+}
+
 impl<'a> Invocation<'a> {
     // The arguments that can be the body this runner calls.
     fn callbacks(
@@ -774,7 +778,6 @@ impl<'a> Invocation<'a> {
     }
 
     // AVA runs `test([title], implementation, ...data)`, and the data may hold functions.
-    // Only a slot read for certain is the body: an unreadable title or a macro abstains.
     fn ava_implementation(
         &self,
         ctx: &TsCtx<'a>,
@@ -788,11 +791,21 @@ impl<'a> Invocation<'a> {
                     .unwrap_or(first),
             );
         }
-        if string_title(ctx, first) {
+        if string_title(ctx, first) || self.presumes_title(ctx, runner) {
             self.arg(1)
         } else {
             Some(first)
         }
+    }
+
+    pub(super) fn presumes_title(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> bool {
+        runner.is_ava()
+            && self.arg(0).is_some_and(|first| {
+                callback_kind(ctx, first).is_none()
+                    && properties(ctx, first).is_none()
+                    && !declares_ava_macro(ctx, first)
+                    && !string_title(ctx, first)
+            })
     }
 
     pub(super) fn test_body(&self, ctx: &TsCtx<'a>, runner: Runner<'a>) -> Option<oxc::span::Span> {

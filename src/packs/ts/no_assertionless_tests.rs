@@ -94,6 +94,7 @@ fn tautology<'a>(
     })
 }
 type Finding = (usize, Option<&'static str>);
+const PRESUMED_TITLE: &str = "cannot read the first argument, so the function after it counts as the test; if the first is a macro, put a title before it";
 const UNPLANNED_PASS: &str =
     "`t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced";
 const AVA_ASSERTIONS: &[&str] = &[
@@ -188,7 +189,7 @@ pub(super) struct Inventory {
     cases: usize,
     assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
-    tests: Vec<(Option<usize>, Option<oxc::span::Span>)>,
+    tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
 }
 
 impl Inventory {
@@ -287,7 +288,8 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         // A suite or a step needs no assertion of its own, but a constant one inside it is reported.
         // A skip without a body is reported as a skip.
         if body.is_some() || bodyless && !parts.skipped && skip.is_none() {
-            tests.push((case.then(position), body));
+            let note = inv.presumes_title(ctx, parts).then_some(PRESUMED_TITLE);
+            tests.push((case.then(|| (position(), note)), body));
         }
     }
     plans.settle(&mut assertions);
@@ -311,7 +313,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 
 fn report_assertions(
     ctx: &TsCtx<'_>,
-    tests: Vec<(Option<usize>, Option<oxc::span::Span>)>,
+    tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
     assertions: &BTreeMap<u32, Option<Finding>>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     findings: &mut Findings,
@@ -337,10 +339,10 @@ fn report_assertions(
                 helper
             }));
         }
-        if let Some(start) = case
+        if let Some(finding) = case
             && !asserted
         {
-            at.insert((start, None));
+            at.insert(finding);
         }
     }
     for (pos, note) in at {
