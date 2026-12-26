@@ -1,4 +1,5 @@
-use super::test_context::{callback_body, callback_kind, context_parameter};
+use super::ava_contexts::ava_contexts;
+use super::test_context::{callback_body, callback_kind, context_parameter, named_symbol};
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{ast::ast::Expression, span::GetSpan, syntax::symbol::SymbolId};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -98,7 +99,6 @@ const PRESUMED_TITLE: &str = "cannot read the first argument, so the function af
 const UNPLANNED_PASS: &str =
     "`t.pass()` proves nothing unless `t.plan(n)` counts it; assert on what the code produced";
 const AVA_ASSERTIONS: &[&str] = &[
-    "pass",
     "fail",
     "assert",
     "truthy",
@@ -122,12 +122,15 @@ const AVA_ASSERTIONS: &[&str] = &[
 // AVA hands each test its assertions as the callback's first parameter (`t.is(...)`).
 fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(SymbolId, &'a str)> {
     let (owner, key) = super::values::receiver(ctx, callee)?;
-    if key != "plan" && !AVA_ASSERTIONS.contains(&key) {
-        return None;
-    }
-    let id = context_parameter(ctx, owner, |r, index| {
-        index == 0 && r.is_ava() && r.test_not_hook()
-    })?;
+    let id = match key {
+        "plan" | "pass" => context_parameter(ctx, owner, |r, index| {
+            index == 0 && r.is_ava() && r.test_not_hook()
+        }),
+        _ if AVA_ASSERTIONS.contains(&key) => {
+            named_symbol(ctx, owner).filter(|&id| ava_contexts(ctx).holds(id))
+        }
+        _ => None,
+    }?;
     Some((id, key))
 }
 
@@ -189,6 +192,7 @@ pub(super) struct Inventory {
     cases: usize,
     assertions: BTreeMap<u32, Option<Finding>>,
     helpers: BTreeMap<u32, oxc::span::Span>,
+    unseen: BTreeSet<u32>,
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
 }
 
@@ -202,6 +206,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = 0;
     let mut assertions = BTreeMap::<u32, Option<Finding>>::new();
     let mut helpers = BTreeMap::new();
+    let mut unseen = BTreeSet::new();
     let mut tests = Vec::new();
     let mut plans = Plans::default();
     for n in ctx.nodes() {
@@ -214,12 +219,13 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             _ => c.span.start as usize,
         };
         let parts = super::test_context::runner(ctx, &inv);
-        if parts.is_empty()
-            && let Some(body) = callback_kind(ctx, inv.callee).and_then(callback_body)
-        {
-            helpers.insert(c.span.start, body);
-        }
         if parts.is_empty() {
+            if let Some(body) = callback_kind(ctx, inv.callee).and_then(callback_body) {
+                helpers.insert(c.span.start, body);
+            }
+            if ava_contexts(ctx).hands_one_to_importers(ctx, &inv) {
+                unseen.insert(c.span.start);
+            }
             record_assertion(
                 ctx,
                 (c.callee, &inv, c.span.start),
@@ -297,6 +303,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         cases,
         assertions,
         helpers,
+        unseen,
         tests,
     }
 }
@@ -306,9 +313,10 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
         tests,
         assertions,
         helpers,
+        unseen,
         ..
     } = inventory(ctx);
-    report_assertions(ctx, tests, &assertions, &helpers, findings);
+    report_assertions(ctx, tests, &assertions, &helpers, &unseen, findings);
 }
 
 fn report_assertions(
@@ -316,6 +324,7 @@ fn report_assertions(
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
     assertions: &BTreeMap<u32, Option<Finding>>,
     helpers: &BTreeMap<u32, oxc::span::Span>,
+    unseen: &BTreeSet<u32>,
     findings: &mut Findings,
 ) {
     let mut at = BTreeSet::new();
@@ -330,6 +339,7 @@ fn report_assertions(
             }
             let mut scope = assertions.range(body.start..body.end).peekable();
             asserted |= scope.peek().is_some();
+            asserted |= unseen.range(body.start..body.end).next().is_some();
             at.extend(scope.filter_map(|(_, &finding)| {
                 ctx.record_work(1);
                 finding

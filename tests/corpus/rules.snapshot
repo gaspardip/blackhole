@@ -373,6 +373,34 @@ rules/core/unparseable/reject/rejects-aliased-native-responses-in-config-06/tree
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:11:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:12:15 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-body-in-an-object.test.ts:13:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:13:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:19:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:30:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:39:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:51:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-helper.test.ts:9:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:101:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:114:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:119:2 ts/no-assertionless-tests cannot read the first argument, so the function after it counts as the test; if the first is a macro, put a title before it
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:125:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:135:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:144:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:14:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:153:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:158:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:164:16 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:23:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:29:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:41:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:44:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:5:2 ts/no-assertionless-tests cannot read the first argument, so the function after it counts as the test; if the first is a macro, put a title before it
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:60:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:67:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:74:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:81:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:88:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-parameter.test.ts:94:2 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/ava-context-in-a-wrapped-default.test.ts:10:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-context-log.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-context-log.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/ava-destructured-context.test.ts:3:1 ts/no-assertionless-tests
@@ -434,6 +462,7 @@ rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:20:1 ts/no-as
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/node-without-a-body.test.ts:9:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/only-a-done-fail.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-named-step.spec.ts:4:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:14:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/playwright-constant-in-a-suite-hook.spec.ts:6:3 ts/no-assertionless-tests

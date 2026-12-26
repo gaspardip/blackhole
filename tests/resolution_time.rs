@@ -933,3 +933,50 @@ fn repeated_races_over_one_array_scale_linearly() {
         assert_growth(small, large, 9, label);
     }
 }
+
+#[test]
+fn ava_contexts_scale_linearly() {
+    let rule = registry()
+        .iter()
+        .find(|r| r.id == "ts/no-assertionless-tests")
+        .unwrap();
+    let each = |n: usize, line: &dyn Fn(usize) -> String| (0..n).map(line).collect::<String>();
+    for label in ["helpers", "calls", "wrappers", "parameters"] {
+        let [small, large] = [100, 800].map(|n| {
+            let (body, reported) = match label {
+                "helpers" => (
+                    each(n, &|i| format!("const f{i} = t => {{ f{}(t); }};\n", i + 1))
+                        + "test('x', t => f0(t));\n",
+                    1,
+                ),
+                "calls" => (
+                    String::from("export const f = run => { test('x', t => run(t)); };\n")
+                        + &each(n, &|i| format!("f(c => c.log({i}));\n")),
+                    1,
+                ),
+                "wrappers" => (
+                    each(n, &|i| {
+                        let next = i + 1;
+                        format!("export const f{i} = run => {{ test('{i}', t => run(t)); f{next}(run); }};\n")
+                    }) + "f0(c => c.log(1));\n",
+                    n,
+                ),
+                _ => (
+                    format!(
+                        "export const f = ({}) => {{ {} }};\n{}",
+                        each(n, &|i| format!("run{i}, ")),
+                        each(n, &|i| format!("test('{i}', t => run{i}(t)); ")),
+                        each(n, &|i| format!("export type F{i} = typeof f;\n")),
+                    ),
+                    0,
+                ),
+            };
+            let text = String::from("import test from 'ava';\n") + &body;
+            let (hits, work) =
+                run_with_work(std::slice::from_ref(rule), "case.test.ts", text.as_bytes());
+            assert_eq!(hits.len(), reported, "{label}");
+            work
+        });
+        assert_growth(small, large, 9, label);
+    }
+}
