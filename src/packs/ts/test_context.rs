@@ -653,7 +653,7 @@ impl<'a> Runner<'a> {
 }
 
 pub(super) fn callback_kind<'a>(ctx: &TsCtx<'a>, arg: &'a Expression<'a>) -> Option<AstKind<'a>> {
-    match binding_value(ctx, arg) {
+    match resolve(ctx, arg) {
         Expression::ArrowFunctionExpression(f) => Some(AstKind::ArrowFunctionExpression(f)),
         Expression::FunctionExpression(f) => Some(AstKind::Function(f)),
         Expression::Identifier(id) => {
