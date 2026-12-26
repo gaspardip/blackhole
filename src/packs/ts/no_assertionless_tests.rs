@@ -124,7 +124,9 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
     if key != "plan" && !AVA_ASSERTIONS.contains(&key) {
         return None;
     }
-    let id = context_parameter(ctx, owner, |r, index| index == 0 && r.is_ava() && r.case())?;
+    let id = context_parameter(ctx, owner, |r, index| {
+        index == 0 && r.is_ava() && r.test_not_hook()
+    })?;
     Some((id, key))
 }
 
@@ -268,15 +270,9 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                 *finding = Some((position(), None));
             }
         }
-        if !parts.case()
+        if !parts.case(inv.callee)
             || parts.todo
             || super::no_skipped_tests::skip_option(ctx, &inv, parts).is_some_and(|(_, todo)| todo)
-            || c.callee.get_member_expr().is_some_and(|m| {
-                matches!(
-                    super::values::MemberKeys(ctx).read(m),
-                    Some("each" | "for" | "extend")
-                )
-            })
         {
             continue;
         }

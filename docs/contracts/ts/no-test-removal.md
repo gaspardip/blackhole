@@ -40,14 +40,22 @@ The count covers these forms in parsed JavaScript and TypeScript. An
 invocation site can be a call, an optional call, a `new` expression or a
 tagged template.
 
-1. Test cases are invocation sites whose resolved runner starts with `it`,
-   `test` or `specify`. The runner recognizes globals and supported exports
-   from `vitest`, `@jest/globals`, `node:test`, `@playwright/test` and `ava`,
-   including aliases the resolver can follow. Hooks, a recognized `todo`
-   modifier and a truthy `todo` runner option exclude the site. Direct member
-   invocations of `each`, `for` and `extend` are factories and are excluded, and
-   so is an AVA `test.macro` declaration. A parameterized test registration,
-   including one that uses an AVA macro, counts once at its invocation site.
+1. Test cases are invocation sites that register a test: the resolved runner
+   path starts with `it`, `test` or `specify`, and every later name keeps it a
+   test. Those are `only`, `skip`, `fixme`, `fail`, `fails`, `failing`,
+   `expectFailure`, `concurrent`, `sequential`, `serial`, and the factories
+   `each`, `for`, `extend`, `override`, `scoped`, `if` and any name ending in
+   `If`, such as `runIf`. Hooks and every other member, such as
+   `test.setTimeout`, `test.use`, `test.step` and `test.describe`, are not cases
+   (`setting-in-place-of-a-case`). A factory registers nothing until its result
+   is called, so the call that makes the table or the extended test is excluded
+   (`factory-in-place-of-a-case`, `condition-in-place-of-a-case`,
+   `overridden-case-removed`), and so is an AVA `test.macro` declaration. A
+   recognized `todo` modifier and a truthy `todo` runner option exclude the
+   site. The runner recognizes globals and supported exports from `vitest`,
+   `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including aliases
+   the resolver can follow. A parameterized test registration, including one
+   that uses an AVA macro, counts once at its invocation site.
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
    assert modules. When the resolver finds no runner, a site also counts
