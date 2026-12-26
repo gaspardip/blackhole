@@ -386,7 +386,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             continue;
         }
         let skip = super::no_skipped_tests::skip_option(ctx, &inv, parts);
-        if skip.is_some_and(|(_, todo)| todo) {
+        if skip.is_some_and(|(_, on)| on == Some("todo")) {
             continue;
         }
         let case = parts.case(inv.callee);

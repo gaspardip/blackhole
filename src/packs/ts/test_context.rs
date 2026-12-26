@@ -1,4 +1,4 @@
-use super::ava_contexts::{AVA, NODE, VITEST};
+use super::ava_contexts::{AVA, NODE, PLAYWRIGHT, VITEST, skips};
 use super::values::MemberKeys;
 use super::values::{
     Invocation, Origin, Properties, binding_value, call_expr, declaration, initializer, invoked,
@@ -348,12 +348,8 @@ impl Runner<'_> {
     // Whether calling `name` on the callback's parameter at `index` skips the test or expects it to
     // fail. Vitest hands `test.for` the row first and `test.each` nothing but rows.
     pub(super) fn context_skips(&self, index: usize, name: &str) -> bool {
-        let names: &[&str] = match self.option_syntax {
-            OptionSyntax::Node => &["skip", "todo"],
-            OptionSyntax::Playwright => &["skip", "fixme", "fail"],
-            _ => &["skip"],
-        };
-        names.contains(&name) && self.context_index() == Some(index)
+        self.context()
+            .is_some_and(|(at, held)| at == index && skips(held, name))
     }
 
     fn context_index(&self) -> Option<usize> {
@@ -372,7 +368,8 @@ impl Runner<'_> {
             OptionSyntax::Ava => self.test_not_hook().then_some((0, AVA)),
             OptionSyntax::Flexible => Some((self.context_index()?, VITEST)),
             OptionSyntax::Node => Some((self.context_index()?, NODE)),
-            _ => None,
+            OptionSyntax::Playwright => Some((self.context_index()?, PLAYWRIGHT)),
+            OptionSyntax::Named => None,
         }
     }
 
