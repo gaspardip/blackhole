@@ -58,6 +58,7 @@ mod packs {
         pub(crate) mod reflect_method;
         mod regions;
         mod saved_methods;
+        mod skip_conditions;
         pub(crate) mod strict_msw;
         pub(crate) mod test_context;
         pub(crate) mod test_file_names;

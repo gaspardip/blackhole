@@ -67,19 +67,22 @@ const RETURNS: u8 = 1;
 const BREAKS: u8 = 2;
 const CONTINUES: u8 = 4;
 
-// Per node, whether a condition can keep control from it, or a `try` can hide that it failed.
-pub(super) fn conditional<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [bool] {
+// Per node, how many conditions can keep control from it, or a `try` hide that it failed.
+pub(super) fn conditional<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [u32] {
     ctx.resolution.conditional.get_or_init(|| {
         let nodes = ctx.semantic.nodes();
-        let mut conditional = unreached(ctx).to_vec();
+        let mut conditional = unreached(ctx)
+            .iter()
+            .map(|&u| u32::from(u))
+            .collect::<Vec<_>>();
         let mut leaves = vec![0; nodes.len()];
         for index in ctx.counted((0..nodes.len()).rev()) {
-            if conditional[index] {
+            if conditional[index] > 0 {
                 continue;
             }
             let id = NodeId::from_usize(index);
             let kind = nodes.kind(id);
-            let mut cut = |id: NodeId| conditional[id.index()] = true;
+            let mut cut = |id: NodeId| conditional[id.index()] = 1;
             match kind {
                 AstKind::BreakStatement(jump) if jump.label.is_none() => leaves[index] = BREAKS,
                 AstKind::ContinueStatement(jump) if jump.label.is_none() => {
@@ -140,7 +143,7 @@ pub(super) fn conditional<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [bool] {
         }
         for node in ctx.nodes() {
             let parent = nodes.parent_id(node.id());
-            conditional[node.id().index()] |= conditional[parent.index()];
+            conditional[node.id().index()] += conditional[parent.index()];
         }
         conditional
     })

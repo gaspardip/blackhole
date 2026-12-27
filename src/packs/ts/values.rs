@@ -41,7 +41,7 @@ pub(crate) struct Resolution<'a> {
         OnceCell<HashMap<oxc::syntax::node::NodeId, Vec<super::test_context::CallbackSite<'a>>>>,
     pub(super) contexts: OnceCell<super::ava_contexts::Contexts>,
     pub(super) unreached: OnceCell<Vec<bool>>,
-    pub(super) conditional: OnceCell<Vec<bool>>,
+    pub(super) conditional: OnceCell<Vec<u32>>,
     pub(super) supertest_made: RefCell<HashMap<oxc::span::Span, bool>>,
     unreadable: OnceCell<HashSet<SymbolId>>,
     assignments: OnceCell<HashMap<SymbolId, Vec<Write<'a>>>>,
@@ -460,7 +460,7 @@ pub(super) fn any_value<'a>(
 pub(super) fn any_assigned_path<'a>(
     ctx: &TsCtx<'a>,
     initial: &'a Expression<'a>,
-    matches: impl Fn(Origin, &[&str]) -> bool,
+    matches: impl Fn(Origin, &[&'a str]) -> bool,
 ) -> bool {
     any_value(ctx, initial, |e| {
         origin_path(ctx, e).is_some_and(|(origin, path)| matches(origin, &path))

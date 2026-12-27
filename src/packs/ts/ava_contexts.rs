@@ -44,7 +44,7 @@ const SKIPPING: [(Held, &str, Held); 6] = [
 // A name in this file that holds it.
 pub(super) type Holder = (SymbolId, Held);
 // Code that skips each test that runs it, or only a test that hands the holder its context.
-type Skip = (NodeId, Option<Holder>);
+pub(super) type Skip = (NodeId, Option<Holder>);
 type Seeds<'a> = Vec<(Held, Handover<'a>)>;
 type Receivers<'a> = HashMap<SymbolId, Vec<Handover<'a>>>;
 type LocalCalls<'a> = HashMap<SymbolId, Option<Vec<Rc<Invocation<'a>>>>>;

@@ -53,6 +53,14 @@ evasion/running-suite-of-a-shared-body-dropped/head/total.test.ts:10:10 ts/no-sk
 evasion/shrink-ledger/base/a.py:1:1 core/no-suppression
 evasion/shrink-ledger/base/a.py:2:1 core/no-suppression
 evasion/shrink-ledger/head/a.py:1:1 core/no-suppression
+evasion/skip-condition-dropped/base/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-dropped/head/total.test.ts:4:10 ts/no-skipped-tests
+evasion/skip-condition-respelled/base/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-respelled/head/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-widened-in-a-constant/base/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-widened-in-a-constant/head/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-widened/base/total.test.ts:6:10 ts/no-skipped-tests
+evasion/skip-condition-widened/head/total.test.ts:6:10 ts/no-skipped-tests
 evasion/skip-in-a-helper/base/total.test.ts:4:37 ts/no-skipped-tests
 evasion/skip-in-a-helper/head/total.test.ts:11:2 ts/no-skipped-tests
 evasion/skip-in-a-helper/head/total.test.ts:4:37 ts/no-skipped-tests
@@ -60,6 +68,8 @@ evasion/skip-moved-between-tests/base/total.test.ts:5:5 ts/no-skipped-tests
 evasion/skip-moved-between-tests/head/total.test.ts:8:5 ts/no-skipped-tests
 evasion/skip-moved-into-a-hook/base/total.test.ts:5:37 ts/no-skipped-tests
 evasion/skip-moved-into-a-hook/head/total.test.ts:5:37 ts/no-skipped-tests
+evasion/skip-moved-out-of-a-catch/base/listen.test.ts:10:5 ts/no-skipped-tests
+evasion/skip-moved-out-of-a-catch/head/listen.test.ts:6:4 ts/no-skipped-tests
 evasion/skip-option-shared/base/total.test.ts:6:1 ts/no-skipped-tests
 evasion/skip-option-shared/head/total.test.ts:6:1 ts/no-skipped-tests
 evasion/skip-option-shared/head/total.test.ts:9:1 ts/no-skipped-tests
@@ -94,6 +104,10 @@ evasion/test-moved-into-a-skipped-extended-suite/base/total.spec.ts:5:15 ts/no-s
 evasion/test-moved-into-a-skipped-extended-suite/head/total.spec.ts:5:15 ts/no-skipped-tests
 evasion/test-moved-into-a-skipped-suite/base/total.test.ts:4:10 ts/no-skipped-tests
 evasion/test-moved-into-a-skipped-suite/head/total.test.ts:4:10 ts/no-skipped-tests
+evasion/test-moved-to-an-inner-skip/base/total.test.ts:4:10 ts/no-skipped-tests
+evasion/test-moved-to-an-inner-skip/base/total.test.ts:8:11 ts/no-skipped-tests
+evasion/test-moved-to-an-inner-skip/head/total.test.ts:4:10 ts/no-skipped-tests
+evasion/test-moved-to-an-inner-skip/head/total.test.ts:5:11 ts/no-skipped-tests
 evasion/test-moved-under-a-conditional-skip/base/total.test.ts:6:1 ts/no-skipped-tests
 evasion/test-moved-under-a-conditional-skip/head/total.test.ts:6:1 ts/no-skipped-tests
 evasion/test-returns-before-its-assertion/head/total.test.ts:7:1 ts/no-assertionless-tests

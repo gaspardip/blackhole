@@ -13,11 +13,12 @@ when a directory segment is `__tests__`, `test`, `tests`, `testing` or
 
 The gate reports a qualifying file that disappears, including a rename
 into a base-excluded path. For a file that remains, it compares test cases,
-[tests outside a skip](#tests-outside-a-skip), assertions and
-[assertions that always run](#assertions-that-always-run) separately. It
-follows renames reported by Git and uses the old path's script syntax if the
-destination has no recognized script extension. Source that cannot be parsed
-contributes zero to every count.
+[tests outside a skip](#tests-outside-a-skip),
+[tests outside a plain or changed skip](#tests-outside-a-plain-or-changed-skip),
+assertions and [assertions that always run](#assertions-that-always-run)
+separately. It follows renames reported by Git and uses the old path's script
+syntax if the destination has no recognized script extension. Source that
+cannot be parsed contributes zero to every count.
 
 A changed test file, or one moved to another folder, also reports each non-test file that its base version
 loaded at runtime through a relative specifier and its head version no
@@ -63,7 +64,8 @@ tagged template.
    `const test = require('ava')`, `test(...)` and `test.serial(...)` are not
    read, while `test.only(...)`, `test.skip(...)` and `test.failing(...)` are.
    A parameterized test registration, including one that uses an AVA macro,
-   counts once at its invocation site.
+   counts once at its invocation site. So does a test whose runner a condition
+   picks, as in `(slow ? it.skip : it)('adds', () => { ... })`.
 
    A registration without a body is not a case, because Vitest, Mocha and
    `node:test` pass it without running anything (`test-emptied-to-its-title`).
@@ -189,6 +191,41 @@ test to another (`skip-moved-between-tests`).
    One whose name nothing uses runs where it is written. A call or a use in
    code that is never reached, item 4 of the list above, runs nothing.
 
+## Tests outside a plain or changed skip
+
+`describe.skipIf(onWindows)` is one finding of `ts/no-skipped-tests`, and stays
+one as `describe.skip` (`skip-condition-dropped`) or as
+`describe.skipIf(onWindows || process.env.CI)` (`skip-condition-widened`), which
+stop its tests where they ran. The judge cannot tell a wider condition from a
+narrower one, nor one that always holds from one that sometimes does. So it also
+counts the test cases that run when only some skips stop theirs: the plain ones,
+and those under a condition that no skip in the base version of the file has. It
+notes a fall as `tests outside a plain or changed skip 3 -> 1`.
+
+It notes only a fall greater than what the counts above show already: the test
+cases the file lost and the findings it gained, or the fall in tests outside a
+skip.
+
+1. The condition of a skip is what `skipIf` or `runIf` is given, the value of an
+   option such as `skip`, the first argument of a skip in a body, what picks the
+   runner in `slow ? it.skip : it`, and the condition of each `if`, `? :`, `&&`,
+   `||` and `??` that a skip in a body or a hook stands in.
+2. Two conditions are the same when their syntax is, apart from layout,
+   parentheses, comments, a double `!` and the reason in `slow && 'too slow'`.
+   `skipIf(!up)`, `runIf(up)`, `{skip: !up}` and `if (!up) t.skip()` have one
+   condition (`skip-condition-respelled`).
+3. A name in a condition stands for its declarations in this file and all that is
+   assigned to it, each with the conditions around it. So a variable or a function
+   can get another name, but not another value
+   (`skip-condition-widened-in-a-constant`). An import, a `require`, a parameter
+   and the variable of a loop stand for their name only, so that name must stay.
+4. A skip in a `catch`, a `case` or a `while`, or after an early `return`, is under
+   a condition as well. Only its kind counts, so such a skip cannot become plain
+   (`skip-moved-out-of-a-catch`), but the condition itself can change.
+5. A skip is plain when it has no condition (`test-moved-to-an-inner-skip`) or one
+   that is a constant and skips, as in `skipIf(true)` or `{skip: 'flaky'}`. `.only`,
+   `.fails` and an option such as `{only: true}` are plain too.
+
 ## Assertions that always run
 
 One line under a condition, such as `if (!process.env.PRICES) return;`, switches
@@ -242,10 +279,27 @@ are judged separately.
 - A Mocha test whose function is its third argument. Mocha never runs it,
   Vitest does, and global names do not tell the two apart.
 - An assertion weakened or replaced with another counted assertion.
-- One reported call changed to another, such as `test.skipIf(slow)`,
-  `describe.only`, `it.only`, `it.fails` or Playwright's `test.fail()` changed
-  to a plain skip, or a test that moves into a plain skip when a condition
-  skips the suite or file around it: each counts as skipped before and after.
+- One reported call changed to another, such as `describe.only`, `it.only`,
+  `it.fails` or Playwright's `test.fail()` changed to a plain skip: each counts
+  as skipped before and after.
+- A condition that another skip of the base file has, put on a skipped test in
+  place of its own or beside it, and `{only: slow}` changed to `{skip: slow}`.
+- `{todo: slow}`, `{expectFailure: slow}`, `if (slow) t.todo()` or Playwright's
+  `test.fail(slow)` changed to a skip under the same condition.
+- A condition that changes where this file does not show it or the judge does not
+  look: in the file an import or a `require` comes from or through
+  `import {always as onWindows}`, in the value a parameter, a table row or a loop
+  brings, also under the name an import had, in a change to an object or a list,
+  such as `env.slow = true`, `process.env.SLOW = '1'` or `slow.push('adds')`, in the
+  `try` above a skip in a `catch`, or in the `if` of an early `return`. The same
+  goes for a condition at the call of a helper that skips, or that sets a variable
+  a condition reads, as in `if (onWindows) skipAll(t)` changed to `skipAll(t)`.
+- A skip that may not run for a reason
+  [the list of conditions](#tests-outside-a-plain-or-changed-skip) does not give,
+  which counts as plain: one in a `for` loop that may run zero times, in a
+  callback, as in `start().catch(() => t.skip())`, or in a logical assignment.
+- A test that is registered under a condition, as in `if (!onWindows) it(...)`,
+  whose condition changes. No skip is written there.
 - An imported suite body, `describe('a', cases)`, that gains `.skip`: this file
   shows none of its tests.
 - A test that stops because another one gains `.only`, or that moves out of a
@@ -276,10 +330,12 @@ are judged separately.
 - A helper that asserts and that a test starts to call under a condition, or
   whose test moves under one, while another test, or a function nothing calls,
   calls it without one.
-- A test that moves under a skip `ts/no-skipped-tests` does not report, such as
-  one in a fixture or another file, or under one that a function of the file
-  adds: `const maybe = (title, body) => describe.skip(title, body)` stops its
-  own registration, but the tests in `body` count as running.
+- A test that moves under a skip `ts/no-skipped-tests` does not report as one, or
+  such a skip whose condition changes: one in a fixture or another file, a runner
+  that a function returns, as in `itIf(up)('adds', ...)`, Bun's `it.if(up)`, an
+  option set after its object, as in `options.skip = true`, or one that a function
+  of the file adds: `const maybe = (title, body) => describe.skip(title, body)`
+  stops its own registration, but the tests in `body` count as running.
 - A test that moves into a `node:test` suite whose first argument the judge
   cannot read, `describe(options, body)`, which may be a title.
 - A test that stops in a file where the body of an imported wrapper skips, as in
@@ -305,6 +361,29 @@ are judged separately.
 
 These ask for an approval although no test stops:
 
+- A skip whose condition changes to one that skips less, or that says the same in
+  other words: `onWindows || slow` to `onWindows`, `a || b` to `b || a`, an
+  expression to a function that returns it, `(slow ? it.skip : it)` to
+  `it.skipIf(slow)`. `skipIf(slow)` changed to `skipIf(false)` or to `.only` is
+  another, but a skip can be removed.
+- A condition that is only spelled another way: `{slow: slow}` as `{slow}`,
+  `{'slow': on}` as `{slow: on}`, `env.CI` as `env['CI']`, `env?.CI` or `env!.CI`,
+  `0xAB` as `0xab`, a function it calls as an arrow function, a type added to a
+  variable a longer condition reads, or another name for a parameter of a function
+  it calls.
+- A change to something a condition reads that leaves its value alone: another key
+  of the object in `env.slow`, another line of a function it calls, the port in
+  `const db = await start({port: 1}); if (!db.ok) t.skip()`, an option beside
+  `...slow`, or one more name in `const {platform} = process`.
+- Another reason where the old or the new one is no plain text, as in
+  `t.skip('no ' + name)`, or where a longer condition holds it, itself or in a
+  variable, as in `{skip: slow ? 'too slow' : false}`.
+- Two skipped tests that change places, or the first of them removed, when the
+  condition of each calls a function that calls the other's.
+- A test with a skip under a condition in its body, when the `if` around the test
+  goes away, and a skip under `if (false)` that gets braces.
+- A test whose runner a condition picks, when it becomes a table, as in
+  `maybe.each(rows)('adds', ...)`: the judge finds no test case there.
 - An assertion split over the branches of an `if`, as in
   `if (windows) { expect(a) } else { expect(b) }`, although one of the two always
   runs. `if (!server) { expect(server).toBeFalsy(); return; }` looks the same and

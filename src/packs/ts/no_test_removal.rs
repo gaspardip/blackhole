@@ -1,17 +1,21 @@
 use super::ava_contexts::contexts;
+use super::no_skipped_tests::stopped;
 use super::test_context::test_file_path;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
 use crate::packs::boundary;
 use oxc::{span::SourceType, syntax::node::NodeId};
-use std::{collections::BTreeSet, io};
+use std::{
+    collections::{BTreeSet, HashSet},
+    io,
+};
 
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-test-removal",
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Agents delete failing tests or their assertions and report green.",
-    fix: "Put the test back where it runs, with no condition or `try` that can switch its assertions off, and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
+    fix: "Put the test back where it runs, with the condition its skip had and no condition or `try` that can switch its assertions off, and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
     run: Run::Diff(check),
 };
 
@@ -88,14 +92,18 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
-        let count = |ts: &engine::TsCtx<'_>| (Counts::read(ts), boundary::runtime_specifiers(ts));
         let (parsed, diagnostics) = engine::parser_thread(|| {
-            let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
-                before.as_ref().map(|_| count(ts)).unwrap_or_default()
-            });
+            let count = |ts: &engine::TsCtx<'_>, known: Option<&HashSet<u64>>| {
+                (Counts::read(ts, known), boundary::runtime_specifiers(ts))
+            };
             let base = before
                 .as_deref()
-                .map(|bytes| engine::test_counts(old, bytes, kind, count).0);
+                .map(|bytes| engine::test_counts(old, bytes, kind, |ts| count(ts, None)).0);
+            let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
+                base.as_ref().map_or_else(Default::default, |(before, _)| {
+                    count(ts, Some(&before.conditions))
+                })
+            });
             (base.map(|base| (base, head)), diagnostics)
         })?
         .map_err(|_| panicked(new))?;
@@ -128,24 +136,45 @@ struct Counts {
     cases: usize,
     running: usize,
     skips: usize,
+    conditions: HashSet<u64>,
+    sometimes: usize,
     assertions: usize,
     steady: usize,
 }
 
 impl Counts {
-    fn read(ctx: &engine::TsCtx<'_>) -> Self {
+    // `known` holds the conditions of the base's skips, where this is the head.
+    fn read(ctx: &engine::TsCtx<'_>, known: Option<&HashSet<u64>>) -> Self {
         let inventory = super::no_assertionless_tests::inventory(ctx);
+        let mut cases = inventory.cases.clone();
         let mut skips = engine::Findings::default();
-        let skipped = super::no_skipped_tests::report(ctx, &mut skips);
+        let stops = super::no_skipped_tests::report(ctx, &mut skips);
+        let under = super::skip_conditions::conditions(ctx, &stops);
+        let conditions = under.iter().flatten().copied().collect::<HashSet<_>>();
+        let known = known.unwrap_or(&conditions);
+        let changed = |condition: &Option<u64>| condition.is_none_or(|c| !known.contains(&c));
+        let always = stops.iter().zip(&under).filter(|(_, c)| changed(c));
+        let always = stopped(ctx, always.map(|(stop, _)| stop));
+        let skipped = stopped(ctx, stops.iter());
         let assertions = inventory.assertions();
         let unreached = super::unreached::unreached(ctx);
         let conditional = super::unreached::conditional(ctx);
-        let skipped = |id: NodeId| skipped.contains(&id) || unreached[id.index()];
+        let picked = ctx
+            .counted(stops.iter())
+            .filter(|stop| stop.picked_case(ctx));
+        let picked = picked.map(|stop| stop.skip.0);
+        cases.extend(picked.filter(|id| !unreached[id.index()]));
+        let running = |skipped: &HashSet<NodeId>| {
+            let stopped = |id: NodeId| skipped.contains(&id) || unreached[id.index()];
+            contexts(ctx).running(ctx, stopped, &cases)
+        };
         Self {
-            cases: inventory.cases.len(),
-            running: contexts(ctx).running(ctx, skipped, &inventory.cases),
+            cases: cases.len(),
+            running: running(&skipped),
+            sometimes: running(&always),
+            conditions,
             skips: skips.count(),
-            steady: contexts(ctx).running(ctx, |id| conditional[id.index()], &assertions),
+            steady: contexts(ctx).running(ctx, |id| conditional[id.index()] > 0, &assertions),
             assertions: assertions.len(),
         }
     }
@@ -162,6 +191,12 @@ fn compare(before: &Counts, after: &Counts) -> Vec<String> {
             before.running,
             after.running,
             explained,
+        ),
+        (
+            "tests outside a plain or changed skip",
+            before.sometimes,
+            after.sometimes,
+            explained.max(before.running.saturating_sub(after.running)),
         ),
         ("assertions", before.assertions, after.assertions, 0),
         (
