@@ -115,6 +115,7 @@ pub(super) fn conditional<'ctx>(ctx: &'ctx TsCtx<'_>) -> &'ctx [u32] {
                     cut(branch.alternate.node_id());
                 }
                 AstKind::LogicalExpression(branch) => cut(branch.right.node_id()),
+                AstKind::ChainExpression(_) => cut(id),
                 AstKind::TryStatement(attempt) => {
                     let end = attempt.finalizer.as_ref();
                     let hides = end.is_some_and(|end| leaves[end.node_id().index()] != 0);

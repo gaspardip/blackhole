@@ -262,7 +262,10 @@ An assertion always runs when:
 1. Control can reach it, as item 4 of the first list says.
 2. Neither it nor a function around it stands in a branch of an `if` or a
    `? :`, on the right of `&&`, `||` or `??`, in a `case` or in the body of a
-   `while` (`assertion-moved-under-a-condition`, `test-moved-under-a-condition`).
+   `while` (`assertion-moved-under-a-condition`, `test-moved-under-a-condition`),
+   nor anywhere in a chain with `?.`, as in `expect(sum).toBeOne?.()`, which does
+   nothing when the runner has no such matcher (`assertion-on-an-optional-matcher`),
+   or `server?.check(() => { expect(...); })`.
    A function used there by name, as in `cases.forEach(up ? check : log)`, stands
    there too. An `if` on a constant, as in item 4, and a `while (true)` are no
    condition.
@@ -370,9 +373,8 @@ are judged separately.
 - A new test that can end without an assertion, as in
   `if (!server) return; expect(...)`: no count falls.
 - An assertion that stops running for a reason neither list gives: a `for` that
-  runs zero times, such as one over a filtered list, an optional call
-  (`server?.check(() => { expect(...); })`), a logical assignment, a default
-  value (`const { sum = expect(...) } = totals`), a function that a condition
+  runs zero times, such as one over a filtered list, a logical assignment, a
+  default value (`const { sum = expect(...) } = totals`), a function that a condition
   replaces (`let run = check; if (up) run = log; run();`), a promise whose
   `.catch(() => {})` hides the failure, a call that does not come back, such as
   `process.exit(0)`, a function another one returns, called under a condition
