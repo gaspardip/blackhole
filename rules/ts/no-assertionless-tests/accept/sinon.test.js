@@ -22,6 +22,13 @@ it("compares a value", () => {
   sinon.assert.match(parse("1"), { total: 1 });
 });
 
+it("asks whether a spy was called again", () => {
+  const read = sinon.spy();
+  const done = sinon.spy();
+  parse("1", read, done);
+  sinon.assert.callOrder(read, read, done);
+});
+
 it("asks through a sandbox of an older sinon", () => {
   const sandbox = sinon.sandbox.create();
   const done = sandbox.spy();

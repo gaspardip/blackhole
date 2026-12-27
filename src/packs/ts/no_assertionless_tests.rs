@@ -1,6 +1,6 @@
 use super::ava_contexts::{AVA, contexts};
 use super::test_context::{
-    CHAI, Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
+    CHAI, Runner, SINON, callback_body, callback_kind, context_parameter, named_symbol, runner,
 };
 use super::unreached::unreached;
 use super::values::{Invocation, Origin};
@@ -254,7 +254,9 @@ fn tautology<'a>(
         return constant_arg(ctx, call);
     }
     if matches!(parts.first(), Some(&("assert" | "should"))) {
-        return same_args(ctx, call);
+        // `sinon.assert.callOrder(a, a, b)` asks about the calls, not about the spies.
+        let asks_a_spy = parts.module == Some(SINON) && parts != ["assert", "match"];
+        return !asks_a_spy && same_args(ctx, call);
     }
     let Some((object, matcher)) = receiver(ctx, call.callee) else {
         return false;
