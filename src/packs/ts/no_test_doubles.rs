@@ -141,11 +141,12 @@ fn runner_module(source: &str) -> bool {
     ) || source.starts_with("vitest/")
 }
 fn runner_import<'a>(ctx: &TsCtx<'a>, kind: AstKind<'a>) -> bool {
-    use oxc::ast::ast::ImportDeclarationSpecifier;
+    use oxc::ast::ast::{ImportDeclarationSpecifier, TSModuleReference};
     match kind {
         AstKind::ImportDeclaration(import) => !import.import_kind.is_type() && import.specifiers.as_ref().is_none_or(|specs| specs.is_empty() || specs.iter().any(|spec| !matches!(spec,ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type()))) && import.source.value.as_str().is_some_and(runner_module),
         AstKind::CallExpression(call) => super::values::required_module(ctx,call).is_some_and(runner_module),
         AstKind::ImportExpression(import) => super::values::literal(ctx,&import.source).is_some_and(runner_module),
+        AstKind::TSImportEqualsDeclaration(import) => !import.import_kind.is_type() && matches!(&import.module_reference, TSModuleReference::ExternalModuleReference(module) if module.expression.value.as_str().is_some_and(runner_module)),
         _=>false,
     }
 }
