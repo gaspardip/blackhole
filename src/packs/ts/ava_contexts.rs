@@ -126,7 +126,9 @@ impl Contexts {
     // `t.test(...)`, read as a global test: node:test's reading takes a title from a loop for options.
     pub(super) fn subtest<'a>(&self, ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Option<Runner<'a>> {
         self.on_context(ctx, call).filter(|&name| name == "test")?;
-        Runner::from_path(ctx, Origin::Global, &["test"])
+        let mut read = Runner::from_path(ctx, Origin::Global, &["test"])?;
+        read.module = Some("node:test");
+        Some(read)
     }
 
     // `t.skip()`, and `skip()` where the context or its `skip` was handed over.

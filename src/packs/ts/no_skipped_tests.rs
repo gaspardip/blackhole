@@ -4,7 +4,7 @@ use super::test_context::{
 };
 use super::values::{
     Invocation, call_expr, declaration, destructured, enclosing_functions, member_span, receiver,
-    resolve, symbol,
+    resolve, resolves_to_global, symbol,
 };
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
@@ -34,14 +34,21 @@ fn name_at<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
         .start as usize
 }
 
-// Mocha's `this.skip()` and Jasmine's `pending()`. An object inside the test has a `this` of its own.
+// Mocha's `this.skip()`, `this.test.skip()` and `this.runnable().skip()`, and Jasmine's `pending()`.
+// An object inside the test has a `this` of its own.
 fn body_skip<'a>(ctx: &TsCtx<'a>, id: NodeId, callee: &'a Expression<'a>) -> bool {
-    if super::values::resolves_to_global(ctx, callee, "pending") {
+    if resolves_to_global(ctx, callee, "pending") {
         return enclosing_runners(ctx, id).any(|r| r.test_or_hook());
     }
-    let Some((owner, "skip")) = receiver(ctx, callee) else {
+    let Some((mut owner, "skip")) = receiver(ctx, callee) else {
         return false;
     };
+    let function = call_expr(resolve(ctx, owner)).map(|call| &call.callee);
+    if let Some((context, "test" | "currentTest" | "runnable")) =
+        receiver(ctx, function.unwrap_or(owner))
+    {
+        owner = context;
+    }
     let Expression::ThisExpression(this) = resolve(ctx, owner) else {
         return false;
     };
@@ -91,6 +98,19 @@ pub(super) fn truthy<'a>(ctx: &TsCtx<'a>, resolved: &'a Expression<'a>) -> Optio
         _ => None,
     }
 }
+
+// Whether an option is on. node:test reads any value but `false` and `undefined` as on.
+pub(super) fn switched_on<'a>(
+    ctx: &TsCtx<'a>,
+    runner: Runner<'a>,
+    option: &str,
+    resolved: &'a Expression<'a>,
+) -> Option<bool> {
+    let on = truthy(ctx, resolved)?;
+    let off = matches!(resolved, Expression::BooleanLiteral(_))
+        || resolves_to_global(ctx, resolved, "undefined");
+    Some(on || runner.module == Some("node:test") && option != "only" && !off)
+}
 pub(super) const SKIPPING_OPTIONS: [&str; 5] = ["todo", "skip", "only", "fails", "expectFailure"];
 
 // Where the options skip the test, the option that is known to be on, and what they skip.
@@ -121,7 +141,7 @@ pub(super) fn skip_option<'a>(
             .into_iter()
             .filter_map(|key| {
                 let property = options.named.get(key)?;
-                let enabled = truthy(ctx, resolve(ctx, &property.value));
+                let enabled = switched_on(ctx, runner, key, resolve(ctx, &property.value));
                 let at = property.key.span().start as usize;
                 (enabled != Some(false)).then_some((at, enabled.map(|_| key)))
             })

@@ -922,6 +922,10 @@ rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:7:1 ts/no-fi
 rules/ts/no-fixed-sleep/reject/defines-unreadable-timer-key.test.ts:9:1 ts/no-test-doubles
 rules/ts/no-fixed-sleep/reject/global-before-sleep.test.js:11:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/global-before-sleep.test.js:6:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/global-setup-sleep.test.js:10:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/global-setup-sleep.test.js:14:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/global-setup-sleep.test.js:19:2 ts/no-fixed-sleep
+rules/ts/no-fixed-sleep/reject/global-setup-sleep.test.js:6:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/jest-sleep.test.ts:6:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `jest.useFakeTimers()` before that code starts, `await jest.advanceTimersByTimeAsync(ms)` here, and `jest.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
@@ -1451,7 +1455,21 @@ rules/ts/no-skipped-tests/reject/mocha-hook-skip.test.js:5:7 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:11:2 ts/no-skipped-tests cannot read how `this` is used here; call it by name
 rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:12 ts/no-skipped-tests cannot read how `this` is used here; call it by name
 rules/ts/no-skipped-tests/reject/mocha-hook-this-passed-on.test.js:7:2 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-runnable-skip.test.js:14:18 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-runnable-skip.test.js:5:19 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-runnable-skip.test.js:9:12 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-tdd-hook-skip.test.js:10:20 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/mocha-tdd-hook-skip.test.js:6:8 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/namespace-default.test.ts:1:43 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-current-context-skip.test.ts:14:11 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-current-context-skip.test.ts:19:54 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-current-context-skip.test.ts:5:41 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:11:28 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:15:24 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:19:23 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:23:21 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:30:34 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/node-option-with-an-empty-value.test.ts:7:26 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-skip-beside-an-unread-option.test.ts:13:5 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-skip-beside-an-unread-option.test.ts:6:5 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/node-test-body-in-the-options.test.ts:7:5 ts/no-skipped-tests
