@@ -307,6 +307,8 @@ impl<'a> Conditions<'_, 'a> {
                     AstKind::LogicalExpression(e) => {
                         self.under(condition, &e.left, e.operator.is_and())
                     }
+                    // `t.skip?.()` skips every time: the runner has it.
+                    _ if matches!(at.kind(), AstKind::ChainExpression(_)) => condition,
                     // After a `return`, in a `case`, a loop, a `try` or its `catch`: not read further.
                     kind => {
                         let caught = matches!(at.kind(), AstKind::CatchClause(_));

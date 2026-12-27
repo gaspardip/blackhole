@@ -951,6 +951,12 @@ const SKIPS_MORE: &[(&str, &str, &str)] = &[
         "it.skipIf(win(log(ci, 1)))<a>",
         "it.skipIf(win(log(ci), 1))<a>",
     ),
+    // An optional call skips every time.
+    (
+        PLAYWRIGHT,
+        "test('a', () => { test.skip?.(); A }); test('b', () => { test.skip(win); A });",
+        "test('a', () => { test.skip?.(); A }); test('b', () => { test.skip?.(); A });",
+    ),
     // The test moves.
     (
         VITEST,
@@ -978,6 +984,16 @@ const SKIPS_NO_MORE: &[(&str, &str, &str)] = &[
         "const off = win; it.skipIf(off || /* or */ ci)<a>",
     ),
     (VITEST, "it.skipIf(win)<a>", "it('a', {skip: win}, BODY);"),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { test.skip(win); A });",
+        "test('a', () => { test.skip?.(win); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { win && test.skip(); A });",
+        "test('a', () => { win && test.skip?.(); A });",
+    ),
     (
         VITEST,
         "it.skipIf(win)<a>",
@@ -1205,6 +1221,8 @@ const MAY_NOT_ASSERT: &[&str] = &[
     "if (up) A",
     "if (up) log(); else A",
     "up && A",
+    "up?.run(() => { A });",
+    "const check = () => { A }; up.run?.(check);",
     "up ? A : log()",
     "up ? log() : A",
     "switch (up) { case 1: A }",
@@ -1239,6 +1257,7 @@ const ALWAYS_ASSERTS: &[&str] = &[
     "if ((true)) A",
     "const on = true as const; if (on) A",
     "if (false) return; A",
+    "log(up?.on); A",
     "try { A } finally { log(); }",
     "try { A } finally { for (const x of xs) { if (x) break; } }",
     "while (true) { A; break; }",
