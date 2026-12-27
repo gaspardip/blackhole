@@ -1,4 +1,4 @@
-use super::ava_contexts::contexts;
+use super::ava_contexts::{Skip, contexts};
 use super::test_context::{
     Runner, TestOption, callback_parameter, callback_sites, context_parameter, enclosing_runners,
 };
@@ -15,7 +15,10 @@ use oxc::{
     span::GetSpan,
     syntax::node::NodeId,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    collections::{BTreeSet, HashSet},
+    rc::Rc,
+};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-skipped-tests",
     family: Family::Tests,
@@ -88,6 +91,8 @@ pub(super) fn truthy<'a>(ctx: &TsCtx<'a>, resolved: &'a Expression<'a>) -> Optio
         _ => None,
     }
 }
+pub(super) const SKIPPING_OPTIONS: [&str; 5] = ["todo", "skip", "only", "fails", "expectFailure"];
+
 // Where the options skip the test, the option that is known to be on, and what they skip.
 pub(super) fn skip_option<'a>(
     ctx: &TsCtx<'a>,
@@ -112,7 +117,7 @@ pub(super) fn skip_option<'a>(
             }
             TestOption::Timeout(_) => continue,
         };
-        let kept = ["todo", "skip", "only", "fails", "expectFailure"]
+        let kept = SKIPPING_OPTIONS
             .into_iter()
             .filter_map(|key| {
                 let property = options.named.get(key)?;
@@ -153,12 +158,54 @@ pub(super) enum Reach {
     Nothing,
 }
 
-// Reports each skip, and returns the tests and suites they keep from running.
-pub(super) fn report(ctx: &TsCtx<'_>, findings: &mut Findings) -> HashSet<NodeId> {
-    super::values::tracked_uses::report(ctx, RULE.id, findings);
-    let contexts = contexts(ctx);
+pub(super) struct Stop<'a> {
+    pub(super) skip: Skip,
+    pub(super) reach: Reach,
+    pub(super) call: Rc<Invocation<'a>>,
+    pub(super) path: Runner<'a>,
+}
+
+// Whether a condition may pick such a runner, as in `(slow ? it.skip : it)('title', body)`.
+fn picks<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>, runner: impl Fn(Runner<'a>) -> bool) -> bool {
+    super::values::any_assigned_path(ctx, call.callee, |origin, parts| {
+        Runner::from_path(ctx, origin, parts).is_some_and(&runner)
+    })
+}
+
+impl<'a> Stop<'a> {
+    // A test whose runner a condition picks. The inventory reads no runner there.
+    pub(super) fn picked_case(&self, ctx: &TsCtx<'a>) -> bool {
+        self.path.is_empty()
+            && picks(ctx, &self.call, |r| {
+                r.case(self.call.callee) && !self.call.bodyless(ctx, r)
+            })
+    }
+}
+
+// The tests and suites these skips keep from running.
+pub(super) fn stopped<'s, 'a: 's>(
+    ctx: &TsCtx<'a>,
+    stops: impl Iterator<Item = &'s Stop<'a>>,
+) -> HashSet<NodeId> {
     let mut skipped = HashSet::new();
     let mut around = Vec::new();
+    for stop in stops {
+        match stop.reach {
+            Reach::Itself => {
+                skipped.insert(stop.skip.0);
+            }
+            Reach::Around => around.push(stop.skip),
+            Reach::Nothing => {}
+        }
+    }
+    contexts(ctx).skipped(ctx, skipped, around)
+}
+
+// Reports each skip, and returns them.
+pub(super) fn report<'a>(ctx: &TsCtx<'a>, findings: &mut Findings) -> Vec<Stop<'a>> {
+    super::values::tracked_uses::report(ctx, RULE.id, findings);
+    let contexts = contexts(ctx);
+    let mut stops = Vec::new();
     let mut locations = BTreeSet::new();
     let mut skips = Vec::new();
     for (id, n) in ctx.nodes_with_ids() {
@@ -183,11 +230,7 @@ pub(super) fn report(ctx: &TsCtx<'_>, findings: &mut Findings) -> HashSet<NodeId
                 skip_option(ctx, &call, path).map(|(at, on, reach)| (at, on.and(skip), reach))
             }
         } else if path.legacy_skip()
-            || path.is_empty()
-                && super::values::any_assigned_path(ctx, call.callee, |origin, parts| {
-                    Runner::from_path(ctx, origin, parts)
-                        .is_some_and(|r| r.test_or_suite() && r.skipped)
-                })
+            || path.is_empty() && picks(ctx, &call, |r| r.test_or_suite() && r.skipped)
         {
             Some((call.callee.span().start as usize, skip, Reach::Itself))
         } else if let Some(holder) = contexts.skips_through(ctx, call.callee) {
@@ -206,18 +249,17 @@ pub(super) fn report(ctx: &TsCtx<'_>, findings: &mut Findings) -> HashSet<NodeId
         if let Some((at, skip, reach)) = found {
             locations.insert(if span.contains(&at) { at } else { span.start });
             skips.extend(skip);
-            match reach {
-                Reach::Itself => {
-                    skipped.insert(id);
-                }
-                Reach::Around => around.extend(skip),
-                Reach::Nothing => {}
-            }
+            stops.push(Stop {
+                skip: skip.unwrap_or((id, None)),
+                reach,
+                call,
+                path,
+            });
         }
     }
     locations.extend(contexts.further_runs(ctx, skips, &locations));
     for at in locations {
         findings.report(at, None);
     }
-    contexts.skipped(ctx, skipped, around)
+    stops
 }

@@ -339,6 +339,830 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
         "",
     ),
+    // A skip whose condition changes, next to other causes.
+    (
+        "changed-condition-and-one-removed",
+        VITEST,
+        "it.skipIf(win)<a> it.skipIf(win)<b>",
+        "it.skip<a>",
+        "test cases 2 -> 1, tests outside a plain or changed skip 2 -> 0, assertions 2 -> 1",
+    ),
+    (
+        "changed-condition-and-one-stopped",
+        VITEST,
+        "describe.skipIf(win)('s', () => { it<a> }); it<b>",
+        "describe.skip('s', () => { it<a> it<b> });",
+        "tests outside a skip 1 -> 0, tests outside a plain or changed skip 2 -> 0",
+    ),
+    (
+        "changed-condition-and-one-more-skip",
+        VITEST,
+        "it.skipIf(win)<a> it<b>",
+        "it.skip<a> it.skip<b>",
+        "tests outside a plain or changed skip 2 -> 0",
+    ),
+    // A test whose runner a condition picks is a test case.
+    (
+        "picked-test-removed",
+        VITEST,
+        "it<a> (win ? it.skip : it)<b>",
+        "it<a>",
+        "test cases 2 -> 1, assertions 2 -> 1",
+    ),
+    (
+        "picked-test-never-reached",
+        VITEST,
+        "it<a> (win ? it.skip : it)<b>",
+        "it<a> throw new Error('later'); (win ? it.skip : it)<b>",
+        "test cases 2 -> 1, assertions 2 -> 1",
+    ),
+    (
+        "picked-test-emptied",
+        VITEST,
+        "it<a> (win ? it.skip : it)<b>",
+        "it<a> (win ? it.skip : it)('b', undefined);",
+        "test cases 2 -> 1, assertions 2 -> 1",
+    ),
+    (
+        "picked-test-as-another-starts",
+        VITEST,
+        "it<a> it.skip<b>",
+        "(win ? it.skip : it)<a> it<b>",
+        "",
+    ),
+    (
+        "picked-title-removed",
+        VITEST,
+        "it<a> (win ? it.skip : it)('b');",
+        "it<a>",
+        "",
+    ),
+    (
+        "picked-suite-unwrapped",
+        VITEST,
+        "(win ? describe.skip : describe)('s', () => { it<a> });",
+        "it<a>",
+        "",
+    ),
+];
+
+const ONE_SKIPS_MORE: &str = "tests outside a plain or changed skip 1 -> 0";
+
+// Runner and the file before and after: its one test may now be skipped where it ran.
+const SKIPS_MORE: &[(&str, &str, &str)] = &[
+    // The condition a runner is given.
+    (VITEST, "it.skipIf(win)<a>", "it.skip<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf(true)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf(2 > 1)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf(win || ci)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf(!win)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.runIf(win)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf()<a>"),
+    (
+        VITEST,
+        "it.skipIf(win).skipIf(win)<a>",
+        "it.skipIf(win).skipIf(ci)<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win).skipIf(win)<a>",
+        "it.skipIf(win).only<a>",
+    ),
+    (VITEST, "it.runIf(win)<a>", "it.runIf(false)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skip.skipIf(win)<a>"),
+    (
+        VITEST,
+        "it.skipIf(win).each([1])<a>",
+        "it.skipIf(ci).each([1])<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win).each`x`<a>",
+        "it.skipIf(ci).each`x`<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it.skipIf(win)('a', {skip: ci}, BODY);",
+    ),
+    (
+        MOCHA,
+        "(win ? describe.skip : describe)('s', () => { it<a> });",
+        "xdescribe('s', () => { it<a> });",
+    ),
+    // An option.
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: true}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: 'slow'}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: win || ci}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: win, only: ci}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: win, only: true}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it('a', {skip: win || 'slow'}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win}, BODY);",
+        "it.skip('a', {skip: win}, BODY);",
+    ),
+    (
+        MOCHA,
+        "describe('s', {skip: win}, () => { it<a> });",
+        "xdescribe('s', {skip: win}, () => { it<a> });",
+    ),
+    (NODE, "it('a', {...win}, BODY);", "it('a', {...ci}, BODY);"),
+    (
+        VITEST,
+        "describe('s', win, () => { it<a> });",
+        "describe('s', ci, () => { it<a> });",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)('a', {skip: log}, BODY);",
+        "it.skipIf(ci)('a', {skip: log}, BODY);",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)('a', {...log}, BODY);",
+        "it.skipIf(ci)('a', {...log}, BODY);",
+    ),
+    // A runner that a condition picks.
+    (VITEST, "(win ? it.skip : it)<a>", "(ci ? it.skip : it)<a>"),
+    (VITEST, "(win ? it.skip : it)<a>", "it.skip<a>"),
+    (
+        VITEST,
+        "const maybe = win ? it.skip : it; maybe<a>",
+        "const maybe = win || ci ? it.skip : it; maybe<a>",
+    ),
+    (
+        VITEST,
+        "const maybe = win ? it.skip : it; maybe<a>",
+        "const maybe = it.skip; maybe<a>",
+    ),
+    // A skip in a body.
+    (
+        NODE,
+        "it('a', (t) => { t.skip(win); A });",
+        "it('a', (t) => { t.skip(ci); A });",
+    ),
+    (
+        VITEST,
+        "it('a', (t) => { t.skip(win, 'slow'); A });",
+        "it('a', (t) => { t.skip('slow'); A });",
+    ),
+    (
+        VITEST,
+        "it('a', (t) => { t.skip(win, 'slow'); A });",
+        "it('a', (t) => { t.skip(`slow on ${win}`); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { test.skip(win, 'slow'); A });",
+        "test('a', () => { test.skip(); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { test.skip(win, 'slow'); A });",
+        "test('a', () => { test.skip(true, 'slow'); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test.skip(({isMobile}) => isMobile); test<a>",
+        "test.skip(({isMobile}) => !isMobile); test<a>",
+    ),
+    (
+        PLAYWRIGHT,
+        "test.skip(({isMobile}) => isMobile); test<a>",
+        "test.skip(); test<a>",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { if (win) t.skip(); A });",
+        "it('a', (t) => { t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { if (win) t.skip(); A });",
+        "it('a', (t) => { if (win) log(); else t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { if (win) if (ci) t.skip(); A });",
+        "it('a', (t) => { if (ci) t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { win ? t.skip() : log(); A });",
+        "it('a', (t) => { win ? log() : t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { win && t.skip(); A });",
+        "it('a', (t) => { win || t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { win && (ci || t.skip()); A });",
+        "it('a', (t) => { win && (log || t.skip()); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { win ? ci && t.skip() : log(); A });",
+        "it('a', (t) => { win ? log && t.skip() : log(); A });",
+    ),
+    (
+        NODE,
+        "beforeEach((t) => { if (win) t.skip(); }); it<a>",
+        "beforeEach((t) => { if (win || ci) t.skip(); }); it<a>",
+    ),
+    (
+        NODE,
+        "beforeEach((t) => { if (win) t.skip(); }); it<a>",
+        "beforeEach((t) => { if (!win) return; t.skip(); }); it<a>",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { if (win) test.skip(ci); A });",
+        "test('a', () => { if (win) test.skip(); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { if (win) test.skip(ci); A });",
+        "test('a', () => { test.skip(ci); A });",
+    ),
+    // A condition that is not read: only its kind counts.
+    (
+        NODE,
+        "it('a', (t) => { try { log(); } catch { t.skip(); } A });",
+        "it('a', (t) => { t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { A if (win) return; t.skip(); });",
+        "it('a', (t) => { A t.skip(); });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { A if (win) { if (ci) return; t.skip(); } });",
+        "it('a', (t) => { A if (win) t.skip(); });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { switch (win) { case 1: t.skip(); } A });",
+        "it('a', (t) => { t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { while (win) { t.skip(); break; } A });",
+        "it('a', (t) => { t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { if (false) t.skip(); A });",
+        "it('a', (t) => { t.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { if (win) { try { log(); } catch { t.skip(); } } A });",
+        "it('a', (t) => { try { log(); } catch { t.skip(); } A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { while (win) { t.skip(); break; } A });",
+        "it('a', (t) => { switch (win) { case 1: t.skip(); } A });",
+    ),
+    // The values of a name.
+    (
+        VITEST,
+        "const off = win; it.skipIf(off)<a>",
+        "const off = win || ci; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "const off = false; it.skipIf(win || off)<a>",
+        "const off = true; it.skipIf(win || off)<a>",
+    ),
+    (
+        VITEST,
+        "const os = win; const off = os; it.skipIf(!!off)<a>",
+        "const os = ci; const off = os; it.skipIf(!!off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; it.skipIf(off)<a>",
+        "let off = win; off = ci; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; if (ci) off = true; it.skipIf(off)<a>",
+        "let off = win; off = true; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; while (off) off = win(off); it.skipIf(off)<a>",
+        "let off = win; while (off) off = ci(off); it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; it.skipIf(off)<a>",
+        "let off = win; off ||= ci; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = 0; it.skipIf(off)<a>",
+        "let off = 0; off++; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; off++; it.skipIf(off)<a>",
+        "let off = win; off--; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; const next = () => off++; it.skipIf(next())<a>",
+        "let off = ci; const next = () => off++; it.skipIf(next())<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; if (ci) off = true; it.skipIf(off)<a>",
+        "let off = log; if (ci) off = true; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; it.skipIf(off)<a>",
+        "let off = win; [off] = ci; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off = win; try { log(); } catch { off = true; } it.skipIf(off)<a>",
+        "let off = win; try { log(); off = true; } catch {} it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it.skipIf(off)<a>",
+        "let off; off = true; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let on; if (win) on = true; it.runIf(!on)<a>",
+        "let on; if (win || ci) on = true; it.runIf(!on)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = ci; const on = off; it.skipIf(on)<a>",
+        "let off; off = ci; const on = off; it.skipIf(on)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it('a', ({skip}) => { if (off) skip(); A });",
+        "let off; off = true; it('a', ({skip}) => { if (off) skip(); A });",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it('a', ({skip}) => { skip(off); A });",
+        "let off; off = true; it('a', ({skip}) => { skip(off); A });",
+    ),
+    (
+        VITEST,
+        "let env; if (win) env = {off: true}; it.skipIf(env?.off)<a>",
+        "let env; env = {off: true}; it.skipIf(env?.off)<a>",
+    ),
+    (
+        NODE,
+        "let skip; try { log(); } catch { skip = 'no log'; } it('a', {skip}, BODY);",
+        "let skip; skip = 'no log'; it('a', {skip}, BODY);",
+    ),
+    (
+        NODE,
+        "let slow; if (win) slow = {skip: true}; it('a', slow, BODY);",
+        "let slow; slow = {skip: true}; it('a', slow, BODY);",
+    ),
+    (
+        NODE,
+        "let slow; if (win) slow = {skip: true}; it('a', {...slow, timeout: log}, BODY);",
+        "let slow; slow = {skip: true}; it('a', {...slow, timeout: log}, BODY);",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it.skipIf(off && 'slow')<a>",
+        "let off; off = true; it.skipIf(off && 'slow')<a>",
+    ),
+    (
+        NODE,
+        "let why; if (win) why = 'slow'; it('a', {skip: ci && why}, BODY);",
+        "let why; why = 'slow'; it('a', {skip: ci && why}, BODY);",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; var b = c; var c = b; it.skipIf(off && b)<a>",
+        "let off; off = true; var b = c; var c = b; it.skipIf(off && b)<a>",
+    ),
+    (
+        VITEST,
+        "function off() { return win; } it.skipIf(off())<a>",
+        "function off() { return true; } it.skipIf(off())<a>",
+    ),
+    (
+        VITEST,
+        "const off = () => win; it.skipIf(off())<a>",
+        "const off = async () => win; it.skipIf(off())<a>",
+    ),
+    (
+        VITEST,
+        "const off = () => win; it.skipIf(!off())<a>",
+        "const off = () => { win }; it.skipIf(!off())<a>",
+    ),
+    (
+        VITEST,
+        "const {off} = win; it.skipIf(off)<a>",
+        "const {off} = ci; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "const [off, on] = win; it.skipIf(off)<a>",
+        "const [off, on] = win; it.skipIf(on)<a>",
+    ),
+    (
+        VITEST,
+        "const [, off] = win; it.skipIf(off)<a>",
+        "const [off] = win; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "const {off} = win; it.skipIf(off)<a>",
+        "const {on} = win; it.skipIf(on)<a>",
+    ),
+    (
+        VITEST,
+        "const [off, on] = win; it.skipIf(off && on)<a>",
+        "const [off, on] = win; it.skipIf(off && off)<a>",
+    ),
+    (
+        VITEST,
+        "let x, off, on; [x, off, on] = win; it.skipIf(x && on)<a>",
+        "let x, off, on; [x, off, on] = win; it.skipIf(x && off)<a>",
+    ),
+    (
+        VITEST,
+        "let off; [, off] = win; it.skipIf(off)<a>",
+        "let off; [off] = win; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off; ({off} = win); it.skipIf(off)<a>",
+        "let on; ({on} = win); it.skipIf(on)<a>",
+    ),
+    (
+        VITEST,
+        "var off = win; it.skipIf(off || ci)<a>",
+        "var off = win; var off = true; it.skipIf(off || ci)<a>",
+    ),
+    (
+        VITEST,
+        "function off(): boolean; function off() { return win; } it.skipIf(off())<a>",
+        "function off(): boolean; function off() { return true; } it.skipIf(off())<a>",
+    ),
+    (
+        VITEST,
+        "namespace Os { export const off = win; } it.skipIf(Os.off)<a>",
+        "namespace Os { export const off = true; } it.skipIf(Os.off)<a>",
+    ),
+    (
+        VITEST,
+        "class Os { static win = win; } it.skipIf(Os.win)<a>",
+        "class Os { static win = true; } it.skipIf(Os.win)<a>",
+    ),
+    (
+        VITEST,
+        "enum Os { win = 0 } it.skipIf(Os.win)<a>",
+        "enum Os { win = 1 } it.skipIf(Os.win)<a>",
+    ),
+    (
+        VITEST,
+        "for (const x of win) for (const y of ci) it.skipIf(x)<a>",
+        "for (const x of win) for (const y of ci) it.skipIf(y)<a>",
+    ),
+    (
+        VITEST,
+        "const off = (a, b) => a; it.skipIf(off(win, ci))<a>",
+        "const off = (a, b) => b; it.skipIf(off(win, ci))<a>",
+    ),
+    (
+        VITEST,
+        "const off = (a, b) => a; it.skipIf(off(win, ci))<a>",
+        "const off = (b, a) => a; it.skipIf(off(win, ci))<a>",
+    ),
+    // What a condition compares with.
+    (
+        VITEST,
+        "it.skipIf(win === 'win 32')<a>",
+        "it.skipIf(win === 'win32')<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win === 'ci')<a>",
+        "it.skipIf(win === ci)<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win === `win ${ci}`)<a>",
+        "it.skipIf(win === `win${ci}`)<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(/a b/.test(win))<a>",
+        "it.skipIf(/ab/.test(win))<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win.match('/ci/'))<a>",
+        "it.skipIf(win.match(/ci/))<a>",
+    ),
+    // What a condition is made of, where its text without layout stays the same.
+    (
+        VITEST,
+        "const on = () => { return win; }; it.runIf(on())<a>",
+        "const on = () => { return\n win; }; it.runIf(on())<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win && (ci || log))<a>",
+        "it.skipIf((win && ci) || log)<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win(ci(log)))<a>",
+        "it.skipIf(win(ci)(log))<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win(log(ci, 1)))<a>",
+        "it.skipIf(win(log(ci), 1))<a>",
+    ),
+    // The test moves.
+    (
+        VITEST,
+        "describe.skipIf(win)('s', () => { it<a> describe.skip('t', () => {}); });",
+        "describe.skipIf(win)('s', () => { describe.skip('t', () => { it<a> }); });",
+    ),
+];
+
+const SKIPS_NO_MORE: &[(&str, &str, &str)] = &[
+    (VITEST, "it.skip<a>", "it.skipIf(win)<a>"),
+    (VITEST, "it.only<a>", "it.skip<a>"),
+    (VITEST, "it.skipIf(true)<a>", "it.skip<a>"),
+    (VITEST, "it.runIf(false)<a>", "it.skip<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.runIf(!win)<a>"),
+    (VITEST, "it.skipIf(win)<a>", "it.skipIf(!!win)<a>"),
+    (
+        VITEST,
+        "it.skipIf(win && ci)<a>",
+        "it.skipIf( // both\n win && // and\n\tci /* now */)<a>",
+    ),
+    (
+        VITEST,
+        "const off = win; it.skipIf(off || ci)<a>",
+        "const off = win; it.skipIf(off || /* or */ ci)<a>",
+    ),
+    (VITEST, "it.skipIf(win)<a>", "it('a', {skip: win}, BODY);"),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it('a', {skip: win, only: false}, BODY);",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it('b', (t) => { if (win) t.skip(); A });",
+    ),
+    (
+        VITEST,
+        "it.runIf(win)<a>",
+        "it('a', (t) => { if (win) log(); else t.skip(); A });",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it('a', (t) => { win && t.skip(); A });",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it('a', (t) => { win ? t.skip() : log(); A });",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "it('a', (t) => { t.skip(win, 'slow'); A });",
+    ),
+    (
+        VITEST,
+        "it('a', (t) => { t.skip('slow'); A });",
+        "it('a', (t) => { t.skip(`slow`); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { if (win) test.skip(ci); A });",
+        "test('a', () => { if (win) if (ci) test.skip(); A });",
+    ),
+    (
+        NODE,
+        "it('a', (t) => { t.skip(`slow on ${win}`); A });",
+        "it('a', (t) => { t.skip(`slow on ${ci}`); A });",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win)<a>",
+        "const off = win; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "const off = win; it.skipIf(off)<a>",
+        "const slow = win; it.skipIf(slow)<b>",
+    ),
+    (
+        VITEST,
+        "let off = false; if (win) off = true; it.skipIf(off)<a>",
+        "let slow = false; if (win) { slow = true; } it.skipIf(slow)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it.skipIf(off)<a>",
+        "let slow; if (win) { slow = true; } it.runIf(!slow)<a>",
+    ),
+    (
+        VITEST,
+        "if (win) { let off; off = true; it.skipIf(off)<a> }",
+        "if (win) { it.skip<a> }",
+    ),
+    (
+        VITEST,
+        "let off, on; if (win) off = true; on = true; it.skipIf(off || on)<a> it.skipIf(on)<b>",
+        "let off, on; if (win) off = true; on = true; it.skipIf(off || on)<a> it.skip<b>",
+    ),
+    (
+        NODE,
+        "let long; if (win) long = 9; const flaky = {skip: true, timeout: long}; it('a', flaky, BODY);",
+        "it.skip('a', BODY);",
+    ),
+    (
+        VITEST,
+        "let off = win; if (ci) off = true; const b = (off && 'slow'); const c = b; it.skipIf(c)<a>",
+        "let off = win; if (ci) off = true; const b = (off && 'late'); const c = b; it.skipIf(c)<a>",
+    ),
+    (
+        NODE,
+        "let off = win; if (ci) off = true; const slow = {skip: off && 'slow'}; it('a', slow, BODY);",
+        "let off = win; if (ci) off = true; const slow = {skip: off && 'late'}; it('a', slow, BODY);",
+    ),
+    (
+        NODE,
+        "const flaky = {skip: true}; describe('s', {...flaky}, () => { it<a> });",
+        "describe('s', {skip: true}, () => { it<a> });",
+    ),
+    (
+        VITEST,
+        "let off = win; it.skipIf(off || ci)<a>",
+        "let off = win; log.off = off; it.skipIf(off || ci)<a>",
+    ),
+    (
+        VITEST,
+        "const os = require('os'); it.skipIf(os.win)<a>",
+        "const os = require('node:os'); it.skipIf(os.win)<a>",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win && 'slow'}, BODY);",
+        "it('a', {skip: win && 'too slow'}, BODY);",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win([ci], {log}, ci).on)<a>",
+        "it.skipIf(win(\n [ci,],\n {log,},\n ci,\n).on)<a>",
+    ),
+    (
+        VITEST,
+        "const off = win; it.skipIf(log(ci, off))<a>",
+        "const off = win; it.skipIf(log(ci, off,))<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win && !ci || log)<a>",
+        "it.skipIf((win && !ci) || log)<a>",
+    ),
+    (
+        VITEST,
+        "it.skipIf(win(x => x))<a>",
+        "it.skipIf(win((x) => x))<a>",
+    ),
+    (
+        VITEST,
+        "const off = () => { return win }; it.skipIf(off())<a>",
+        "const off = () => { return win; }; it.skipIf(off())<a>",
+    ),
+    (
+        VITEST,
+        "function off() { return win; } it.skipIf(off())<a>",
+        "function slow() { return win; } it.skipIf(slow())<a>",
+    ),
+    (
+        VITEST,
+        "const [off] = win; it.skipIf(off)<a>",
+        "const [slow] = win; it.skipIf(slow)<a>",
+    ),
+    (
+        VITEST,
+        "const [off, on] = win; it.skipIf(off)<a> it.skipIf(on)<b>",
+        "const [slow, on] = win; it<a> it.skipIf(on)<b>",
+    ),
+    (
+        VITEST,
+        "const [off, on] = win; it.skipIf(off)<a> it.skipIf(on)<b>",
+        "const [off, on] = win; it.skipIf(on)<b> it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let off, on; [off, on] = win; it.skipIf(off)<a> it.skipIf(on)<b>",
+        "let off, on; [off, on] = win; it.skipIf(on)<b> it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "const off = () => { const on = win; return on; }; it.skipIf(off())<a>",
+        "const off = () => { const slow = win; return slow; }; it.skipIf(off())<a>",
+    ),
+    (
+        VITEST,
+        "const off = () => { let on; on = win; return on; }; it.skipIf(off())<a>",
+        "const off = () => { let slow; slow = win; return slow; }; it.skipIf(off())<a>",
+    ),
+    (
+        NODE,
+        "it('a', {todo: win}, BODY);",
+        "it('a', {skip: win}, BODY);",
+    ),
+    (MOCHA, "xit('a', win, BODY);", "xit('a', ci, BODY);"),
+    (
+        PLAYWRIGHT,
+        "const maybe = win ? test.describe.skip : test.describe; maybe('s', () => { test<a> });",
+        "test.describe('s', () => { test<a> });",
+    ),
+    (
+        NODE,
+        "it('a', {skip: win && 'slow'}, BODY);",
+        "it('a', {skip: win}, BODY);",
+    ),
+    (
+        NODE,
+        "it('a', {...win, timeout: 1}, BODY);",
+        "it('a', {...win, timeout: 1}, (t) => { t.diagnostic('x'); A });",
+    ),
+    (
+        PLAYWRIGHT,
+        "test('a', () => { test.skip(win, 'slow'); A });",
+        "test('a', () => { test.skip(win, 'too slow'); A });",
+    ),
+    (
+        VITEST,
+        "(win ? it.skip : it)<a>",
+        "const maybe = win ? it.skip : it; maybe<a>",
+    ),
+    (
+        VITEST,
+        "describe.skipIf(win)('s', () => { it<a> });",
+        "describe('s', () => { it.skipIf(win)<a> });",
+    ),
+    (
+        VITEST,
+        "describe.skipIf(win)('s', () => { it<a> });",
+        "describe.skipIf(win)('s', () => { it<a> it<b> });",
+    ),
+    (
+        NODE,
+        "for (const x of win) { beforeEach((t) => { if (x) return; t.skip(); }); } it<a>",
+        "for (const y of ci) { beforeEach((t) => { if (y) return; t.skip(); }); } it<a>",
+    ),
 ];
 
 const ONE_MAY_NOT_ASSERT: &str = "assertions that always run 2 -> 1";
@@ -451,6 +1275,56 @@ fn tests_that_stop() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn skips_whose_condition_changes() -> Result<()> {
+    let more = SKIPS_MORE.iter().map(|row| (row, ONE_SKIPS_MORE));
+    let rows = more
+        .chain(SKIPS_NO_MORE.iter().map(|row| (row, "")))
+        .collect::<Vec<_>>();
+    let file = |runner, text| {
+        let text = expand(text).replace("BODY", "() => { A }");
+        let text = text.replace(" A ", " expect(1).toBe(1); ");
+        format!("{runner}import {{ci, log, win}} from './env.js';\n{text}")
+    };
+    let cases = (0..)
+        .zip(&rows)
+        .map(|(at, ((runner, base, changed), _))| {
+            (
+                format!("skip-{at}"),
+                file(runner, base),
+                file(runner, changed),
+            )
+        })
+        .collect::<Vec<_>>();
+    let found = judge(&cases)?;
+    let mut wrong = Vec::new();
+    for ((name, _, _), (row, expected)) in cases.iter().zip(rows) {
+        let note = found.get(name).map_or("", String::as_str);
+        if note != expected {
+            wrong.push((row, expected, note));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_condition_of_names_that_each_hold_two() -> Result<()> {
+    let file = |first| {
+        let names = (1..64)
+            .map(|at| format!("const n{at} = n{0} || n{0};\n", at - 1))
+            .collect::<Vec<_>>()
+            .concat();
+        let test = expand("it.skipIf(n63 || log)<a>");
+        format!(
+            "{VITEST}import {{ci, log, win}} from './env.js';\nconst n0 = {first};\n{names}{test}"
+        )
+    };
+    let found = judge(&[("doubled".to_owned(), file("win"), file("ci"))])?;
+    assert_eq!(found["doubled"], ONE_SKIPS_MORE);
     Ok(())
 }
 

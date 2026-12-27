@@ -98,7 +98,7 @@ pub(super) fn suite(name: &str) -> bool {
     matches!(name, "describe" | "suite" | "context")
 }
 
-fn modifier(name: &str) -> bool {
+pub(super) fn modifier(name: &str) -> bool {
     matches!(
         name,
         "skip"
