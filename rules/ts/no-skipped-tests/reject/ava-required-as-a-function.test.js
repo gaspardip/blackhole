@@ -8,3 +8,7 @@ test.failing('adds two prices', (t) => {
 test.skip('adds three prices', (t) => {
 	t.is(total([1, 2, 3]), 7);
 });
+
+test.beforeEach.skip((t) => {
+	t.context.prices = [1, 2];
+});
