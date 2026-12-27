@@ -230,7 +230,8 @@ skip.
 1. The condition of a skip is what `skipIf` or `runIf` is given, the value of an
    option such as `skip`, the first argument of a skip in a body, what picks the
    runner in `slow ? it.skip : it`, and the condition of each `if`, `? :`, `&&`,
-   `||` and `??` that a skip in a body or a hook stands in.
+   `||` and `??` that a skip in a body or a hook stands in. `?.` is none: a
+   statement `t.skip?.()` is plain.
 2. Two conditions are the same when their syntax is, apart from layout,
    parentheses, comments, a double `!` and the reason in `slow && 'too slow'`.
    `skipIf(!up)`, `runIf(up)`, `{skip: !up}` and `if (!up) t.skip()` have one
@@ -367,7 +368,7 @@ are judged separately.
   suite marked `.only`.
 - A test in a function nothing calls, or in one assigned to a property or a
   variable, as in `suites.a = () => { ... }`, which counts as running. So does one
-  in a function that lost its last call, or the last use that runs it, while the
+  in a function that lost its last call, or the last use that hands it on, while the
   file still uses its name, as in `void cases` or `export {cases}`, or a name
   declared together with it.
 - A new test that can end without an assertion, as in
@@ -385,21 +386,26 @@ are judged separately.
   to, as in `expect(server).toBeDefined(); if (!server) return;`. When the file
   loses an assertion that a condition already held, the note names that loss
   only.
+- An assertion that already stood in a chain with `?.`, as in
+  `rows?.forEach((row) => { expect(row.ok).toBe(true); })`, and that a condition or an
+  early `return` switches off or a `try` hides. That includes what the chain starts
+  with, which does run: `run(() => { expect(...); })?.stop()`.
 - An assertion that goes away in code that counts as never reached although
   something reads it: a type check under `if (0)`, or a `vi.mock` factory or a
   `vi.hoisted` callback, which Vitest moves to the top of the file.
 - A helper that asserts and that a test no longer calls, where the judge does not
   see the call: a method of a class, a helper that another function wraps
-  (`const check = retry((x) => ...)`) or that has overload signatures, one in an
-  object of an object (`is.money.ok(1)`) or in `Object.freeze({...})`, one taken
-  out of an object or out of what a function returned
-  (`const {check} = setup()`), an imported one, or the last call of an exported
-  one, of one in an object (`is.ok(1)`) or of one that a `let` gets later.
+  (`const check = retry((x) => ...)`) or that has overload signatures, one in a list
+  (`checks[0](1)`), in an object of an object (`is.money.ok(1)`) or in
+  `Object.freeze({...})`, one taken out of an object or out of what a function
+  returned (`const {check} = setup()`), an imported one, or the last call of an
+  exported one, of one in an object (`is.ok(1)`) or of one that a `let` gets later.
 - The last call of a helper whose name stays, as in `void check` or
   `const c = check`.
-- A helper that a test no longer hands on by its name, as in `load().then(check)`
-  or `rows.forEach(check)`, while another place still does, or no longer hands on
-  in an object, as in `app.use(is)`, while the file also calls `is.ok(1)`.
+- A helper that a test no longer hands on by its name, as in `load().then(check)` or
+  `rows.forEach(check)`, while another place still does or an argument of a call
+  still reads its name, as in `describe(check.name, ...)`, or no longer hands on in
+  an object, as in `app.use(is)`, while the file also calls `is.ok(1)`.
 - One of several calls of a helper whose assertions stand in a function that it
   returns, assigns to a property or a variable, or keeps in an object that no call
   takes, as in `socket.onmessage = (event) => { expect(...); }`, also when a runner
@@ -421,23 +427,33 @@ are judged separately.
   title or the body: `describe(options, body)` in `node:test` with an imported
   `options`, `describe('sums', options, withApp(() => { ... }))` with the same, and
   `describe('sums', withApp(() => { ... }), {skip: true})`, which Vitest 3 takes.
-- A test skipped by a value that stands where its title or its body may stand, as
-  in `test(flaky(), body)` in `node:test` or `it('adds', off(() => { ... }))` with
-  an imported function. `ts/no-skipped-tests` reports these only in a file that
-  itself writes such an option in an object, as in
+- A test skipped by a value that stands where its title or its body may stand, as in
+  `test(flaky(), body)` in `node:test` or `it('adds', off(() => { ... }))` with an
+  imported function. `ts/no-skipped-tests` reports these only in a file that itself
+  writes such an option in an object, as in
   `const flaky = () => ({name: 'adds', skip: true})`, and in the title's place also
   an imported name, as in `test(flaky, body)`. An option that comes from a loop over
-  an import, `Object.freeze(flaky)`, `slow ? flaky : 'adds'`, a function that returns
-  `{...flaky}`, `Object.defineProperty`, `Object.fromEntries`, `JSON.parse` or a
-  class is not seen there.
+  an import, `Object.freeze(flaky)`, `slow ? flaky : 'adds'`, a function that
+  returns `{...flaky}`, `Object.defineProperty`, `Object.fromEntries`, `JSON.parse`
+  or a class is not seen there, nor is a member read by its place, as in
+  `test(flaky[0], body)`, an import given to a function of the file, as in
+  `const add = (options) => test(options, body); add(flaky);`, or an option assigned
+  in a function that is handed the object (`off(options)`) or before a condition
+  picks it (`options.skip = true; test(slow ? options : 'adds', body)`).
+- A test whose body a function of the file wraps or an index picks without running
+  it, as in `it('adds', later(() => { ... }))` with
+  `const later = (body) => () => {}` or `it('adds', [() => {}, body][0])`, which
+  counts as running.
 - A test stopped by a skipping hook that is registered in a function the judge does
   not follow, such as a class method.
 - A variable that a skip reads and that is declared inside the condition, as in
-  `if (onWindows) { var off = true; }`, or that has no value until a callback or a
-  loop sets it, as in `let off; start().catch(() => { off = true; })`, whatever
-  happens to that condition, callback or loop.
+  `if (onWindows) { var off = true; }` when the skip reads nothing else, or that a
+  callback, a loop or a chain with `?.` sets, as in
+  `let off = false; start().catch(() => { off = true; })`. A change of that
+  condition, callback, loop or chain can go unnoticed.
 - A test with `{todo: off}` where `off` has no value until a condition sets it to a
-  constant. It counts as a plain `todo`, whatever happens to that condition.
+  constant that is true, such as `true` or a text. It counts as a plain `todo`,
+  whatever happens to that condition.
 - A test that stops in a file where the body of an imported wrapper skips, as in
   `authTest('a', () => { test.skip(); })`: that skip counts for the whole file.
 - A test that moves under a skip while another test of the file starts to run,
@@ -521,7 +537,7 @@ These ask for an approval although no test stops:
   `all(rows)` turned into `rows.forEach(check)` in each of two tests.
 - A helper that the file calls, when an argument of a call stops reading its name
   without handing it on, as in `describe(check.name, ...)` turned into
-  `describe('check', ...)`.
+  `describe('check', ...)` or `up(check.call(null, 1))` into `up(check(1))`.
 - A helper in an object that a call takes, as in `app.use(is)`, when the file gains
   a call of it, as in `is.ok(1)`.
 - The skipped one of two suites that share a body, when it goes, and a helper that
