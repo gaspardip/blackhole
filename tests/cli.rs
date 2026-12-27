@@ -1878,6 +1878,35 @@ fn ci_accepts_a_repaired_test_symlink() {
     assert_eq!(out.stdout, b"blackhole ci: green\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_test_is_followed_through_a_linked_file() {
+    let dir = repo();
+    let root = dir.path();
+    fs::write(root.join("shared.ts"), "export {test} from 'vitest';\n").unwrap();
+    std::os::unix::fs::symlink("shared.ts", root.join("cart.fixture.ts")).unwrap();
+    let spec = |rest: &str| {
+        let text = format!("import {{test}} from './cart.fixture';\n{rest}");
+        fs::write(root.join("cart.spec.ts"), text).unwrap();
+    };
+    spec("test.skip('adds', () => expect(add(1, 2)).toBe(3));\n");
+    let out = String::from_utf8(check(root, &[], 1).stdout).unwrap();
+    assert!(
+        out.starts_with("cart.spec.ts:2:6 ts/no-skipped-tests\n"),
+        "{out}"
+    );
+    spec("test('adds', () => expect(add(1, 2)).toBe(3));\n");
+    commit(root);
+    spec("void expect(add(1, 2)).toBe(3);\n");
+    commit(root);
+    let out = run(root, &["ci", "--base", "HEAD~", "--head", "HEAD"], 3).stdout;
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.starts_with("cart.spec.ts:1:1 ts/no-test-removal test cases 1 -> 0"),
+        "{out}"
+    );
+}
+
 #[test]
 fn check_exit_codes_name_the_verdict_state() {
     let dir = repo();

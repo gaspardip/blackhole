@@ -868,10 +868,25 @@ fn import_equals<'a>(
     Some((id, false))
 }
 
-pub(super) fn origin_path<'a>(
-    ctx: &TsCtx<'a>,
-    expr: &'a Expression<'a>,
-) -> Option<(Origin, Vec<&'a str>)> {
+pub(super) type Path<'a> = (Origin, Vec<&'a str>);
+
+pub(super) fn origin_path<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> Option<Path<'a>> {
+    traced(ctx, expr, true)
+}
+
+// `mergeTests(cart, admin)` is a `test` with the fixtures of both.
+pub(super) fn merged<'a>(ctx: &TsCtx<'a>, call: &'a CallExpression<'a>) -> Option<Path<'a>> {
+    call.arguments.first()?;
+    let (_, path) = traced(ctx, &call.callee, false)?;
+    let name = match path.as_slice() {
+        ["@playwright/test", "mergeTests"] => "test",
+        ["@playwright/test", "mergeExpects"] => "expect",
+        _ => return None,
+    };
+    Some((Origin::Module, vec!["@playwright/test", name]))
+}
+
+fn traced<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>, merges: bool) -> Option<Path<'a>> {
     let mut origin = Origin::Global;
     let mut parts = Vec::new();
     let mut seen = HashSet::new();
@@ -890,8 +905,14 @@ pub(super) fn origin_path<'a>(
             continue;
         }
         if let Some(call) = call_expr(expr) {
-            parts.push(required_module(ctx, call)?);
-            origin = Origin::Required;
+            if let Some(module) = required_module(ctx, call) {
+                parts.push(module);
+                origin = Origin::Required;
+                break;
+            }
+            let (from, path) = merges.then(|| merged(ctx, call)).flatten()?;
+            parts.extend(path.into_iter().rev());
+            origin = from;
             break;
         }
         if let Expression::AwaitExpression(wait) = expr
@@ -947,6 +968,13 @@ pub(super) fn origin_path<'a>(
             .count();
         parts.drain(..roots);
     }
+    let path = known_names(origin, parts);
+    let followed = ctx.project.and_then(|project| project.origin(ctx, &path));
+    Some(followed.unwrap_or(path))
+}
+
+// One name for what several modules hand on, and for a timer that is also a global.
+pub(super) fn known_names(origin: Origin, mut parts: Vec<&str>) -> Path<'_> {
     if matches!(
         parts.as_slice(),
         ["node:timers" | "timers", "setTimeout" | "setInterval"]
@@ -967,7 +995,7 @@ pub(super) fn origin_path<'a>(
             parts.remove(1);
         }
     }
-    Some((origin, parts))
+    (origin, parts)
 }
 
 pub(super) fn enclosing_functions<'ctx, 'a>(

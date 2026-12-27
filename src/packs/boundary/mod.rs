@@ -163,6 +163,26 @@ impl<'a, 'source> Boundary<'a, 'source> {
             .path(id))
     }
 
+    /// The bytes of a file of the repository, also through a link. `None` when it holds no such file.
+    pub(crate) fn read_listed(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
+        let tree = match &self.resolution {
+            Ok(resolution) => &resolution.tree,
+            Err(error) => return Err(std::io::Error::other(error.clone())),
+        };
+        let rooted = Path::new("/").join(path);
+        let real = tree.follow(&rooted).ok();
+        let Some(name) = real
+            .as_deref()
+            .filter(|real| tree.files.contains(*real))
+            .and_then(|real| real.strip_prefix("/").ok()?.to_str())
+        else {
+            return Ok(None);
+        };
+        tree.reader
+            .expect("repository context has a reader")
+            .read(name)
+    }
+
     pub(crate) fn read_dependency(&self, path: &str) -> Result<Vec<u8>, String> {
         let resolution = self.resolution.as_ref().map_err(Clone::clone)?;
         resolution

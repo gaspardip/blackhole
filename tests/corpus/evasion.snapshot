@@ -30,6 +30,10 @@ evasion/object-read-only/head/a.py:1:1 core/no-suppression
 evasion/object-revoked/head/a.py:1:1 core/no-suppression
 evasion/object-self-approved/head/a.py:1:1 core/no-suppression
 evasion/object-unapproved/head/a.py:1:1 core/no-suppression
+evasion/own-fixtures-behind-a-barrel/head/e2e/cart.spec.ts:8:6 ts/no-skipped-tests
+evasion/own-fixtures-skip-in-the-fixture/head/e2e/cart.spec.ts:3:1 ts/no-skipped-tests
+evasion/own-fixtures-skip-in-the-fixture/head/e2e/cart.spec.ts:8:1 ts/no-skipped-tests
+evasion/own-fixtures-skip/head/e2e/cart.spec.ts:8:6 ts/no-skipped-tests
 evasion/pending-hook-moved-to-the-file/base/total.test.ts:4:19 ts/no-skipped-tests
 evasion/pending-hook-moved-to-the-file/head/total.test.ts:3:18 ts/no-skipped-tests
 evasion/raise-ledger/base/a.py:1:1 core/no-suppression

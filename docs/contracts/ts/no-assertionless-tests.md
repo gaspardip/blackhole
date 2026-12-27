@@ -9,8 +9,10 @@ the compiler fails them (`accept/type-test`). It judges what is written, not wha
 runs, and leaves out only code that is plainly never reached. Which calls are
 tests, which are assertions and which code is never reached is defined once, in the
 numbered list of [`ts/no-test-removal`](no-test-removal.md). Names, aliases and
-object fields are followed inside one file where the rule can resolve them; the
-lists at the end name common cases where it cannot.
+object fields are followed inside one file where the rule can resolve them, and a
+name of a runner or an assertion library also through the project's own files, as
+item 1 of that list says (`reject/test-from-the-projects-own-file`). The lists at
+the end name common cases where it cannot.
 
 ## Catches
 
@@ -125,7 +127,7 @@ inside a plain `describe` or at the top level of the file.
 Anything outside the list above. For example:
 
 - A test whose `test` comes from a module the linked list does not name, such
-  as your own fixtures file or `uvu`.
+  as `uvu`, or from a file of yours in a way item 1 of that list does not follow.
 - A test in a file named like a type test that something else runs, such as
   `node --test`, which runs every file under `test/`.
 - A type test that gives the compiler nothing to check, such as
@@ -185,8 +187,10 @@ the rule does not follow from the test. For example:
   `assert`: `opened(page)`, `cart.verifyTotal(3)`. A method needs more after that
   word, and no small letter next: `cart.assert(3)` and `cart.assertsTotal(3)` do
   not count.
-- `expect` or `assert` imported from a module the linked list does not name,
-  such as your own fixtures file.
+- `expect` or `assert` imported from a module the linked list does not name, or
+  from a file of yours in a way item 1 of that list does not follow, such as
+  `export const expect = wrap(base.expect)`, also when `test` from the same file is
+  followed.
 - A property that a chai plugin checks when it is read, unless the linked list
   names it, such as `expect(transaction).to.be.reverted`.
 - A `should` check whose method follows a word that chai itself does not have:

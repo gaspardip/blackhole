@@ -256,6 +256,10 @@ impl<'a> Runner<'a> {
             }
             _ => (),
         }
+        // Playwright's `test.expect` is `expect`; no other runner has it.
+        if name == "expect" && self.test() {
+            self.length = 0;
+        }
         let root = std::mem::take(&mut self.module_root);
         // node:test exports `skip`, `todo`, `only` and `expectFailure` beside `test`, and
         // `getTestContext().skip()` works like Playwright's `test.info().skip()`.
