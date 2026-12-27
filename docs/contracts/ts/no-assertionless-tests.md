@@ -84,7 +84,7 @@ Reported at the assertion, also beside others that can fail:
 | `expect(a).to.be.true` or another property that checks when it is read (item 2 of that list) | `a` is a literal | `reject/chai` |
 | `a.should.matcher(...)` or `a.should.be.true`, chai's `should` style | as for `expect(a)` in the first and the third row | `reject/should` |
 | `assert(a)`, unless it is the `strict` or `ok` export of Node's `assert` | `a` is a literal | `reject/constant-assert` |
-| `assert.method(a, b)`, or `should.method(a, b)` on what `chai.should()` returns | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
+| `assert.method(a, b)`, or `should.method(a, b)` on what `chai.should()` returns; of sinon's only `match(a, b)` | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
 | `t.true`, `t.false`, `t.truthy`, `t.falsy` or `t.assert` of `(a)` | `a` is a literal | `reject/ava-tautology` |
 | `t.is`, `t.not`, `t.deepEqual`, `t.notDeepEqual` or `t.like` of `(a, b)` | `b` is the same as `a` | `reject/ava-tautology` |
 | `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
@@ -199,7 +199,9 @@ the rule does not follow from the test. For example:
 - An assertion of `tspl(...)` in a function that is handed what it returned:
   `const p = tspl(t, {plan: 1}); check(p, value)`.
 - Sinon's `mock.verify()` and `sandbox.verifyAndRestore()`, and `assert` of a
-  sandbox kept on `this`: `this.sandbox.assert.called(spy)`.
+  sandbox kept on `this`, `this.sandbox.assert.called(spy)`, in a variable that is
+  set more than once, as with `sandbox = null` in `afterEach`, or handed on by a
+  function of the file, and of a global `sinon`.
 - supertest's `.expect(200)` on a request the linked list does not trace to
   `supertest`, such as `api.get('/').expect(200)` with `api` from another file
   or `this.agent.get('/').expect(200)`. The others count
