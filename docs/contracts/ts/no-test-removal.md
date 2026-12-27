@@ -85,9 +85,11 @@ tagged template.
    assert modules and what `chai`, `@esm-bundle/chai` and `@open-wc/testing`
    export. What `tspl(t, { plan: 2 })` of `@matteo.collina/tspl` returns is Node's
    `assert` as well (`evasion/tspl-assertion-removed`), but its `end`, `completed`
-   and `then` check nothing (`evasion/tspl-assertion-to-a-wait`). When the resolver
-   finds no runner, a site also counts if its callee is a bare identifier with
-   either prefix, except for the exact names `expect` and `assert`.
+   and `then` check nothing (`evasion/tspl-assertion-to-a-wait`). The `assert` of
+   `sinon`, or of a sandbox that `sinon.createSandbox()` returns, counts too
+   (`evasion/sinon-assertion-removed`), except its `pass` and `expose`. When the
+   resolver finds no runner, a site also counts if its callee is a bare identifier
+   with either prefix, except for the exact names `expect` and `assert`.
    The assertions a runner hands to the test itself count too:
    - Vitest's `expect` and the `assert` of `node:test`, read as the imported
      ones: `context.expect(...)`, `({expect}) => ...`, `t.assert.equal(...)`,

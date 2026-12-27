@@ -556,6 +556,11 @@ rules/ts/no-assertionless-tests/reject/should.test.ts:44:3 ts/no-assertionless-t
 rules/ts/no-assertionless-tests/reject/should.test.ts:45:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/should.test.ts:46:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/should.test.ts:6:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/sinon.test.js:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/sinon.test.js:15:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/sinon.test.js:21:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/sinon.test.js:24:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/sinon.test.js:5:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:12:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:16:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:26:1 ts/no-assertionless-tests
