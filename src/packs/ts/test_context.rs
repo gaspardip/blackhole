@@ -126,12 +126,17 @@ fn factory(name: &str) -> bool {
 // Modules that export chai: assertions, and nothing that registers a test.
 pub(super) const CHAI: [&str; 3] = ["chai", "@esm-bundle/chai", "@open-wc/testing"];
 
+// `tspl(t, { plan: 1 })` returns the methods of `node:assert`, counted against the plan.
+pub(super) const TSPL: &str = "@matteo.collina/tspl";
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ModuleRoot {
     #[default]
     None,
     DefaultTest,
     CallableTest,
+    Tspl,
+    Unknown,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -202,6 +207,10 @@ impl<'a> Runner<'a> {
                 result.push("assert");
                 rest.strip_prefix(&["default"]).unwrap_or(rest)
             }
+            (_, [TSPL, rest @ ..]) => {
+                result.module_root = ModuleRoot::Tspl;
+                rest
+            }
             _ => return None,
         };
         for name in ctx.counted(names.iter()) {
@@ -211,6 +220,19 @@ impl<'a> Runner<'a> {
     }
 
     fn push(&mut self, name: &'a str) {
+        match (self.module_root, name) {
+            (ModuleRoot::Tspl, "default" | "tspl") | (ModuleRoot::Unknown, _) => return,
+            // `p.end()`, `p.completed.then(f)` and `p.then(f)` wait for the plan.
+            (ModuleRoot::Tspl, "end" | "completed" | "then") => {
+                self.module_root = ModuleRoot::Unknown;
+                return;
+            }
+            (ModuleRoot::Tspl, _) => {
+                self.module_root = ModuleRoot::None;
+                self.push("assert");
+            }
+            _ => (),
+        }
         let root = std::mem::take(&mut self.module_root);
         // node:test exports `skip`, `todo`, `only` and `expectFailure` beside `test`.
         if root == ModuleRoot::DefaultTest && modifier(name) {
@@ -283,6 +305,7 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
     let mut e = call.callee;
     let mut steps = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut unpacked = false;
     let mut result = loop {
         e = resolve(ctx, e);
         let span = e.span();
@@ -307,6 +330,13 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
             ctx.resolution.runners.borrow_mut().insert(span, result);
             break result;
         }
+        // `const { equal } = tspl(t)`
+        if let Some((object, key)) = super::values::receiver(ctx, e) {
+            steps.push((span, Some((key, span.start as usize))));
+            e = object;
+            unpacked = true;
+            continue;
+        }
         if let Some(c) = call_expr(e) {
             steps.push((span, None));
             e = invoked(ctx, c).callee;
@@ -319,6 +349,9 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
         }
         return Runner::default();
     };
+    if unpacked && result.module != Some(TSPL) {
+        return Runner::default();
+    }
     let mut cache = ctx.resolution.runners.borrow_mut();
     for (span, key) in ctx.counted(steps.into_iter().rev()) {
         if let Some((key, at)) = key {

@@ -180,6 +180,8 @@ the rule does not follow from the test. For example:
   `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
   `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
   A parameter is followed: `({expect}) => check(expect, value)`.
+- An assertion of `tspl(...)` in a function that is handed what it returned:
+  `const p = tspl(t, {plan: 1}); check(p, value)`.
 - supertest's `.expect(200)` on a request the linked list does not trace to
   `supertest`, such as `api.get('/').expect(200)` with `api` from another file
   or `this.agent.get('/').expect(200)`. The others count
