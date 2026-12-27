@@ -98,7 +98,12 @@ tagged template.
    (`evasion/sinon-assertion-removed`). `assert.pass` and `assert.expose` never
    count, whatever `assert` comes from. When the resolver finds no runner, a site
    also counts if its callee is a bare identifier with either prefix, except for
-   the exact names `expect` and `assert`.
+   the exact names `expect` and `assert`, or a member with a name such as
+   `assertTotal` or `expect_total`, where something other than a small letter
+   follows the prefix: `cart.assertTotal(3)`, but neither `cart.assert(3)` nor
+   `expect.assertions(1)`. Each call in a chain counts
+   (`evasion/check-in-a-chain-removed`). A global that no runner provides, such as
+   Cypress's `cy`, is no runner (`evasion/check-of-a-global-removed`).
    The assertions a runner hands to the test itself count too:
    - Vitest's `expect` and the `assert` of `node:test`, read as the imported
      ones: `context.expect(...)`, `({expect}) => ...`, `t.assert.equal(...)`,
@@ -351,7 +356,9 @@ A function runs as often as these add up to:
 Functions that call each other run as often as other code enters them. A call of
 a function of the file whose name starts with `expect` or `assert` is one of the
 assertions of the counts above. Here it counts only when that function holds no
-assertion that always runs (`helper-written-out`).
+assertion that always runs (`helper-written-out`). The call of a method of a
+class, or of an object that a function returns, does not lead to that method, so
+`new Cart().assertTotal(3)` counts beside the assertions inside `assertTotal`.
 
 A skip by itself changes nothing here either. A body that a running and a skipped
 suite share runs twice, so dropping the running one shows in this count and in the

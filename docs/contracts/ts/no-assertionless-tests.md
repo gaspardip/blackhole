@@ -138,8 +138,9 @@ Anything outside the list above. For example:
   or named as in `ignore(check)`, or whose failure a `try` swallows. When a change
   brings one of these to an assertion that had none, `ts/no-test-removal` asks for
   an approval, except for the callback.
-- An assertion that says little, such as `toBeDefined()`, a function named
-  `assertX` or `expectX` that asserts nothing, a `should` of your own that a value
+- An assertion that says little, such as `toBeDefined()`, a function or a method
+  named `assertX` or `expectX` that asserts nothing, such as
+  `channel.assertQueue('orders')` of amqplib, a `should` of your own that a value
   gets in another file, by an assignment or from a getter, an `expect` of your own
   that `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
@@ -181,7 +182,9 @@ When the linked list does not count the check, or the check is in a function
 the rule does not follow from the test. For example:
 
 - A helper from another file under a name that starts with neither `expect` nor
-  `assert`, or called as a member: `opened(page)`, `h.assertOpen(page)`.
+  `assert`: `opened(page)`, `cart.verifyTotal(3)`. A method needs more after that
+  word, and no small letter next: `cart.assert(3)` and `cart.assertsTotal(3)` do
+  not count.
 - `expect` or `assert` imported from a module the linked list does not name,
   such as your own fixtures file.
 - A property that a chai plugin checks when it is read, unless the linked list

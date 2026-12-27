@@ -280,7 +280,14 @@ fn tautology<'a>(
 }
 fn assertion_runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
     let named = runner(ctx, call);
-    if !named.is_empty() {
+    // `cy` of `cy.assertTotal(3)` is a global that no runner provides.
+    let provided = |name: &&str| {
+        named.module.is_some()
+            || named.test()
+            || name.starts_with("expect")
+            || name.starts_with("assert")
+    };
+    if named.first().is_some_and(provided) {
         return named;
     }
     contexts(ctx).asserting(ctx, call).unwrap_or_default()
@@ -324,12 +331,18 @@ fn context_call<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<(Symb
     Some((id, key))
 }
 
-// supertest checks each `.expect(...)` of a request, so a chain of two holds two assertions.
-fn supertest_check<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<u32> {
+// One link of a chain can check something, so a chain of two may hold two assertions.
+fn member_check<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<u32> {
     let member = super::values::inner(ctx, callee).get_member_expr()?;
-    (super::values::MemberKeys(ctx).read(member) == Some("expect")
-        && made_by_supertest(ctx, member.object()))
-    .then(|| member.object().span().end)
+    let key = super::values::MemberKeys(ctx).read(member)?;
+    (named_as_check(key) || (key == "expect" && made_by_supertest(ctx, member.object())))
+        .then(|| member.object().span().end)
+}
+
+// `cart.assertTotal(3)`, but not `expect.assertions(1)`.
+fn named_as_check(key: &str) -> bool {
+    let rest = key.strip_prefix("assert").or(key.strip_prefix("expect"));
+    rest.is_some_and(|rest| rest.starts_with(|next: char| !next.is_lowercase()))
 }
 
 fn made_by_supertest<'a>(ctx: &TsCtx<'a>, mut expr: &'a Expression<'a>) -> bool {
@@ -402,7 +415,7 @@ impl Plans {
     }
 }
 
-// An assertion outside any runner: `expectX(...)`, `assertX(...)`, a supertest request's or AVA's.
+// An assertion outside any runner: `expectX(...)`, `h.assertX(...)`, a supertest request's or AVA's.
 fn record_assertion<'a>(
     ctx: &TsCtx<'a>,
     (id, callee, call, start): (
@@ -427,7 +440,7 @@ fn record_assertion<'a>(
         assertions.entry(start).or_insert((id, None));
         return;
     }
-    if let Some(at) = supertest_check(ctx, callee) {
+    if let Some(at) = member_check(ctx, callee) {
         assertions.insert(at, (id, None));
         return;
     }
