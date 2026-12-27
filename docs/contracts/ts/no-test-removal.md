@@ -20,9 +20,10 @@ assertions, [assertions that always run](#assertions-that-always-run) and
 [assertions per call of their helper](#assertions-per-call-of-their-helper)
 separately. It follows renames reported by Git and uses the old path's script
 syntax if the destination has no recognized script extension. Source that
-cannot be parsed contributes zero to every count.
+cannot be parsed contributes zero to every count. It also reports
+[a rename that takes a file from its runner](#renames-that-leave-a-runner).
 
-A changed test file, or one moved to another folder, also reports each non-test file that its base version
+A changed or renamed test file also reports each non-test file that its base version
 loaded at runtime through a relative specifier and its head version no
 longer loads, while that file, or the path Git renamed it to, still exists
 in the head. A test pointed at a copy of the code it covered leaves the
@@ -388,6 +389,32 @@ A skip by itself changes nothing here either. A body that a running and a skippe
 suite share runs twice, so dropping the running one shows in this count and in the
 tests outside a skip.
 
+## Renames that leave a runner
+
+A renamed file is reported when a runner that takes the old path by its default
+patterns does not take the new one. Each row answers for itself, from the path alone:
+
+| Runner | Files that ask it | Takes |
+| --- | --- | --- |
+| Vitest and Playwright | all | `<subject>.test.<ext>` and `<subject>.spec.<ext>` |
+| Jest | all | the first row, `test.<ext>`, `spec.<ext>` and everything below `__tests__` |
+| a test folder | all | the first row and everything below `__tests__`, `test` or `tests` |
+| Mocha's patterns | all | the third row, but no path with a file or folder that starts with a dot |
+| `node --test` | those that load `node:test` | everything below `test`, and the names `test`, `test-*`, `*.test`, `*-test` and `*_test`, but no `.jsx` or `.tsx` |
+| AVA | those that load `ava` | the third row, `test-*`, and `test.<ext>` at the root, in `src` or in `source`, but no name that starts with `_` and nothing in a folder `helper`, `helpers`, `fixture` or `fixtures` below `test` or `tests` |
+
+`<ext>` is `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` or `cts` in lower case. No runner
+takes a path through `node_modules`, and `node --test` and AVA take none with a file or
+folder that starts with a dot either. AVA answers twice, the second time for `js`,
+`mjs` and `cjs` only, which is all it reads until a project configures more. What a
+file loads is read from its base version.
+
+A file named like the first row is a test. Any other file, such as `test/total.js`, can
+be a helper and is only reported when its base version holds a test case
+(`accept/renamed-for-the-same-runner`). See `renamed-past-every-runner`,
+`renamed-past-node-test`, `renamed-past-ava`, `rename-without-extension` and
+`evasion/test-renamed-to-a-source-file`.
+
 ## Approval
 
 The same approval clears the `tests` gate as for a protected change.
@@ -534,8 +561,17 @@ are judged separately.
 - A test or assertion replaced, moved, or offset by another counted site
   while both counts stay level in each judged file. Moving a test between
   judged files still requires approval if the source file loses a count.
-- A count-preserving rename to a path that no longer qualifies as a test
-  file leaves that file outside later comparisons.
+- A rename that only a runner's configuration, or a pattern outside
+  [the table](#renames-that-leave-a-runner), makes a removal: Mocha reads the top of `test`
+  and not its folders, and no `.ts` or `.jsx`, Jest 29 leaves out `.test.mjs`, AVA 8
+  `.cjs`, AVA also `__helpers__` and `__fixtures__` below `__tests__` and folders such as
+  `coverage`, Vitest 3 and older `dist`, `cypress` and `.cache`, and Bun takes
+  `add_test.js` and `add_spec.js`.
+- A rename of a file that gets `node:test` or `ava` through another file and that the
+  first four rows still take.
+- A rename of a type test, unless it leaves its test folder: `src/add.test-d.ts` to
+  `lib/add-types.ts`. And of a file such as `src/add-test.js`, which only `node --test`
+  takes.
 - Test execution, runtime case totals, and custom runners or assertions
   outside the recognized forms above.
 - A file of the project whose own `test` starts to run nothing, as in
@@ -578,6 +614,15 @@ These ask for an approval although no test stops:
   `maybe.each(rows)('adds', ...)`: the judge finds no test case there.
 - A test file that changes together with the file its `test` or `expect` comes from,
   when item 1 of the first list no longer finds that name there.
+- A rename to a name that the project's runner takes and
+  [one of the others](#renames-that-leave-a-runner) does not: `add.test.js` to
+  `add-test.js` under `node --test`, `test/add.test.js` to `test/add.js` under it, Mocha or
+  AVA, `__tests__/add.test.ts` to `__tests__/add.ts` under Jest, `add.test.js` to
+  `add.test.ts` where AVA is configured for TypeScript, or a file rewritten for another
+  runner and renamed in one change.
+- A type test that leaves its test folder, `test/add.test-d.ts` to `src/add.test-d.ts`,
+  and a file whose tests other files run, `test/suite.ts` to `src/suite.ts` where it
+  exports a function that calls `it`.
 - An assertion split over the branches of an `if`, as in
   `if (windows) { expect(a) } else { expect(b) }`, although one of the two always
   runs. `if (!server) { expect(server).toBeFalsy(); return; }` looks the same and

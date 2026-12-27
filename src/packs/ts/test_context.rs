@@ -43,6 +43,58 @@ pub(crate) fn test_file_path(path: &str) -> bool {
     })
 }
 
+// Whether each runner takes this path by its default patterns, and what a rename that ends it says.
+pub(super) fn takers(path: &str, imports: &[(String, bool)]) -> [(&'static str, bool); 7] {
+    let mut folders: Vec<&str> = path.split('/').collect();
+    let file = folders.pop().unwrap_or_default();
+    let (name, extension) = file.rsplit_once('.').unwrap_or((file, ""));
+    let script = matches!(
+        extension,
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts"
+    ) && !folders.contains(&"node_modules");
+    let ends = |ends: &[&str]| ends.iter().any(|end| name.ends_with(end));
+    let below = |names: &[&str]| folders.iter().any(|folder| names.contains(folder));
+    let imported = |module| imports.iter().any(|(name, _)| name == module);
+
+    let hidden = path.starts_with('.') || path.contains("/.");
+    let vitest = ends(&[".test", ".spec"]);
+    let jest = vitest || matches!(name, "test" | "spec") || below(&["__tests__"]);
+    let folder = vitest || below(&["__tests__", "test", "tests"]);
+    let node = imported("node:test")
+        && !hidden
+        && !extension.ends_with('x')
+        && (below(&["test"])
+            || name == "test"
+            || name.starts_with("test-")
+            || ends(&[".test", "-test", "_test"]));
+    let helper = folders
+        .iter()
+        .skip_while(|folder| !matches!(**folder, "test" | "tests"))
+        .any(|folder| matches!(folder.trim_end_matches('s'), "helper" | "fixture"));
+    let ava = imported("ava")
+        && !hidden
+        && !name.starts_with('_')
+        && !helper
+        && (folder
+            || name.starts_with("test-")
+            || name == "test" && matches!(folders[..], [] | ["src" | "source"]));
+    // A project has to configure AVA before it reads TypeScript.
+    let plain_ava = ava && matches!(extension, "js" | "mjs" | "cjs");
+    [
+        ("`node --test` no longer takes it by default", node),
+        ("AVA no longer takes it by default", plain_ava),
+        ("AVA no longer takes it by default", ava),
+        ("Vitest no longer takes it by default", vitest),
+        ("Jest no longer takes it by default", jest),
+        ("its name and folder no longer mark it as a test", folder),
+        (
+            "a name starts with a dot, which Mocha's patterns skip",
+            folder && !hidden,
+        ),
+    ]
+    .map(|(note, takes)| (note, script && takes))
+}
+
 pub(super) fn is_test(name: &str) -> bool {
     matches!(name, "it" | "test" | "specify")
 }
