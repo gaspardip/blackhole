@@ -35,7 +35,10 @@ suite reached
 through `test`, a Playwright `test.step`, or an AVA hook or macro
 (`rejects-a-fixed-sleep-in-a-test-or-hook-body-09` through `-11`,
 `global-before-sleep`, `global-setup-sleep`, `node-test-sleep`, `suite-body-sleep`,
-`playwright-sleep`, `ava-hook-and-macro-sleep`).
+`playwright-sleep`, `ava-hook-and-macro-sleep`). The name of a runner or of a
+sleep is also followed through the project's own files, as item 1 of
+[`ts/no-test-removal`](no-test-removal.md) says
+(`names-from-the-projects-own-file`).
 
 The finding says how to move the runner's own fake clock when the test is
 imported from Vitest, Jest, `node:test`, Playwright or AVA
@@ -159,8 +162,8 @@ Fixed sleeps the rule misses:
   `node:timers/promises`, `scheduler` imported from `node:timers/promises`,
   `sleep` imported from `bun`, and packages such as `delay`.
 - Tests registered through a module that
-  [`ts/no-test-removal`](no-test-removal.md) does not list, such as `uvu` or a
-  local file that extends Playwright's `test`.
+  [`ts/no-test-removal`](no-test-removal.md) does not list, such as `uvu`, or
+  through a file of the project in a way item 1 there does not follow.
 - A raced sleep the rule cannot prove the test accepts: its callback
   returns an imported, later declared or unreadable value, a generator or
   nothing (`raced-sleep-returns-an-imported-value`,

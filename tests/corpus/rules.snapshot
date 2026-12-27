@@ -489,6 +489,8 @@ rules/ts/no-assertionless-tests/reject/empty-calls.test.ts:66:1 ts/no-assertionl
 rules/ts/no-assertionless-tests/reject/empty-calls.test.ts:70:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/empty-calls.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/empty.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/expect-taken-from-the-test.spec.ts:5:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/expect-taken-from-the-test.spec.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:6:28 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:8:1 ts/no-assertionless-tests
@@ -592,6 +594,8 @@ rules/ts/no-assertionless-tests/reject/supertest.test.ts:38:1 ts/no-assertionles
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/tagged.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/test-from-the-projects-own-file/tree/e2e/cart.spec.ts:3:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/test-from-the-projects-own-file/tree/e2e/cart.spec.ts:6:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/title-it-cannot-read.test.ts:6:2 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/tspl-default.test.ts:5:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/tspl.test.js:11:1 ts/no-assertionless-tests
@@ -943,6 +947,10 @@ rules/ts/no-fixed-sleep/reject/global-setup-sleep.test.js:6:2 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/imported-from-other-runners.test.ts:13:3 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/imported-from-other-runners.test.ts:7:3 ts/no-fixed-sleep
 rules/ts/no-fixed-sleep/reject/jest-sleep.test.ts:6:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `jest.useFakeTimers()` before that code starts, `await jest.advanceTimersByTimeAsync(ms)` here, and `jest.useRealTimers()` in `afterEach`
+rules/ts/no-fixed-sleep/reject/names-from-the-projects-own-file/tree/cart.spec.ts:10:3 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
+rules/ts/no-fixed-sleep/reject/names-from-the-projects-own-file/tree/cart.spec.ts:15:3 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
+rules/ts/no-fixed-sleep/reject/names-from-the-projects-own-file/tree/cart.spec.ts:5:3 ts/no-fixed-sleep if the page waits on a global timer, call `await page.clock.install()` before it loads and `await page.clock.runFor(ms)` here
+rules/ts/no-fixed-sleep/reject/names-from-the-projects-own-file/tree/fixtures.ts:1:1 ts/test-file-names use <subject>.fixture
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:4:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:5:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-fixed-sleep/reject/nested-global-object-timers.test.ts:7:2 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
@@ -1696,6 +1704,25 @@ rules/ts/no-skipped-tests/reject/skips-without-a-body.test.ts:4:20 ts/no-skipped
 rules/ts/no-skipped-tests/reject/skips-without-a-body.test.ts:6:14 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/suite-member.ts:1:18 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/tagged.ts:1:19 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/circle/a.ts:1:15 boundary/no-import-cycles 2 modules import each other: rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/circle/a.ts -> rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/circle/b.ts -> rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/circle/a.ts
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/admin.e2e.ts:3:1 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/admin.e2e.ts:3:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/barrel.spec.ts:3:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/cart.spec.ts:3:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/default.spec.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/default.spec.ts:4:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/default.spec.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/default.spec.ts:8:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/kit.spec.ts:3:9 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/kit.spec.ts:7:11 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/merged.spec.ts:12:1 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/merged.spec.ts:12:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/merged.spec.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/e2e/merged.spec.ts:8:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/unit/cart.test.ts:3:10 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/unit/cart.test.ts:7:7 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/unit/fixtures.ts:1:1 ts/test-file-names use <subject>.fixture
+rules/ts/no-skipped-tests/reject/test-from-the-projects-own-file/tree/unit/new.test.ts:3:7 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/test-skip.test.ts:1:32 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/this-skip.test.ts:1:32 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/todo.ts:1:6 ts/no-skipped-tests

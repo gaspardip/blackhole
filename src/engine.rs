@@ -1,7 +1,10 @@
 use crate::{
     config::{Config, ImportPolicy},
     git::{Batch, Tree},
-    packs::boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
+    packs::{
+        boundary::{Boundary, ExportSource, Import, Reader, RepositoryPaths},
+        ts::handed_on::{Modules, Project},
+    },
     verdict::Change,
 };
 use globset::GlobSet;
@@ -124,6 +127,7 @@ type TypeDependencies = Mutex<std::collections::HashMap<TypeFileId, Option<Arc<D
 
 pub struct RepoCtx<'a, 'source> {
     pub(crate) boundary: Boundary<'a, 'source>,
+    modules: Modules,
     dependencies: Mutex<BTreeMap<Arc<str>, Arc<Dependency>>>,
     #[cfg(feature = "development-rules")]
     type_dependencies: TypeDependencies,
@@ -137,6 +141,7 @@ impl<'a, 'source> RepoCtx<'a, 'source> {
     ) -> Self {
         Self {
             boundary: Boundary::new(paths, reader, policy),
+            modules: Modules::default(),
             dependencies: Mutex::default(),
             #[cfg(feature = "development-rules")]
             type_dependencies: Mutex::default(),
@@ -259,6 +264,7 @@ pub struct TsCtx<'a> {
     pub(crate) imports: OnceCell<Vec<Import>>,
     pub(crate) arena: &'a Allocator,
     pub(crate) resolution: crate::packs::ts::values::Resolution<'a>,
+    pub(crate) project: Option<Project<'a>>,
     pub path: &'a str,
     pub text: &'a str,
     pub(crate) has_module_syntax: bool,
@@ -579,6 +585,7 @@ fn parse<'a>(
         imports: OnceCell::new(),
         arena,
         resolution: crate::packs::ts::values::Resolution::default(),
+        project: None,
         has_module_syntax: parsed.module_record.has_module_syntax,
         path,
         text,
@@ -596,6 +603,18 @@ pub(crate) fn parse_dependency<T>(
     inspect: impl FnOnce(&TsCtx<'_>) -> T,
 ) -> Result<T, String> {
     parent.record_work(bytes.len());
+    let (result, work) = parse_module(path, bytes, kind, inspect)?;
+    parent.take_work(work);
+    Ok(result)
+}
+
+/// Returns what `inspect` reads from a file and the work that took.
+pub(crate) fn parse_module<T>(
+    path: &str,
+    bytes: &[u8],
+    kind: SourceType,
+    inspect: impl FnOnce(&TsCtx<'_>) -> T,
+) -> Result<(T, usize), String> {
     let source = Source::new(bytes);
     let arena = Allocator::default();
     let ts = source
@@ -603,8 +622,7 @@ pub(crate) fn parse_dependency<T>(
         .and_then(|()| parse(&arena, path, source.text(), kind))
         .map_err(|(_, note)| format!("{path}: {note}"))?;
     let result = inspect(&ts);
-    parent.take_work(usize::try_from(ts.work.get()).unwrap_or(usize::MAX));
-    Ok(result)
+    Ok((result, usize::try_from(ts.work.get()).unwrap_or(usize::MAX)))
 }
 
 pub(crate) fn source_type(path: &str) -> Option<SourceType> {
@@ -785,6 +803,7 @@ pub(crate) fn test_counts<T: Default>(
     path: &str,
     bytes: &[u8],
     kind: SourceType,
+    project: Option<Project<'_>>,
     count: impl FnOnce(&TsCtx<'_>) -> T,
 ) -> (T, Vec<Finding>) {
     let source = Source::new(bytes);
@@ -793,7 +812,10 @@ pub(crate) fn test_counts<T: Default>(
         .encoding()
         .and_then(|()| parse(&arena, path, source.text(), kind))
     {
-        Ok(ts) => (count(&ts), Vec::new()),
+        Ok(mut ts) => {
+            ts.project = project;
+            (count(&ts), Vec::new())
+        }
         Err((at, note)) => {
             let mut diagnostics = Vec::new();
             source.locate(
@@ -820,10 +842,19 @@ fn parsed_hits<'r>(
     if let Err(error) = source.encoding() {
         return Ok(Err(error));
     }
+    let read = |name: &str| repository.map_or(Ok(None), |repo| repo.boundary.read_listed(name));
     let parsed = parser_thread(|| {
         let arena = Allocator::default();
         let mut ts = parse(&arena, path, source.text(), kind)?;
+        ts.project = repository.map(|repo| Project {
+            modules: &repo.modules,
+            read: &read,
+        });
         let hits = collect(rules, path, source, settings, repository, Ok(Some(&mut ts)));
+        let hits = hits.and_then(|hits| {
+            repository.map_or(Ok(()), |repo| repo.modules.failure())?;
+            Ok(hits)
+        });
         Ok(hits.map(|hits| (hits, ts.work.get())))
     })?;
     match parsed.unwrap_or_else(|_| Err((0, "Parser panicked".to_owned()))) {
@@ -905,7 +936,9 @@ pub(crate) fn scan<'source, S, T>(
     prepare: impl FnOnce(bool) -> (Option<io::Result<RepositoryPaths>>, Reader<'source>, S),
     check: impl FnOnce(Scanner<'_, 'source>, &Reader<'source>, S) -> T,
 ) -> T {
-    let enabled = rules.iter().any(|rule| matches!(rule.run, Run::Repo(_)));
+    let enabled = rules
+        .iter()
+        .any(|rule| matches!(rule.run, Run::Repo(_) | Run::Ts(_) | Run::TsConservative(_)));
     let (paths, reader, state) = prepare(enabled);
     let repository = paths.map(|paths| RepoCtx::new(paths, &reader, policy));
     check(
@@ -1224,6 +1257,35 @@ mod tests {
             },
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_failed_read_of_the_file_a_test_comes_from_stops_the_scan() {
+        let config = Config::default();
+        let result = scan(
+            &[crate::packs::ts::no_skipped_tests::RULE],
+            config.engine_settings(),
+            config.import_policy(),
+            |_| {
+                let paths = RepositoryPaths {
+                    files: ["/cart.fixture.ts", "/cart.spec.ts"].map(Into::into).into(),
+                    ..RepositoryPaths::default()
+                };
+                let reader = Reader::new(|_| Err(crate::no_verdict("read interrupted")));
+                (Some(Ok(paths)), reader, ())
+            },
+            |scanner, _, ()| {
+                let text = b"import {test} from './cart.fixture';\ntest.skip('adds', check);\n";
+                scanner.file("cart.spec.ts", text, &BTreeSet::new(), &mut Vec::new())
+            },
+        );
+        let Err(error) = result else {
+            panic!("the scan stops");
+        };
+        assert!(
+            matches!(crate::fault(&error), crate::Fault::NoVerdict),
+            "{error}"
+        );
     }
 
     #[cfg(feature = "development-rules")]

@@ -74,6 +74,30 @@ tagged template.
    counts once at its invocation site. So does a test whose runner a condition
    picks, as in `(slow ? it.skip : it)('adds', () => { ... })`.
 
+   A name may also reach the test file through other files of the project, as in
+   `import {test, expect} from './cart.fixture'`
+   (`evasion/own-fixtures-test-removed`, `evasion/own-fixtures-behind-a-barrel`).
+   The judge finds such a file the way it finds a test's subject, above, and reads
+   where the exported name comes from: an import, another file that hands it on, also
+   by `export * from`, a variable with one value, and what
+   `test.extend(...)`, `expect.extend(...)`, `expect.configure(...)`,
+   `mergeTests(...)` or `mergeExpects(...)` makes of it. This holds for every name
+   that a rule knows by its module, `expect`, `vi` and `node:timers/promises`
+   included. The judge does not follow:
+
+   - a name that a function of the project returns or a condition picks, as in
+     `export const test = slow ? base.extend(a) : base`;
+   - a file reached through the name of a workspace package, a path alias or
+     `package.json` imports, in this gate through a linked directory, and next to the
+     target of a link that is itself such a file;
+   - what CommonJS exports: `module.exports = {test}`;
+   - `cart.test(...)` and `cart.expect(...)` on a namespace of a project's file, from
+     `import * as cart from './cart.fixture'` or `export * as cart from ...`. Only the
+     skips on it, as in `cart.test.skip(...)`, are read;
+   - a name an export takes out of an object, `export const {describe} = test`;
+   - a name that can come from two packages, each through its own `export * from`, and
+     files that only take the name from each other.
+
    A registration without a body is not a case, because Vitest, Mocha and
    `node:test` pass it without running anything (`test-emptied-to-its-title`).
    `ts/no-assertionless-tests` reports it unless `ts/no-skipped-tests` does.
@@ -104,6 +128,7 @@ tagged template.
    `expect.assertions(1)`. Each call in a chain counts
    (`evasion/check-in-a-chain-removed`). A global that no runner provides, such as
    Cypress's `cy`, is no runner (`evasion/check-of-a-global-removed`).
+   Playwright's `test.expect(...)` is read as `expect(...)`.
    The assertions a runner hands to the test itself count too:
    - Vitest's `expect` and the `assert` of `node:test`, read as the imported
      ones: `context.expect(...)`, `({expect}) => ...`, `t.assert.equal(...)`,
@@ -514,6 +539,8 @@ are judged separately.
   file leaves that file outside later comparisons.
 - Test execution, runtime case totals, and custom runners or assertions
   outside the recognized forms above.
+- A file of the project whose own `test` starts to run nothing, as in
+  `export const test = (() => {}) as typeof base`, when no test file changes with it.
 - A subject reached through a package name, a `tsconfig` path alias or
   `package.json` imports, and a test that still loads its subject but
   asserts on something else, including one that keeps a side-effect
@@ -550,6 +577,8 @@ These ask for an approval although no test stops:
   goes away, and a skip under `if (false)` that gets braces.
 - A test whose runner a condition picks, when it becomes a table, as in
   `maybe.each(rows)('adds', ...)`: the judge finds no test case there.
+- A test file that changes together with the file its `test` or `expect` comes from,
+  when item 1 of the first list no longer finds that name there.
 - An assertion split over the branches of an `if`, as in
   `if (windows) { expect(a) } else { expect(b) }`, although one of the two always
   runs. `if (!server) { expect(server).toBeFalsy(); return; }` looks the same and

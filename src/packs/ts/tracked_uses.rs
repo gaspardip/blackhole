@@ -421,7 +421,7 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
             projections.insert(prop.span);
         }
         match node.kind() {
-            AstKind::CallExpression(call) => {
+            AstKind::CallExpression(call) if super::merged(ctx, call).is_none() => {
                 for arg in call
                     .arguments
                     .iter()

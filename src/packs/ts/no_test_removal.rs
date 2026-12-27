@@ -1,4 +1,5 @@
 use super::ava_contexts::contexts;
+use super::handed_on::{Modules, Project, candidates};
 use super::no_skipped_tests::stopped;
 use super::test_context::{callback_kind, parameters, test_file_path};
 use super::values::site;
@@ -9,6 +10,7 @@ use oxc::{span::SourceType, syntax::node::NodeId};
 use std::{
     collections::{BTreeSet, HashSet},
     io,
+    sync::{Mutex, PoisonError},
 };
 
 pub(crate) const RULE: Rule = Rule {
@@ -33,7 +35,7 @@ fn finding(path: &str, note: String) -> Finding {
 
 pub(crate) fn holds_a_case(path: &str, kind: SourceType, bytes: &[u8]) -> io::Result<bool> {
     engine::parser_thread(|| {
-        engine::test_counts(path, bytes, kind, |ts| {
+        engine::test_counts(path, bytes, kind, None, |ts| {
             !super::no_assertionless_tests::inventory(ts)
                 .cases
                 .is_empty()
@@ -48,6 +50,7 @@ fn panicked(path: &str) -> io::Error {
 }
 
 fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
+    let (base_modules, head_modules) = (Modules::default(), Modules::default());
     for old in ctx
         .base
         .paths()
@@ -93,14 +96,25 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
+        let batch = Mutex::new(&mut *ctx.batch);
+        let read = |tree: &Tree, path: &str| {
+            let mut batch = batch.lock().unwrap_or_else(PoisonError::into_inner);
+            let id = tree.historical_blob(path, &mut batch)?;
+            id.map(|id| batch.read(id)).transpose()
+        };
+        let read_base = |path: &str| read(ctx.base, path);
+        let read_head = |path: &str| read(ctx.head, path);
+        let project = |modules, read| Some(Project { modules, read });
         let (parsed, diagnostics) = engine::parser_thread(|| {
             let count = |ts: &engine::TsCtx<'_>, known: Option<&HashSet<u64>>| {
                 (Counts::read(ts, known), boundary::runtime_specifiers(ts))
             };
-            let base = before
-                .as_deref()
-                .map(|bytes| engine::test_counts(old, bytes, kind, |ts| count(ts, None)).0);
-            let (head, diagnostics) = engine::test_counts(new, &after, resolved, |ts| {
+            let base = before.as_deref().map(|bytes| {
+                let project = project(&base_modules, &read_base);
+                engine::test_counts(old, bytes, kind, project, |ts| count(ts, None)).0
+            });
+            let project = project(&head_modules, &read_head);
+            let (head, diagnostics) = engine::test_counts(new, &after, resolved, project, |ts| {
                 base.as_ref().map_or_else(Default::default, |(before, _)| {
                     count(ts, Some(&before.conditions))
                 })
@@ -108,6 +122,7 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             (base.map(|base| (base, head)), diagnostics)
         })?
         .map_err(|_| panicked(new))?;
+        base_modules.failure().and(head_modules.failure())?;
         if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
             let mut notes = compare(&base_counts, &head_counts);
             let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;
@@ -242,11 +257,6 @@ fn compare(before: &Counts, after: &Counts) -> Vec<String> {
     .collect()
 }
 
-/// Vite's default `resolve.extensions`, which Vitest applies to JavaScript tests.
-const VITE_EXTENSIONS: &[&str] = &[".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
-/// The extensions Node's `require` tries in a JavaScript test, in its order.
-const NODE_EXTENSIONS: &[&str] = &[".js", ".json", ".node"];
-
 /// Non-test files in `tree` that the relative specifiers of the test at `path` load.
 fn subjects(
     tree: &Tree,
@@ -257,25 +267,7 @@ fn subjects(
 ) -> io::Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     for (specifier, required) in specifiers.iter().filter(|(s, _)| boundary::relative(s)) {
-        // Only TypeScript reads `./x.js` as `./x.ts`; a JavaScript test resolves the way Vite or Node does.
-        let (extensions, alias_table) = match (kind.is_typescript(), required) {
-            (true, _) => (boundary::TS_EXTENSIONS, boundary::TS_ALIASES),
-            (false, true) => (NODE_EXTENSIONS, &[][..]),
-            (false, false) => (VITE_EXTENSIONS, &[][..]),
-        };
-        let target = boundary::unresolved(path, specifier);
-        // Bundlers add the extension or `/index`.
-        let aliased = alias_table.iter().find_map(|(ext, readings)| {
-            let stem = target.strip_suffix(ext)?;
-            Some(readings.iter().map(move |r| format!("{stem}{r}")))
-        });
-        let candidates = aliased
-            .into_iter()
-            .flatten()
-            .chain(std::iter::once(target.to_string()))
-            .chain(extensions.iter().map(|e| format!("{target}{e}")))
-            .chain(extensions.iter().map(|e| format!("{target}/index{e}")));
-        for candidate in candidates {
+        for candidate in candidates(path, kind.is_typescript(), specifier, *required) {
             if tree.historical_blob(&candidate, batch)?.is_some() {
                 if !test_file_path(&candidate) {
                     found.insert(candidate);

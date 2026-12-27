@@ -23,6 +23,7 @@ mod packs {
         pub(crate) mod dictionary_types;
         mod double_mutations;
         pub(crate) mod function_types;
+        pub(crate) mod handed_on;
         mod local_alias;
         mod native_properties;
         pub(crate) mod no_assertionless_tests;
