@@ -454,10 +454,28 @@ rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:13:1 ts/n
 rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/bun-conditional-members.test.ts:7:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:10:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:14:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:18:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:23:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:27:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:32:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:37:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:45:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:46:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:47:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:48:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/chai.test.ts:6:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant-assert.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/constant.ts:1:21 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/curried.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/empty.ts:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:12:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:16:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:20:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:24:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/jest-property.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:13:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:16:1 ts/no-assertionless-tests
@@ -1589,6 +1607,7 @@ rules/ts/no-skipped-tests/reject/vitest-context-skip.test.ts:5:10 ts/no-skipped-
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:14:27 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:4:26 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/vitest-options.test.ts:8:27 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/whole-module-as-a-value.ts:4:7 ts/no-skipped-tests cannot read how `vitest` is used here; call it by name
 rules/ts/no-skipped-tests/reject/wrapped-focused.test.ts:1:2 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/xcontext.ts:1:1 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/xdescribe.ts:1:1 ts/no-skipped-tests

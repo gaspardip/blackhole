@@ -73,6 +73,7 @@ Reported at the assertion, also beside others that can fail:
 | --- | --- | --- |
 | `expect(a).matcher(...)` or `expect.soft(a).matcher(...)`, also through members such as `.not` | the rule knows the matcher, and `a` and all its arguments, if any, are literals or its first argument is the same as `a` | `reject/constant`, `reject/same-id` |
 | `expect(a)` alone | `a` is a literal | `reject/review-assertion-bare-literal` |
+| `expect(a).to.be.true` or another property that checks when it is read (item 2 of that list) | `a` is a literal | `reject/chai` |
 | `assert(a)`, unless it is the `strict` or `ok` export of Node's `assert` | `a` is a literal | `reject/constant-assert` |
 | `assert.method(a, b)` | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
 | `t.true`, `t.false`, `t.truthy`, `t.falsy` or `t.assert` of `(a)` | `a` is a literal | `reject/ava-tautology` |
@@ -129,6 +130,8 @@ Anything outside the list above. For example:
   `expect(spy).not.toHaveBeenCalledTimes(spy)`.
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
+- A check on a promise that nothing waits for: `expect(saved).to.be.rejected`
+  without `await` or `return`.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
   `assert.equal(one, 1)` with `const one = 1`, `expect(one).toBe(1)` after
   `let one; one = 1;`, `expect(1 + 1).toBe(2)`, two calls of the same function,
@@ -149,7 +152,13 @@ the rule does not follow from the test. For example:
 - A helper from another file under a name that starts with neither `expect` nor
   `assert`, or called as a member: `opened(page)`, `h.assertOpen(page)`.
 - `expect` or `assert` imported from a module the linked list does not name,
-  such as chai or your own fixtures file.
+  such as your own fixtures file.
+- A property that a chai plugin checks when it is read, unless the linked list
+  names it, such as `expect(transaction).to.be.reverted`.
+- A chai property that follows a global `expect(a)`, or a test context's,
+  without a connecting word, such as `expect(a).exist` or `expect(a).not.ok`.
+- Chai's `expect` taken from a call or from another name of the module:
+  `chai.use(plugin).expect`, `import {chai} from '@open-wc/testing'`.
 - The `expect` or `assert` of a test context inside a nested pattern,
   `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
   `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
