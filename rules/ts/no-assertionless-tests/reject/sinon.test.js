@@ -18,7 +18,8 @@ it("hands the assertions on", () => {
 });
 
 it("compares a value with itself", () => {
-  sinon.assert.match(parse, parse);
+  const parsed = parse("1");
+  sinon.assert.match(parsed, parsed);
 });
 
 it("calls a stub that is named like one", () => {

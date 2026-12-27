@@ -103,9 +103,10 @@ tagged template.
    `ts/no-assertionless-tests` reports it unless `ts/no-skipped-tests` does.
    The title and an argument the runner never calls, such as a fourth one, are
    no body. Only `node:test` also takes the body first or as `fn` in its
-   options, and there `fn` replaces a function passed beside it. There a member
-   called `name` in the first place is a title, as in `test(checks.name)`. A value
-   the resolver cannot read, such as an imported name, a call, `new Proxy(...)` or
+   options, and there `fn` replaces a function passed beside it. There an
+   unreadable member called `name` in the first place is a title, as in
+   `test(checks.name)` with an imported `checks`. Any other value the resolver
+   cannot read, such as an imported name, a call, `new Proxy(...)` or
    any other `new`, or an unreadable spread, counts as a body
    (`unreadable-options-removed`). What a list or an object gets after its literal
    is not seen, so `options.fn = () => { ... }; test('adds', options)` reads as no
@@ -126,8 +127,10 @@ tagged template.
    `assertTotal` or `expect_total`, where something other than a small letter
    follows the prefix: `cart.assertTotal(3)`, but neither `cart.assert(3)` nor
    `expect.assertions(1)`. Each call in a chain counts
-   (`evasion/check-in-a-chain-removed`). A global that no runner provides, such as
-   Cypress's `cy`, is no runner (`evasion/check-of-a-global-removed`).
+   (`evasion/check-in-a-chain-removed`). A global counts as a runner here only
+   when it names a test or a suite, or starts with `expect` or `assert`. So a check
+   of Cypress's `cy` counts (`evasion/check-of-a-global-removed`), and so does a
+   call of `const assertDone = jest.fn()`, as of any function with such a name.
    Playwright's `test.expect(...)` is read as `expect(...)`.
    The assertions a runner hands to the test itself count too:
    - Vitest's `expect` and the `assert` of `node:test`, read as the imported
@@ -501,7 +504,7 @@ are judged separately.
 - A helper that a test no longer hands on by its name, as in `load().then(check)` or
   `rows.forEach(check)`, while another place still does or an argument of a call
   still reads its name, as in `describe(check.name, ...)`, or no longer hands on in
-  an object that has a name, as in `app.use(is)`.
+  an object or a list that has a name, as in `app.use(is)`.
 - One of several calls of a helper whose assertions stand in a function that it
   returns, assigns to a property or a variable, or keeps in an object that no call
   takes, as in `socket.onmessage = (event) => { expect(...); }`, also when a runner
@@ -536,7 +539,9 @@ are judged separately.
   there, `test(checks.name, flaky)`, an import given to a function of the file, as in
   `const add = (options) => test(options, body); add(flaky);`, or an option assigned
   in a function that is handed the object (`off(options)`) or before a condition
-  picks it (`options.skip = true; test(slow ? options : 'adds', body)`).
+  picks it (`options.skip = true; test(slow ? options : 'adds', body)`). A class in
+  the body's place hides the import before it as well:
+  `test('adds', flaky, class { constructor() { ... } })`.
 - A test whose body a function of the file wraps or an index picks without running
   it, as in `it('adds', later(() => { ... }))` with
   `const later = (body) => () => {}` or `it('adds', [() => {}, body][0])`, which
@@ -569,9 +574,9 @@ are judged separately.
   `add_test.js` and `add_spec.js`.
 - A rename of a file that gets `node:test` or `ava` through another file and that the
   first four rows still take.
-- A rename of a type test, unless it leaves its test folder: `src/add.test-d.ts` to
-  `lib/add-types.ts`. And of a file such as `src/add-test.js`, which only `node --test`
-  takes.
+- A rename of a type test, unless it holds a test case and leaves its test folder:
+  `src/add.test-d.ts` to `lib/add-types.ts`. And of a file such as `src/add-test.js`,
+  which only `node --test` takes.
 - Test execution, runtime case totals, and custom runners or assertions
   outside the recognized forms above.
 - A file of the project whose own `test` starts to run nothing, as in
@@ -676,3 +681,5 @@ These ask for an approval although no test stops:
   reads.
 - A function used under a skip that starts to be used in a way the judge cannot
   see as well, and two exported functions that call only each other.
+- A changed import of a folder, `'..'` to `'../lib/main.js'`, whose `package.json`
+  names that file as `main`. The judge takes the folder for its `index`, if it has one.

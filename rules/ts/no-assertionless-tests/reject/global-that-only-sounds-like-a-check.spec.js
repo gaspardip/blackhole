@@ -7,3 +7,9 @@ test('runs a test that fails', () => {
     cy.addToCart('apple');
   });
 });
+
+test('runs a suite that fails', () => {
+  describe.expectFailure('prices', () => {
+    cy.addToCart('apple');
+  });
+});

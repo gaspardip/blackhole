@@ -131,7 +131,8 @@ Waits that are fine:
   `restore-destructured-save`, `restore-through-global-alias`,
   `restore-mixing-alias-and-name`,
   `restore-beside-other-global-writes`,
-  `restore-through-alias-beside-private-field`).
+  `restore-through-alias-beside-private-field`). Only for a global timer:
+  putting back one of `node:timers/promises` is reported.
 - A value defined through itself, which fails before any timer runs
   (`cyclic-define-target`, `restore-self-referential-alias`).
 - Replacing a global timer by plain assignment (`writes-global-timers`),
@@ -159,8 +160,8 @@ Fixed sleeps the rule misses:
   `for await`.
 - A promise built another way: an executor with a second statement,
   `setInterval`, `Promise.withResolvers`.
-- `scheduler` imported from `node:timers/promises`, `sleep` imported from
-  `bun`, and packages such as `delay`.
+- `scheduler` imported from `node:timers/promises`, `promises` of
+  `node:timers`, `sleep` imported from `bun`, and packages such as `delay`.
 - Tests registered through a module that
   [`ts/no-test-removal`](no-test-removal.md) does not list, such as `uvu`, or
   through a file of the project in a way item 1 there does not follow.

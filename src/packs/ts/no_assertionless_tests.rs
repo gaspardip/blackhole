@@ -283,7 +283,7 @@ fn assertion_runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
     // `cy` of `cy.assertTotal(3)` is a global that no runner provides.
     let provided = |name: &&str| {
         named.module.is_some()
-            || named.test()
+            || named.test_or_suite()
             || name.starts_with("expect")
             || name.starts_with("assert")
     };

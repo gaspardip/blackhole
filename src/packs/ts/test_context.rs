@@ -316,8 +316,8 @@ impl<'a> Runner<'a> {
             }
             _ => (),
         }
-        // Playwright's `test.expect` is `expect`; no other runner has it.
-        if name == "expect" && self.test() {
+        // Without Playwright, `test.expect?.(value)` does nothing.
+        if name == "expect" && self.test() && self.is_playwright() {
             self.length = 0;
         }
         let root = std::mem::take(&mut self.module_root);
