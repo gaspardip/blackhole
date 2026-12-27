@@ -123,6 +123,9 @@ fn factory(name: &str) -> bool {
     ) || name.ends_with("If")
 }
 
+// Modules that export chai: assertions, and nothing that registers a test.
+pub(super) const CHAI: [&str; 3] = ["chai", "@esm-bundle/chai", "@open-wc/testing"];
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ModuleRoot {
     #[default]
@@ -186,6 +189,9 @@ impl<'a> Runner<'a> {
                 rest
             }
             (_, ["vitest" | "@jest/globals", rest @ ..]) => rest,
+            (_, [module, rest @ ..]) if CHAI.contains(module) => {
+                rest.strip_prefix(&["default"]).unwrap_or(rest)
+            }
             (
                 _,
                 [

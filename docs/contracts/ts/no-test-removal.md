@@ -82,7 +82,8 @@ tagged template.
    `test.skip(slow, 'why')`, is no case either (`playwright-skip-removed`).
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
-   assert modules. When the resolver finds no runner, a site also counts
+   assert modules and what `chai`, `@esm-bundle/chai` and `@open-wc/testing`
+   export. When the resolver finds no runner, a site also counts
    if its callee is a bare identifier with either prefix, except for the
    exact names `expect` and `assert`. The assertions a runner hands to the
    test itself count too:
@@ -117,6 +118,25 @@ tagged template.
    `notDeepEqual`, `like`, `throws`, `throwsAsync`, `notThrows`,
    `notThrowsAsync`, `regex`, `notRegex` and `snapshot`, called directly:
    `t.is.skip(...)` does not count.
+
+   On `expect(a)` and `expect.soft(a)`, Vitest's included, a property that
+   checks as soon as it is read counts without a call: `expect(a).to.be.true`
+   (`evasion/chai-assertion-removed`). These are chai's `Arguments`, `NaN`,
+   `arguments`, `callable`, `empty`, `exist`, `exists`, `extensible`, `false`,
+   `finite`, `frozen`, `iterable`, `null`, `numeric`, `ok`, `sealed`, `true` and
+   `undefined`, sinon-chai's `called`, `calledOnce`, `calledThrice`,
+   `calledTwice`, `calledWithNew` and `notCalled`, and chai-as-promised's
+   `fulfilled` and `rejected`. Between it and `expect(a)` there may only be
+   chai's connecting words (`to`, `be`, `been`, `is`, `that`, `which`, `and`,
+   `has`, `have`, `with`, `at`, `of`, `same`, `but`, `does`, `still`, `also`),
+   `not` and `eventually`. Unless this file takes `expect` from chai or Vitest by
+   `import` or `require`, at least one word other than `not` must stand there:
+   Jest's `expect` has none of them, so `expect(a).to.be.true` fails there, but
+   `expect(a).toBe.true` or `expect(a).not.null` checks nothing and goes on
+   (`evasion/jest-matcher-left-uncalled`). A method that is not called checks
+   nothing and does not count: `expect(a).to.equal`. Nor does a property after
+   `?.`, after `expect.poll(...)`, which Vitest reads on `null`, or after
+   `.resolves` or `.rejects`, which Vitest 4 reads on the promise.
 
    Every `.expect(...)` on a supertest request counts, so a chain of two counts
    twice (`evasion/supertest-expect-removed`). The request must come from this

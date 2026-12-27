@@ -1,6 +1,6 @@
 use super::ava_contexts::{AVA, contexts};
 use super::test_context::{
-    Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
+    CHAI, Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
 };
 use super::unreached::unreached;
 use super::values::Invocation;
@@ -8,12 +8,15 @@ use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
     ast::{
         AstKind,
-        ast::{ArrowFunctionBody, Expression, Statement},
+        ast::{ArrowFunctionBody, Expression, MemberExpression, Statement},
     },
     span::GetSpan,
     syntax::{node::NodeId, symbol::SymbolId},
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    rc::Rc,
+};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-assertionless-tests",
     family: Family::Tests,
@@ -116,12 +119,68 @@ const VALUE_MATCHERS: &str = "toAppearAfter toAppearBefore toBe toBeAfter toBeAf
     lengthOf lessThan lessThanOrEqual lt lte match matches matchSnapshot members most nothing \
     oneOf ownProperty ownPropertyDescriptor pass property respondsTo respondTo string \
     withContext within withTest";
+// What chai, sinon-chai and chai-as-promised check as soon as the property is read.
+const CHECKING_PROPERTIES: &str = "Arguments NaN arguments called calledOnce calledThrice \
+    calledTwice calledWithNew callable empty exist exists extensible false finite frozen fulfilled \
+    iterable notCalled null numeric ok rejected sealed true undefined";
+// What leads on to them. A runner without chai has none but `not`, and throws on the read after one.
+const LEADING_WORDS: &str = "also and at be been but does eventually has have is not of same still \
+    that to which with";
+fn checking_property<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> Option<Rc<Invocation<'a>>> {
+    use super::values::{MemberKeys, member_object};
+    let among = |words: &str, name| words.split(' ').any(|known| known == name);
+    let property = node.as_member_expression_kind()?;
+    let name = MemberKeys(ctx).read_kind(property)?;
+    if property.optional() || !among(CHECKING_PROPERTIES, name) {
+        return None;
+    }
+    let mut led = false;
+    let expect = expectation(ctx, member_object(property), |link| {
+        let word = MemberKeys(ctx)
+            .read(link)
+            .filter(|name| !link.optional() && among(LEADING_WORDS, name));
+        led |= word.is_some_and(|name| name != "not");
+        word.is_some()
+    })?;
+    let chai = |module| module == "vitest" || CHAI.contains(&module);
+    (led || assertion_runner(ctx, &expect).module.is_some_and(chai)).then_some(expect)
+}
+// The `expect(a)` that a chain such as `expect(a).to.not` starts with.
+fn expectation<'a>(
+    ctx: &TsCtx<'a>,
+    chain: &'a Expression<'a>,
+    mut follows: impl FnMut(&'a MemberExpression<'a>) -> bool,
+) -> Option<Rc<Invocation<'a>>> {
+    use super::values::{call_expr, invoked, resolve};
+    let mut chain = resolve(ctx, chain);
+    let mut seen = HashSet::new();
+    while let Some(m) = chain.get_member_expr()
+        && seen.insert(chain.span())
+    {
+        ctx.record_work(1);
+        if !follows(m) {
+            return None;
+        }
+        chain = resolve(ctx, m.object());
+    }
+    let expect = invoked(ctx, call_expr(chain)?);
+    let builds = matches!(
+        assertion_runner(ctx, &expect).short(),
+        Some(["expect"] | ["expect", "soft"])
+    );
+    builds.then_some(expect)
+}
+fn constant_subject<'a>(ctx: &TsCtx<'a>, expect: &Invocation<'a>) -> bool {
+    expect
+        .arg(0)
+        .is_some_and(|subject| literal(ctx, settled(ctx, subject)))
+}
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
     call: &super::values::Invocation<'a>,
     parts: super::test_context::Runner<'a>,
 ) -> bool {
-    use super::values::{call_expr, invoked, receiver, resolve};
+    use super::values::receiver;
     let first = call.arg(0);
     if parts == ["assert"] {
         return constant_arg(ctx, call);
@@ -135,26 +194,18 @@ fn tautology<'a>(
     if !VALUE_MATCHERS.split(' ').any(|name| name == matcher) {
         return false;
     }
-    let mut object = resolve(ctx, object);
-    while let Some(m) = object.get_member_expr() {
-        ctx.record_work(1);
-        object = m.object().get_inner_expression();
-    }
-    let Some(expect) = call_expr(object) else {
+    let Some(expect) = expectation(ctx, object, |_| true) else {
         return false;
     };
-    let expect = invoked(ctx, expect);
-    matches!(
-        assertion_runner(ctx, &expect).short(),
-        Some(["expect"] | ["expect", "soft"])
-    ) && expect.arg(0).is_some_and(|subject| {
-        literal(ctx, settled(ctx, subject))
-            && call.unreadable_args.is_none()
-            && ctx
-                .counted(call.args.iter())
-                .all(|arg| arg.is_some_and(|value| literal(ctx, settled(ctx, value))))
-            || first.is_some_and(|arg| same(ctx, subject, arg))
-    })
+    constant_subject(ctx, &expect)
+        && call.unreadable_args.is_none()
+        && ctx
+            .counted(call.args.iter())
+            .all(|arg| arg.is_some_and(|value| literal(ctx, settled(ctx, value))))
+        || expect
+            .arg(0)
+            .zip(first)
+            .is_some_and(|(subject, arg)| same(ctx, subject, arg))
 }
 fn assertion_runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
     let named = runner(ctx, call);
@@ -367,6 +418,14 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let unreached = unreached(ctx);
     for n in ctx.nodes() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
+            if !unreached[n.id().index()]
+                && let Some(expect) = checking_property(ctx, n.kind())
+            {
+                let start = n.kind().span().start;
+                let constant = constant_subject(ctx, &expect).then_some((start as usize, None));
+                let (_, finding) = assertions.entry(start).or_insert((n.id(), None));
+                *finding = constant.or(*finding);
+            }
             continue;
         };
         let inv = c.call;
