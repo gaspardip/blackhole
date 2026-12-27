@@ -21,7 +21,8 @@ is one of these sleeps, for any duration including `0`:
    `timeout-node-timers`).
 2. `setTimeout` imported from `node:timers/promises`, under any name
    (`rejects-a-fixed-sleep-in-a-test-or-hook-body-05`, `-06`,
-   `timers-promises-delay`, `wrapped-import`).
+   `timers-promises-delay`, `wrapped-import`). A default import of either
+   module is read the same way (`timers-default-import`).
 3. The global `scheduler.wait(ms)` or `Bun.sleep(ms)`
    (`rejects-a-fixed-sleep-in-a-test-or-hook-body-07`, `-08`,
    `rejects-sleeps-beyond-a-file-s-allowlisted-count-01`,
@@ -158,9 +159,8 @@ Fixed sleeps the rule misses:
   `for await`.
 - A promise built another way: an executor with a second statement,
   `setInterval`, `Promise.withResolvers`.
-- `timers.setTimeout` through a default import of `node:timers` or
-  `node:timers/promises`, `scheduler` imported from `node:timers/promises`,
-  `sleep` imported from `bun`, and packages such as `delay`.
+- `scheduler` imported from `node:timers/promises`, `sleep` imported from
+  `bun`, and packages such as `delay`.
 - Tests registered through a module that
   [`ts/no-test-removal`](no-test-removal.md) does not list, such as `uvu`, or
   through a file of the project in a way item 1 there does not follow.
