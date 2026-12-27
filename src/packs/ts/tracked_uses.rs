@@ -381,6 +381,15 @@ fn may_rebind_global_object(ctx: &TsCtx<'_>) -> bool {
     })
 }
 
+// `test[key] = value` reads no member of `test`; `test[key] ??= value` does.
+fn only_written(ctx: &TsCtx<'_>, member: NodeId, span: Span) -> bool {
+    matches!(
+        super::outer(ctx, member),
+        Some(AstKind::AssignmentExpression(a))
+            if a.operator == AssignmentOperator::Assign && a.left.span() == span
+    )
+}
+
 fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
     let mut targets = HashSet::new();
     for node in ctx.nodes() {
@@ -457,7 +466,8 @@ fn escapes(ctx: &TsCtx<'_>) -> Vec<Escape> {
             AstKind::ObjectProperty(p) => fields.push(p),
             AstKind::SpreadElement(s) => inspect(&s.argument),
             AstKind::ComputedMemberExpression(m)
-                if super::literal(ctx, &m.expression).is_none() =>
+                if super::literal(ctx, &m.expression).is_none()
+                    && !only_written(ctx, node.id(), m.span) =>
             {
                 inspect(&m.object);
             }
