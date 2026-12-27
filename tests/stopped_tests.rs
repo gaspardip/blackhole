@@ -339,6 +339,28 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
         "",
     ),
+    // An assertion of another kind than `expect` that a condition can keep from running.
+    (
+        "supertest-under-a-condition",
+        "import request from 'supertest';\n",
+        "it('a', () => request(app).get('/').expect(200));",
+        "it('a', () => { if (up) return; return request(app).get('/').expect(200); });",
+        "assertions that always run 1 -> 0",
+    ),
+    (
+        "ava-under-a-condition",
+        "import test from 'ava';\n",
+        "test('a', (t) => { t.is(sum(1, 2), 3); });",
+        "test('a', (t) => { if (up) return; t.is(sum(1, 2), 3); });",
+        "assertions that always run 1 -> 0",
+    ),
+    (
+        "own-assertion-under-a-condition",
+        "import {assertTotal} from './totals.js';\n",
+        "it('a', () => { assertTotal(3); });",
+        "it('a', () => { if (up) return; assertTotal(3); });",
+        "assertions that always run 1 -> 0",
+    ),
     // A skip whose condition changes, next to other causes.
     (
         "changed-condition-and-one-removed",
@@ -1204,6 +1226,8 @@ const MAY_NOT_ASSERT: &[&str] = &[
 const ALWAYS_ASSERTS: &[&str] = &[
     "if (up) throw new Error('up'); A",
     "if (true) A",
+    "if ((true)) A",
+    "const on = true as const; if (on) A",
     "if (false) return; A",
     "try { A } finally { log(); }",
     "try { A } finally { for (const x of xs) { if (x) break; } }",
