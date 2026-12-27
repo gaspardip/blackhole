@@ -1,4 +1,4 @@
-use super::no_skipped_tests::{Reach, SKIPPING_OPTIONS, Stop, truthy};
+use super::no_skipped_tests::{Reach, SKIPPING_OPTIONS, Stop, switched_on, truthy};
 use super::test_context::{TestOption, modifier};
 use super::unreached::conditional;
 use super::values::{
@@ -343,7 +343,7 @@ impl<'a> Conditions<'_, 'a> {
                             unread = true;
                             continue;
                         }
-                        match truthy(ctx, self.value(&property.value)) {
+                        match switched_on(ctx, stop.path, key, self.value(&property.value)) {
                             Some(true) => return None,
                             Some(false) => {}
                             None => condition = self.under(condition, &property.value, true),

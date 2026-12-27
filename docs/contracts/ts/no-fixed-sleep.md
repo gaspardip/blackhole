@@ -30,10 +30,11 @@ is one of these sleeps, for any duration including `0`:
 Parentheses, optional calls and type assertions are transparent
 (`review-await-parenthesized`, `review-optional`,
 `review-wrapped-test-callback`). The callback may belong to a modified or
-parameterized test, a global `before` or `after`, a hook or suite reached
+parameterized test, a global hook such as `before` or Mocha's `setup`, a hook or
+suite reached
 through `test`, a Playwright `test.step`, or an AVA hook or macro
 (`rejects-a-fixed-sleep-in-a-test-or-hook-body-09` through `-11`,
-`global-before-sleep`, `node-test-sleep`, `suite-body-sleep`,
+`global-before-sleep`, `global-setup-sleep`, `node-test-sleep`, `suite-body-sleep`,
 `playwright-sleep`, `ava-hook-and-macro-sleep`).
 
 The finding says how to move the runner's own fake clock when the test is

@@ -10,6 +10,6 @@ test('constant', {skip: off}, () => {
 test('undefined', {skip: undefined}, () => {
 	assert.equal(total([1]), 1);
 });
-test('NaN', {skip: NaN}, () => {
+test('focused by nothing', {only: ''}, () => {
 	assert.equal(total([1]), 1);
 });

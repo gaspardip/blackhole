@@ -254,8 +254,9 @@ impl<'a> Runner<'a> {
             _ => (),
         }
         let root = std::mem::take(&mut self.module_root);
-        // node:test exports `skip`, `todo`, `only` and `expectFailure` beside `test`.
-        if root == ModuleRoot::DefaultTest && modifier(name) {
+        // node:test exports `skip`, `todo`, `only` and `expectFailure` beside `test`, and
+        // `getTestContext().skip()` works like Playwright's `test.info().skip()`.
+        if root == ModuleRoot::DefaultTest && (modifier(name) || name == "getTestContext") {
             self.push("test");
         }
         if root == ModuleRoot::CallableTest
@@ -465,7 +466,16 @@ impl Runner<'_> {
         let named = |name: &str| {
             matches!(
                 name,
-                "before" | "beforeEach" | "beforeAll" | "after" | "afterEach" | "afterAll"
+                "before"
+                    | "beforeEach"
+                    | "beforeAll"
+                    | "after"
+                    | "afterEach"
+                    | "afterAll"
+                    | "setup"
+                    | "suiteSetup"
+                    | "teardown"
+                    | "suiteTeardown"
             )
         };
         // `test.serial.before`, `test.afterEach.always.skip`
@@ -683,7 +693,8 @@ impl<'a> Runner<'a> {
         call: &Invocation<'a>,
     ) -> [Option<TestOption<'a>>; 2] {
         // AVA has no per-test options: it hands trailing arguments to the implementation.
-        if self.is_ava() {
+        // `getTestContext().diagnostic()` is no test, only its `test()` is.
+        if self.is_ava() || self.prefix[1] == "getTestContext" && self.last != Some("test") {
             return [None, None];
         }
         let object = |arg| properties(ctx, arg).map(|props| TestOption::Object(arg, props));

@@ -58,7 +58,8 @@ tagged template.
    result is called, so the call that makes the table or the extended test is
    excluded (`factory-in-place-of-a-case`, `condition-in-place-of-a-case`,
    `overridden-case-removed`), and so is an AVA `test.macro` declaration. A
-   recognized `todo` modifier and a truthy `todo` runner option exclude the
+   recognized `todo` modifier and a truthy `todo` runner option, or in `node:test`
+   any `todo` but `false` and `undefined`, exclude the
    site. The runner recognizes globals and supported exports from `vitest`,
    `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including
    aliases the resolver can follow. AVA's `test` is read from
@@ -225,7 +226,8 @@ test to another (`skip-moved-between-tests`).
    such as `xdescribe`, an option, an alias or a condition such as
    `slow ? describe : describe.skip` skips it
    (`test-moved-under-a-conditional-skip`). A skip that a body calls, such as
-   `t.skip()`, `this.skip()`, `pending()` or Playwright's `test.skip()` and
+   `t.skip()`, `getTestContext().skip()`, `this.skip()`, `this.currentTest.skip()`,
+   `pending()` or Playwright's `test.skip()` and
    `test.info().skip()`, stops the test or suite around it. In a hook it stops
    the suite the hook stands in, or the whole file (`skip-moved-into-a-hook`,
    `info-skip-moved-to-the-file`, `pending-hook-moved-to-the-file`). A skipped

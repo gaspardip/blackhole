@@ -1603,7 +1603,7 @@ const RUNNER_CASES: &[(&str, &str, &str)] = &[
     (
         "case.test.ts",
         "import {test} from 'node:test'; test('x', {skip: ''}, () => assert(read()));",
-        "",
+        "ts/no-skipped-tests",
     ),
     (
         "case.test.ts",
