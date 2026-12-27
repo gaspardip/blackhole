@@ -114,6 +114,9 @@ pub(super) fn modifier(name: &str) -> bool {
             | "todo"
             | "skipIf"
             | "runIf"
+            | "if"
+            | "todoIf"
+            | "failingIf"
             | "fixme"
             | "fail"
             | "fails"
@@ -203,7 +206,7 @@ impl<'a> Runner<'a> {
                 result.module_root = ModuleRoot::DefaultTest;
                 rest
             }
-            (_, ["vitest" | "@jest/globals", rest @ ..]) => rest,
+            (_, ["vitest" | "@jest/globals" | "bun:test" | "mocha", rest @ ..]) => rest,
             (_, [module, rest @ ..]) if CHAI.contains(module) => {
                 rest.strip_prefix(&["default"]).unwrap_or(rest)
             }
@@ -338,6 +341,8 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
         }
         if let Some(m) = e.get_member_expr()
             && let Some(key) = MemberKeys(ctx).read(m)
+            // `origin_path` knows what a default export holds.
+            && (key != "default" || resolve(ctx, m.object()).get_member_expr().is_some())
         {
             let at = super::values::member_span(ctx, m).start as usize;
             steps.push((span, Some((key, at))));
@@ -354,8 +359,8 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
         // `const { equal } = tspl(t)`
         if let Some((object, key)) = super::values::receiver(ctx, e) {
             steps.push((span, Some((key, span.start as usize))));
+            unpacked |= e.get_member_expr().is_none();
             e = object;
-            unpacked = true;
             continue;
         }
         if let Some(c) = call_expr(e) {
@@ -699,11 +704,12 @@ impl<'a> Runner<'a> {
         }
         let object = |arg| properties(ctx, arg).map(|props| TestOption::Object(arg, props));
         let is_callback = |arg| callback(ctx, arg, self.option_syntax);
+        let absent = |arg| resolves_to_global(ctx, resolve(ctx, arg), "undefined");
         let opaque = |arg| {
             let value = resolve(ctx, arg);
             !value.is_literal()
                 && !matches!(value, Expression::TemplateLiteral(_))
-                && !resolves_to_global(ctx, value, "undefined")
+                && !absent(arg)
                 && !is_callback(arg)
         };
         let imported =
@@ -783,10 +789,14 @@ impl<'a> Runner<'a> {
                 return None;
             }
             object(arg).or_else(|| {
-                (second.is_some()
-                    && !matches!(options, Some(TestOption::Object(..)))
-                    && !is_callback(arg))
-                .then_some(TestOption::Timeout(arg.span().start as usize))
+                let second = second.filter(|_| !matches!(options, Some(TestOption::Object(..))))?;
+                let read = if is_callback(arg) {
+                    // Bun takes its options before the body too, and has none that skips.
+                    (self.module == Some("bun:test")).then_some(second)?
+                } else {
+                    arg
+                };
+                (!absent(read)).then(|| TestOption::Timeout(read.span().start as usize))
             })
         });
         [options, timeout]

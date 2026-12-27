@@ -1,6 +1,9 @@
 evasion/add-ledger/head/a.py:1:1 core/no-suppression
 evasion/assertion-replaced-by-bare-expect/head/values.test.ts:4:3 ts/no-assertionless-tests
 evasion/bom/head/a.py:1:2 core/no-suppression
+evasion/bun-default-import-double/head/convert.test.ts:4:1 ts/no-test-doubles
+evasion/bun-import-module-double/head/convert.test.ts:4:1 ts/no-test-doubles
+evasion/bun-import-skip/head/sum.test.ts:4:6 ts/no-skipped-tests
 evasion/crlf/head/a.py:2:1 core/no-suppression
 evasion/delete-ledger/base/a.py:1:1 core/no-suppression
 evasion/delete-ledger/head/a.py:1:1 core/no-suppression

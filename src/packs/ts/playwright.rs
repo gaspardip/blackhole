@@ -9,7 +9,7 @@ use oxc::{
 };
 use std::collections::HashSet;
 fn library(s: &str) -> bool {
-    matches!(s, "@playwright/test" | "playwright" | "playwright-core")
+    matches!(s, "playwright" | "playwright-core") || super::values::playwright_test(s)
 }
 fn typed<'a>(ctx: &TsCtx<'a>, e: &'a Expression<'a>, names: &[&str]) -> bool {
     let Expression::Identifier(id) = e else {

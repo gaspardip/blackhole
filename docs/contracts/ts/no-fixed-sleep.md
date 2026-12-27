@@ -43,9 +43,10 @@ imported from Vitest, Jest, `node:test`, Playwright or AVA
 `playwright-sleep`, `ava-hook-and-macro-sleep`). These accept fixtures
 follow that advice: `vitest-fake-clock`, `jest-fake-clock`,
 `node-test-fake-clock`, `playwright-fake-clock`, `ava-fake-clock`. A sleep
-in a hook, in a suite's body, or in a test that uses unimported globals gets
-only the general advice (`node-test-sleep`, `suite-body-sleep`,
-`rejects-a-fixed-sleep-in-a-test-or-hook-body-01`).
+in a hook, in a suite's body, or in a test that uses unimported globals, Mocha
+or `bun:test` gets only the general advice (`node-test-sleep`,
+`suite-body-sleep`, `rejects-a-fixed-sleep-in-a-test-or-hook-body-01`,
+`imported-from-other-runners`).
 
 The advice has two limits. These clocks do not move a wait made through a
 named or namespace import of `node:timers/promises`: await that code
@@ -157,8 +158,9 @@ Fixed sleeps the rule misses:
 - `timers.setTimeout` through a default import of `node:timers` or
   `node:timers/promises`, `scheduler` imported from `node:timers/promises`,
   `sleep` imported from `bun`, and packages such as `delay`.
-- Tests registered through any other module, such as `bun:test` or a local
-  file that extends Playwright's `test`.
+- Tests registered through a module that
+  [`ts/no-test-removal`](no-test-removal.md) does not list, such as `uvu` or a
+  local file that extends Playwright's `test`.
 - A raced sleep the rule cannot prove the test accepts: its callback
   returns an imported, later declared or unreadable value, a generator or
   nothing (`raced-sleep-returns-an-imported-value`,

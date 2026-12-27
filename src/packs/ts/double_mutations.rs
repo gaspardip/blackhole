@@ -265,6 +265,15 @@ pub(super) fn framework_call<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> bool
     })
 }
 
+/// Bun's own `mock` does what its `jest` does.
+pub(super) fn in_jest_names<'p, 'a>(path: &'p [&'a str]) -> &'p [&'a str] {
+    match path {
+        ["bun:test", "mock"] => &["bun:test", "jest", "fn"],
+        ["bun:test", "mock", "module"] => &["bun:test", "jest", "mock"],
+        _ => path,
+    }
+}
+
 fn framework_path<'a>(
     ctx: &TsCtx<'a>,
     call: &Invocation<'a>,
@@ -277,12 +286,12 @@ fn framework_path<'a>(
     {
         return false;
     }
-    match parts {
+    match in_jest_names(parts) {
         [
             "@tauri-apps/api/mocks",
             "mockIPC" | "mockWindows" | "mockConvertFileSrc",
         ] => true,
-        [owner, m] | ["vitest" | "@jest/globals", owner, m]
+        [owner, m] | ["vitest" | "@jest/globals" | "bun:test", owner, m]
             if matches!(*owner, "vi" | "vitest" | "jest") =>
         {
             match *m {

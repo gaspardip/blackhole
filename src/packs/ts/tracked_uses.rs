@@ -1,9 +1,10 @@
 use super::{MemberKeys, Origin, origin_path, resolve, unwrapped};
 use crate::engine::{Findings, TsCtx};
 use crate::packs::ts::{
+    double_mutations::{banned_mock_method, in_jest_names},
     no_fixed_sleep::{self, SleepApi, sleep_api},
     no_flake_masking,
-    test_context::{CHAI, Runner, SINON, TSPL},
+    test_context::{CHAI, Runner, SINON, TSPL, test_file},
 };
 use oxc::ast::{
     AstKind, MemberExpressionKind,
@@ -41,11 +42,12 @@ fn normalized_prefix<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
 }
 
 fn mock_value(origin: Origin, path: &[&str]) -> bool {
-    let ((Origin::Global, names) | (_, ["vitest" | "@jest/globals", names @ ..])) = (origin, path)
+    let ((Origin::Global, names) | (_, ["vitest" | "@jest/globals" | "bun:test", names @ ..])) =
+        (origin, in_jest_names(path))
     else {
         return false;
     };
-    matches!(names, ["vi" | "vitest" | "jest", method] if super::super::double_mutations::banned_mock_method(method))
+    matches!(names, ["vi" | "vitest" | "jest", method] if banned_mock_method(method))
         || matches!(
             names,
             ["vi" | "vitest" | "jest"]
@@ -111,10 +113,13 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     let runner = Runner::from_path(ctx, origin, &path)?;
     let names = runner.short();
     let single_name = matches!(names, Some([_]));
+    // `Mocha` is also the class that a script starts test files with.
     let whole_module = runner.is_empty()
-        && runner
-            .module
-            .is_some_and(|name| ![SINON, TSPL].contains(&name) && !CHAI.contains(&name));
+        && runner.module.is_some_and(|name| {
+            ![SINON, TSPL].contains(&name)
+                && !CHAI.contains(&name)
+                && (name != "mocha" || test_file(ctx))
+        });
     if whole_module
         || (runner.test_or_suite() && (runner.skipped || single_name))
         || (single_name && runner.legacy_skip())

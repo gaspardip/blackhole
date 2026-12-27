@@ -797,6 +797,12 @@ pub(super) fn required_module<'a>(
     literal(ctx, arg.as_expression()?)
 }
 
+// The packages that hand on what `@playwright/test` exports.
+pub(super) fn playwright_test(source: &str) -> bool {
+    matches!(source, "@playwright/test" | "playwright/test")
+        || source.starts_with("@playwright/experimental-ct-")
+}
+
 /// The module that a statement or an expression loads. A type-only import loads none.
 pub(super) fn loaded_module<'a>(ctx: &TsCtx<'a>, kind: AstKind<'a>) -> Option<&'a str> {
     use oxc::ast::ast::{ImportDeclarationSpecifier, TSModuleReference};
@@ -946,6 +952,20 @@ pub(super) fn origin_path<'a>(
         ["node:timers" | "timers", "setTimeout" | "setInterval"]
     ) {
         parts.remove(0);
+    }
+    if origin != Origin::Global
+        && let Some(source) = parts.first_mut()
+    {
+        if playwright_test(source) {
+            *source = "@playwright/test";
+        }
+        // Their default export holds what the module exports.
+        if matches!(
+            parts.as_slice(),
+            ["@jest/globals" | "bun:test" | "mocha", "default", ..]
+        ) {
+            parts.remove(1);
+        }
     }
     Some((origin, parts))
 }
