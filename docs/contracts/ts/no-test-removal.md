@@ -129,7 +129,7 @@ tagged template.
    `fulfilled` and `rejected`. Between it and `expect(a)` there may only be
    chai's connecting words (`to`, `be`, `been`, `is`, `that`, `which`, `and`,
    `has`, `have`, `with`, `at`, `of`, `same`, `but`, `does`, `still`, `also`),
-   `not` and `eventually`. Unless this file takes `expect` from chai or Vitest by
+   `not`, `eventually` and `always`. Unless this file takes `expect` from chai or Vitest by
    `import` or `require`, at least one word other than `not` must stand there:
    Jest's `expect` has none of them, so `expect(a).to.be.true` fails there, but
    `expect(a).toBe.true` or `expect(a).not.null` checks nothing and goes on
@@ -137,6 +137,17 @@ tagged template.
    nothing and does not count: `expect(a).to.equal`. Nor does a property after
    `?.`, after `expect.poll(...)`, which Vitest reads on `null`, or after
    `.resolves` or `.rejects`, which Vitest 4 reads on the promise.
+
+   Chai's `should` style counts too (`evasion/should-assertion-removed`): a call
+   such as `a.should.equal(1)`, and `should.exist(a)` or `should.not.exist(a)` on
+   what `chai.should()` returns. Between `should` and the method there may only be
+   the words above, `a`, `an`, `all`, `any`, `contain`, `contains`, `deep`,
+   `include`, `includes`, `itself`, `length`, `lengthOf`, `nested`, `ordered` and
+   `own`. Without chai a value has no `should`, so the test fails there. A property
+   from the list above, as in `a.should.be.true`, counts only in a file that loads
+   chai or Vitest by `import` or `require`, also as `chai/register-should`, and does
+   not load `should`: should.js has the same names as methods, and reading one there
+   checks nothing. An `import type` loads nothing. Nothing after `should?.` counts.
 
    Every `.expect(...)` on a supertest request counts, so a chain of two counts
    twice (`evasion/supertest-expect-removed`). The request must come from this
