@@ -152,7 +152,7 @@ fn opaque_runner_options_are_reported() {
         ),
         ("test('x', readOptions(), () => assert(read()));", 1),
         (
-            "import {test} from 'node:test'; test('x', readOptions());",
+            "import {test} from 'node:test'; const readOptions = () => ({skip: true}); test('x', readOptions());",
             1,
         ),
         (
@@ -169,7 +169,7 @@ fn opaque_runner_options_are_reported() {
         ),
         (
             "import {test} from 'node:test'; import {body} from './body'; test('x', body);",
-            1,
+            0,
         ),
         (
             "import {test} from '@jest/globals'; import {body} from './body'; test('x', body);",
@@ -323,7 +323,7 @@ fn runner_option_slots_follow_the_api() {
         ),
         (
             "Node title factory shadowed by an options factory",
-            "import {test} from 'node:test'; function title(): string { return 'outer'; } function register(title: () => object) { test(title(), () => assert(read())); }",
+            "import {test} from 'node:test'; function title(): string { return 'outer'; } function register(title: () => object) { test(title(), () => assert(read())); } register(() => ({skip: true}));",
             &[FLAKE, SKIP],
         ),
         (
@@ -343,7 +343,7 @@ fn runner_option_slots_follow_the_api() {
         ),
         (
             "shadowed bound imported callback",
-            "import {test} from 'node:test'; import {equal} from 'node:assert/strict'; function register(equal) { test('sample', equal.bind(null, 2+2, 4)); }",
+            "import {test} from 'node:test'; import {equal} from 'node:assert/strict'; function register(equal) { test('sample', equal.bind(null, 2+2, 4)); } register({bind: () => ({skip: true})});",
             &[SKIP],
         ),
         (
@@ -353,7 +353,7 @@ fn runner_option_slots_follow_the_api() {
         ),
         (
             "options first",
-            "import {test} from 'node:test'; test(readOptions(), () => assert(read()));",
+            "import {test} from 'node:test'; const readOptions = () => ({skip: true}); test(readOptions(), () => assert(read()));",
             &[FLAKE, SKIP],
         ),
         (
@@ -429,7 +429,7 @@ fn node_titles_trust_only_stable_string_signatures() {
         ),
         (
             "Node title from a reassigned parameter typed to return a string",
-            "import {test} from 'node:test'; function register(title: () => string, other) { title = other; test(title(), () => assert(read())); }",
+            "import {test} from 'node:test'; function register(title: () => string, other) { title = other; test(title(), () => assert(read())); } register(String, () => ({skip: true}));",
             &[FLAKE, SKIP],
         ),
         (

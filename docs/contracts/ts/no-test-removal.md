@@ -399,6 +399,15 @@ are judged separately.
   title or the body: `describe(options, body)` in `node:test` with an imported
   `options`, `describe('sums', options, withApp(() => { ... }))` with the same, and
   `describe('sums', withApp(() => { ... }), {skip: true})`, which Vitest 3 takes.
+- A test skipped by a value that stands where its title or its body may stand, as
+  in `test(flaky(), body)` in `node:test` or `it('adds', off(() => { ... }))` with
+  an imported function. `ts/no-skipped-tests` reports these only in a file that
+  itself writes such an option in an object, as in
+  `const flaky = () => ({name: 'adds', skip: true})`, and in the title's place also
+  an imported name, as in `test(flaky, body)`. An option that comes from a loop over
+  an import, `Object.freeze(flaky)`, `slow ? flaky : 'adds'`, a function that returns
+  `{...flaky}`, `Object.defineProperty`, `Object.fromEntries`, `JSON.parse` or a
+  class is not seen there.
 - A test stopped by a skipping hook that is registered in a function the judge does
   not follow, such as a class method.
 - A variable that a skip reads and that is declared inside the condition, as in
