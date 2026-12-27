@@ -497,6 +497,15 @@ fn started<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> (Option<oxc::span::Spa
     (body, body.is_none() && !call.bodyless(ctx, subtest))
 }
 
+// The functions of this file that a call is handed, `load().then(check)`.
+fn handed<'a>(
+    ctx: &TsCtx<'a>,
+    call: &Invocation<'a>,
+) -> impl Iterator<Item = (u32, oxc::span::Span)> {
+    let functions = ctx.counted(call.args.iter().flatten());
+    functions.filter_map(|&arg| Some((arg.span().start, callback_body(callback_kind(ctx, arg)?)?)))
+}
+
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = Vec::new();
     let mut assertions = Assertions::new();
@@ -531,6 +540,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             count(&mut assertions, c.span.start, n.id(), constant);
             continue;
         }
+        helpers.extend(handed(ctx, &inv).filter(|_| runs));
         if parts.is_empty() {
             let (body, elsewhere) = started(ctx, &inv);
             helpers.extend(body.map(|body| (c.span.start, body)));
