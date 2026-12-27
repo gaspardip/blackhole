@@ -16,16 +16,23 @@ use oxc::ast::{
 use oxc::span::GetSpan;
 use oxc::syntax::{node::NodeId, operator::BinaryOperator, symbol::SymbolId};
 
+/// A file whose tests run, which leaves out a type test.
 pub(super) fn test_file(ctx: &TsCtx<'_>) -> bool {
     ctx.record_string_work(ctx.path.len());
-    test_file_path(ctx.path)
+    test_file_path(ctx.path) && !type_test(ctx.path)
+}
+
+// Vitest only type-checks `add.test-d.ts`, so the compiler is what fails such a test.
+pub(super) fn type_test(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(stem, _)| stem.ends_with(".test-d") || stem.ends_with(".spec-d"))
 }
 
 pub(crate) fn test_file_path(path: &str) -> bool {
     let mut parts = path.rsplit(['/', '\\']);
     let file = parts.next().unwrap_or_default();
     file.split('.').any(|part| match part {
-        "test" | "spec" | "fixture" | "mock" => true,
+        "test" | "spec" | "test-d" | "spec-d" | "fixture" | "mock" => true,
         "setup" | "commands" => source_type(path).is_some(),
         _ => false,
     }) || parts.any(|part| {

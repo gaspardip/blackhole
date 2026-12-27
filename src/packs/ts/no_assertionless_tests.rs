@@ -615,6 +615,9 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
 }
 
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
+    if super::test_context::type_test(ctx.path) {
+        return;
+    }
     let Inventory {
         tests,
         assertions,

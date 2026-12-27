@@ -1,4 +1,4 @@
-use super::test_context::test_file;
+use super::test_context::test_file_path;
 use super::values::MemberKeys;
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
@@ -104,7 +104,7 @@ fn worker<'a>(ctx: &TsCtx<'a>, key: &'a PropertyKey<'a>, computed: bool) -> bool
     super::values::key(ctx, key).map_or(computed, |name| marker(name, Marker::Worker))
 }
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
-    if test_file(ctx) {
+    if test_file_path(ctx.path) {
         return;
     }
     for (id, node) in ctx.nodes_with_ids() {
