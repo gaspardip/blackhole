@@ -151,9 +151,9 @@ tagged template.
      branch, or both branches, end that way. A function declared further down
      still counts, because the code before the end can call it.
    - In the branch that an `if` never takes because its condition is constant: a
-     literal, such as `false` or `0`, another value that is always true or always
-     false where it is written, such as `undefined`, `[]` or `new Map()`, or a
-     `const` whose own initializer is one of these.
+     literal, such as `false` or `0`, `undefined`, `NaN`, a list, an object, a
+     regular expression, a function, a class or a `new` value, or a `const` whose
+     own initializer is one of these.
 
 ## Tests outside a skip
 
@@ -345,8 +345,9 @@ are judged separately.
   suite marked `.only`.
 - A test in a function nothing calls, or in one assigned to a property or a
   variable, as in `suites.a = () => { ... }`, which counts as running. So does one
-  in a function that lost its last call while the file still uses its name, as in
-  `void cases` or `export {cases}`, or a name declared together with it.
+  in a function that lost its last call, or the last use that runs it, while the
+  file still uses its name, as in `void cases` or `export {cases}`, or a name
+  declared together with it.
 - A new test that can end without an assertion, as in
   `if (!server) return; expect(...)`: no count falls.
 - An assertion that stops running for a reason neither list gives: a `for` that
@@ -402,11 +403,11 @@ are judged separately.
 - A test stopped by a skipping hook that is registered in a function the judge does
   not follow, such as a class method.
 - A variable that a skip reads and that is declared inside the condition, as in
-  `if (onWindows) { var off = true; }`, or that has no value until a callback sets
-  it, as in `let off; start().catch(() => { off = true; })`, when it is now set
-  without that condition or callback.
-- A test with `{todo: off}` where `off` has no value until a condition sets it. It
-  counts as a plain `todo`, whatever happens to that condition.
+  `if (onWindows) { var off = true; }`, or that has no value until a callback or a
+  loop sets it, as in `let off; start().catch(() => { off = true; })`, whatever
+  happens to that condition, callback or loop.
+- A test with `{todo: off}` where `off` has no value until a condition sets it to a
+  constant. It counts as a plain `todo`, whatever happens to that condition.
 - A test that stops in a file where the body of an imported wrapper skips, as in
   `authTest('a', () => { test.skip(); })`: that skip counts for the whole file.
 - A test that moves under a skip while another test of the file starts to run,

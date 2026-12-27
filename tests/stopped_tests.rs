@@ -357,6 +357,13 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         "assertions that always run 1 -> 0",
     ),
     (
+        "ava-pass-under-a-condition",
+        "import test from 'ava';\n",
+        "test('a', (t) => { t.plan(1); t.pass(); });",
+        "test('a', (t) => { t.plan(1); if (up) return; t.pass(); });",
+        "assertions that always run 1 -> 0",
+    ),
+    (
         "own-assertion-under-a-condition",
         "import {assertTotal} from './totals.js';\n",
         "it('a', () => { assertTotal(3); });",
