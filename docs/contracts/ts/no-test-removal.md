@@ -67,9 +67,8 @@ tagged template.
    component packages, such as `@playwright/experimental-ct-react`, are read like
    `@playwright/test`. A default import of `@jest/globals`, `mocha` or `bun:test`
    is read as the whole module (`evasion/bun-default-import-double`). AVA's `test`
-   is read from `import test from 'ava'` and from `require('ava').default`. With
-   `const test = require('ava')`, `test(...)` and `test.serial(...)` are not
-   read, while `test.only(...)`, `test.skip(...)` and `test.failing(...)` are.
+   is read from `import test from 'ava'`, `require('ava')` and
+   `require('ava').default` (`evasion/ava-required-test-removed`).
    A parameterized test registration, including one that uses an AVA macro,
    counts once at its invocation site. So does a test whose runner a condition
    picks, as in `(slow ? it.skip : it)('adds', () => { ... })`.

@@ -147,6 +147,7 @@ enum ModuleRoot {
     None,
     DefaultTest,
     CallableTest,
+    AvaTest,
     Tspl,
     Sinon,
     Unknown,
@@ -202,6 +203,12 @@ impl<'a> Runner<'a> {
                 result.module_root = ModuleRoot::CallableTest;
                 rest
             }
+            // Up to AVA 7 the module is `test` itself, and so is its `default`.
+            (Origin::Required, ["ava", rest @ ..]) => {
+                result.push("test");
+                result.module_root = ModuleRoot::AvaTest;
+                rest
+            }
             (_, ["node:test" | "@playwright/test" | "ava", rest @ ..]) => {
                 result.module_root = ModuleRoot::DefaultTest;
                 rest
@@ -238,7 +245,8 @@ impl<'a> Runner<'a> {
 
     fn push(&mut self, name: &'a str) {
         match (self.module_root, name) {
-            (ModuleRoot::Tspl, "default" | "tspl")
+            (ModuleRoot::AvaTest, "default")
+            | (ModuleRoot::Tspl, "default" | "tspl")
             // `sinon.createSandbox().assert`
             | (ModuleRoot::Sinon, "default" | "createSandbox" | "sandbox" | "create")
             | (ModuleRoot::Unknown, _) => return,
