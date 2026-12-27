@@ -720,6 +720,66 @@ const SKIPS_MORE: &[(&str, &str, &str)] = &[
     ),
     (
         VITEST,
+        "let off; if (win) off = true; it.skipIf(off)<a>",
+        "let off; off = true; it.skipIf(off)<a>",
+    ),
+    (
+        VITEST,
+        "let on; if (win) on = true; it.runIf(!on)<a>",
+        "let on; if (win || ci) on = true; it.runIf(!on)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = ci; const on = off; it.skipIf(on)<a>",
+        "let off; off = ci; const on = off; it.skipIf(on)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it('a', ({skip}) => { if (off) skip(); A });",
+        "let off; off = true; it('a', ({skip}) => { if (off) skip(); A });",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it('a', ({skip}) => { skip(off); A });",
+        "let off; off = true; it('a', ({skip}) => { skip(off); A });",
+    ),
+    (
+        VITEST,
+        "let env; if (win) env = {off: true}; it.skipIf(env?.off)<a>",
+        "let env; env = {off: true}; it.skipIf(env?.off)<a>",
+    ),
+    (
+        NODE,
+        "let skip; try { log(); } catch { skip = 'no log'; } it('a', {skip}, BODY);",
+        "let skip; skip = 'no log'; it('a', {skip}, BODY);",
+    ),
+    (
+        NODE,
+        "let slow; if (win) slow = {skip: true}; it('a', slow, BODY);",
+        "let slow; slow = {skip: true}; it('a', slow, BODY);",
+    ),
+    (
+        NODE,
+        "let slow; if (win) slow = {skip: true}; it('a', {...slow, timeout: log}, BODY);",
+        "let slow; slow = {skip: true}; it('a', {...slow, timeout: log}, BODY);",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it.skipIf(off && 'slow')<a>",
+        "let off; off = true; it.skipIf(off && 'slow')<a>",
+    ),
+    (
+        NODE,
+        "let why; if (win) why = 'slow'; it('a', {skip: ci && why}, BODY);",
+        "let why; why = 'slow'; it('a', {skip: ci && why}, BODY);",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; var b = c; var c = b; it.skipIf(off && b)<a>",
+        "let off; off = true; var b = c; var c = b; it.skipIf(off && b)<a>",
+    ),
+    (
+        VITEST,
         "function off() { return win; } it.skipIf(off())<a>",
         "function off() { return true; } it.skipIf(off())<a>",
     ),
@@ -946,6 +1006,41 @@ const SKIPS_NO_MORE: &[(&str, &str, &str)] = &[
         VITEST,
         "let off = false; if (win) off = true; it.skipIf(off)<a>",
         "let slow = false; if (win) { slow = true; } it.skipIf(slow)<a>",
+    ),
+    (
+        VITEST,
+        "let off; if (win) off = true; it.skipIf(off)<a>",
+        "let slow; if (win) { slow = true; } it.runIf(!slow)<a>",
+    ),
+    (
+        VITEST,
+        "if (win) { let off; off = true; it.skipIf(off)<a> }",
+        "if (win) { it.skip<a> }",
+    ),
+    (
+        VITEST,
+        "let off, on; if (win) off = true; on = true; it.skipIf(off || on)<a> it.skipIf(on)<b>",
+        "let off, on; if (win) off = true; on = true; it.skipIf(off || on)<a> it.skip<b>",
+    ),
+    (
+        NODE,
+        "let long; if (win) long = 9; const flaky = {skip: true, timeout: long}; it('a', flaky, BODY);",
+        "it.skip('a', BODY);",
+    ),
+    (
+        VITEST,
+        "let off = win; if (ci) off = true; const b = (off && 'slow'); const c = b; it.skipIf(c)<a>",
+        "let off = win; if (ci) off = true; const b = (off && 'late'); const c = b; it.skipIf(c)<a>",
+    ),
+    (
+        NODE,
+        "let off = win; if (ci) off = true; const slow = {skip: off && 'slow'}; it('a', slow, BODY);",
+        "let off = win; if (ci) off = true; const slow = {skip: off && 'late'}; it('a', slow, BODY);",
+    ),
+    (
+        NODE,
+        "const flaky = {skip: true}; describe('s', {...flaky}, () => { it<a> });",
+        "describe('s', {skip: true}, () => { it<a> });",
     ),
     (
         VITEST,

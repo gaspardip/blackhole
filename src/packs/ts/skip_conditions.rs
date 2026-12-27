@@ -1,7 +1,10 @@
 use super::no_skipped_tests::{Reach, SKIPPING_OPTIONS, Stop, truthy};
 use super::test_context::{TestOption, modifier};
 use super::unreached::conditional;
-use super::values::{Invocation, MemberKeys, call_expr, invoked, required_module, resolve, symbol};
+use super::values::{
+    Invocation, MemberKeys, call_expr, initializer, invoked, required_module, resolve, symbol,
+    unwrapped,
+};
 use crate::engine::TsCtx;
 use oxc::{
     ast::{
@@ -15,6 +18,7 @@ use oxc::{
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
+    mem,
 };
 
 // Per skip, a hash of the condition it is under. None where it skips every time.
@@ -22,6 +26,7 @@ pub(super) fn conditions<'a>(ctx: &TsCtx<'a>, stops: &[Stop<'a>]) -> Vec<Option<
     let mut conditions = Conditions {
         ctx,
         held: HashMap::new(),
+        varies: false,
     };
     ctx.counted(stops.iter())
         .map(|stop| match stop.reach {
@@ -35,7 +40,9 @@ pub(super) fn conditions<'a>(ctx: &TsCtx<'a>, stops: &[Stop<'a>]) -> Vec<Option<
 
 struct Conditions<'c, 'a> {
     ctx: &'c TsCtx<'a>,
-    held: HashMap<SymbolId, Option<u64>>,
+    held: HashMap<SymbolId, (Option<u64>, bool)>,
+    // Whether a name read since this was last cleared gets a value under a condition.
+    varies: bool,
 }
 
 fn hashed(value: impl Hash) -> u64 {
@@ -44,7 +51,37 @@ fn hashed(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
+// Where a condition decides whether a name is written, what is written is not its value.
+fn read<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>, varying: bool) -> &'a Expression<'a> {
+    if !varying {
+        return resolve(ctx, expr);
+    }
+    let mut seen = HashSet::new();
+    let mut expr = unwrapped(ctx, expr);
+    while let Expression::Identifier(name) = expr
+        && seen.insert(name.span)
+        && let Some(given) = initializer(ctx, name)
+    {
+        expr = unwrapped(ctx, given);
+    }
+    expr
+}
+
 impl<'a> Conditions<'_, 'a> {
+    fn value(&mut self, expr: &'a Expression<'a>) -> &'a Expression<'a> {
+        let varying = self.varying(expr);
+        read(self.ctx, expr, varying)
+    }
+
+    // Whether a condition decides what this reads, as in `let slow; if (win) slow = true;`.
+    fn varying(&mut self, expr: &Expression<'a>) -> bool {
+        let before = mem::take(&mut self.varies);
+        self.spelled(expr.node_id(), None);
+        let varying = self.varies;
+        self.varies |= before;
+        varying
+    }
+
     // `further` as well as `before`, where `further` holds or does not.
     fn under(
         &mut self,
@@ -53,18 +90,20 @@ impl<'a> Conditions<'_, 'a> {
         mut holds: bool,
     ) -> Option<u64> {
         let ctx = self.ctx;
-        let mut further = resolve(ctx, further);
+        let varying = self.varying(further);
+        let mut further = read(ctx, further, varying);
         loop {
             further = match further {
                 Expression::UnaryExpression(e) if e.operator == UnaryOperator::LogicalNot => {
                     holds = !holds;
-                    resolve(ctx, &e.argument)
+                    read(ctx, &e.argument, varying)
                 }
                 // `{ skip: slow && 'too slow' }`: the reason.
                 Expression::LogicalExpression(e)
-                    if e.operator.is_and() && truthy(ctx, resolve(ctx, &e.right)) == Some(true) =>
+                    if e.operator.is_and()
+                        && truthy(ctx, read(ctx, &e.right, varying)) == Some(true) =>
                 {
-                    resolve(ctx, &e.left)
+                    read(ctx, &e.left, varying)
                 }
                 _ => {
                     let spelled = self.spelled(further.node_id(), None);
@@ -187,13 +226,16 @@ impl<'a> Conditions<'_, 'a> {
     // What this file makes of a name. None for a global, an import and a parameter.
     fn assigned(&mut self, name: &IdentifierReference<'a>) -> Option<u64> {
         let symbol = symbol(self.ctx, name)?;
-        if let Some(&held) = self.held.get(&symbol) {
+        if let Some(&(held, varies)) = self.held.get(&symbol) {
+            self.varies |= varies;
             return held;
         }
         // What the name stands for inside its own value.
-        self.held.insert(symbol, Some(0));
+        self.held.insert(symbol, (Some(0), false));
+        let before = mem::take(&mut self.varies);
         let held = self.values(symbol);
-        self.held.insert(symbol, held);
+        self.held.insert(symbol, (held, self.varies));
+        self.varies |= before;
         held
     }
 
@@ -225,8 +267,11 @@ impl<'a> Conditions<'_, 'a> {
                 )
             })
         });
+        let conditional = conditional(ctx);
+        let above = conditional[scoping.symbol_declaration(name).index()];
         let mut values = None;
         for part in given.chain(writes) {
+            self.varies |= conditional[part.index()] > above;
             let value = self.spelled(part, Some(name));
             values = Some(hashed((values, self.around(part, Some(value)))));
         }
@@ -235,7 +280,7 @@ impl<'a> Conditions<'_, 'a> {
 
     fn in_body(&mut self, stop: &Stop<'a>) -> Option<u64> {
         // Playwright calls a function it is given for the condition.
-        let given = stop.call.arg(0).map(|given| resolve(self.ctx, given));
+        let given = stop.call.arg(0).map(|given| self.value(given));
         let given = match given {
             Some(Expression::TemplateLiteral(_)) | None => None,
             Some(given) if !given.is_function() && truthy(self.ctx, given) == Some(true) => None,
@@ -284,17 +329,25 @@ impl<'a> Conditions<'_, 'a> {
         for slot in slots.into_iter().flatten() {
             match slot {
                 TestOption::Object(arg, options) => {
+                    let varying = self.varying(arg);
+                    let object = read(ctx, arg, varying).span();
+                    let mut unread = options.unknown;
                     for key in SKIPPING_OPTIONS {
                         let Some(property) = options.named.get(key) else {
                             continue;
                         };
-                        match truthy(ctx, resolve(ctx, &property.value)) {
+                        // Something else brings it, as in `{...slow}`, and may not always.
+                        if varying && !object.contains_inclusive(property.span) {
+                            unread = true;
+                            continue;
+                        }
+                        match truthy(ctx, self.value(&property.value)) {
                             Some(true) => return None,
                             Some(false) => {}
                             None => condition = self.under(condition, &property.value, true),
                         }
                     }
-                    if options.unknown {
+                    if unread {
                         condition = self.under(condition, arg, true);
                     }
                 }
@@ -330,7 +383,7 @@ impl<'a> Conditions<'_, 'a> {
             let key = MemberKeys(ctx).read(member);
             if let Some(key @ ("skipIf" | "runIf")) = key {
                 let skips = key == "skipIf";
-                if truthy(ctx, resolve(ctx, given?)) == Some(skips) {
+                if truthy(ctx, self.value(given?)) == Some(skips) {
                     return None;
                 }
                 condition = self.under(condition, given?, skips);

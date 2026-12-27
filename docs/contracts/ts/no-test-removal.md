@@ -378,6 +378,9 @@ These ask for an approval although no test stops:
 - Another reason where the old or the new one is no plain text, as in
   `t.skip('no ' + name)`, or where a longer condition holds it, itself or in a
   variable, as in `{skip: slow ? 'too slow' : false}`.
+- A plain skip that becomes `it.skip`, or gets another reason, when a spread or a
+  property brings it, as in `{...flaky}` or `{skip: flags.slow}`, and something in
+  that object is set under a condition.
 - Two skipped tests that change places, or the first of them removed, when the
   condition of each calls a function that calls the other's.
 - A test with a skip under a condition in its body, when the `if` around the test
