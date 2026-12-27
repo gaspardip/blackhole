@@ -3,7 +3,7 @@ use super::test_context::{
     CHAI, Runner, callback_body, callback_kind, context_parameter, named_symbol, runner,
 };
 use super::unreached::unreached;
-use super::values::Invocation;
+use super::values::{Invocation, Origin};
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
     ast::{
@@ -483,6 +483,20 @@ fn checks_nothing<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>, parts: Runner
     }
 }
 
+// The body that `adds()` or the subtest `t.test('adds', adds)` runs, and whether only another file
+// shows it. node:test's own `test`, unlike a global one, takes options or a body first.
+fn started<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> (Option<oxc::span::Span>, bool) {
+    let subtest = contexts(ctx)
+        .subtest(ctx, call)
+        .and_then(|_| Runner::from_path(ctx, Origin::Module, &["node:test", "test"]));
+    let Some(subtest) = subtest else {
+        let called = callback_kind(ctx, call.callee).and_then(callback_body);
+        return (called, contexts(ctx).hands_one_to_importers(ctx, call));
+    };
+    let body = call.test_body(ctx, subtest);
+    (body, body.is_none() && !call.bodyless(ctx, subtest))
+}
+
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = Vec::new();
     let mut assertions = Assertions::new();
@@ -518,10 +532,9 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
             continue;
         }
         if parts.is_empty() {
-            if let Some(body) = callback_kind(ctx, inv.callee).and_then(callback_body) {
-                helpers.insert(c.span.start, body);
-            }
-            if contexts(ctx).hands_one_to_importers(ctx, &inv) {
+            let (body, elsewhere) = started(ctx, &inv);
+            helpers.extend(body.map(|body| (c.span.start, body)));
+            if elsewhere {
                 unseen.insert(c.span.start);
             }
             record_assertion(
