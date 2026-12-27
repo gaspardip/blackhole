@@ -373,7 +373,7 @@ are judged separately.
   object of an object (`is.money.ok(1)`) or in `Object.freeze({...})`, one taken
   out of an object or out of what a function returned
   (`const {check} = setup()`), an imported one, or the last call of an exported
-  one.
+  one, of one in an object (`is.ok(1)`) or of one that a `let` gets later.
 - The last call of a helper whose name stays, as in `void check` or
   `const c = check`.
 - A helper that a test no longer hands on by its name, as in `load().then(check)`
@@ -486,7 +486,12 @@ These ask for an approval although no test stops:
   gains a call of it that is never reached.
 - Calls of a helper that asserts, folded into a loop, a table or a `beforeEach`, as
   in `[a, b].forEach((x) => check(x))`, as for assertions, or two of its calls that
-  become `load().then(check)`.
+  become `load().then(check)`, or one where another place already hands it on.
+- A helper that only hands another one on, written out where it was called, as in
+  `all(rows)` turned into `rows.forEach(check)` in each of two tests.
+- A helper that the file calls, when an argument of a call stops reading its name
+  without handing it on, as in `describe(check.name, ...)` turned into
+  `describe('check', ...)`.
 - A helper in an object that a call takes, as in `app.use(is)`, when the file gains
   a call of it, as in `is.ok(1)`.
 - The skipped one of two suites that share a body, when it goes, and a helper that
