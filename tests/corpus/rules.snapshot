@@ -492,6 +492,10 @@ rules/ts/no-assertionless-tests/reject/empty.ts:1:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:6:28 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/function-passed-by-name.test.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/global-that-only-sounds-like-a-check.spec.js:1:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/global-that-only-sounds-like-a-check.spec.js:5:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/global-that-only-sounds-like-a-check.spec.js:6:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/global-that-only-sounds-like-a-check.spec.js:6:8 ts/no-skipped-tests
 rules/ts/no-assertionless-tests/reject/imported-from-other-runners.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/imported-from-other-runners.test.ts:15:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/imported-from-other-runners.test.ts:18:1 ts/no-assertionless-tests
@@ -502,6 +506,9 @@ rules/ts/no-assertionless-tests/reject/jest-property.test.ts:20:1 ts/no-assertio
 rules/ts/no-assertionless-tests/reject/jest-property.test.ts:24:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/jest-property.test.ts:4:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/jest-property.test.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/member-that-only-sounds-like-a-check.spec.ts:13:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/member-that-only-sounds-like-a-check.spec.ts:5:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/member-that-only-sounds-like-a-check.spec.ts:9:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:13:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/members-that-register.test.ts:16:1 ts/no-assertionless-tests
