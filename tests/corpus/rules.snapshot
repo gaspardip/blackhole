@@ -2235,8 +2235,23 @@ rules/ts/no-test-doubles/reject/upstream-accept-allows-real-or-unrelated-reader-
 rules/ts/no-test-doubles/reject/wrapped-route.test.ts:1:97 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/wrapped-with-env.test.ts:1:52 ts/no-test-doubles
 rules/ts/no-test-removal/accept/playwright-skip-removed/base/orders.spec.ts:4:7 ts/no-skipped-tests
+rules/ts/no-test-removal/accept/renamed-for-the-same-runner/base/tests/sum-test.js:1:1 ts/test-file-names use a test directory
 rules/ts/no-test-removal/reject/condition-in-place-of-a-case/head/values.test.ts:1:6 ts/no-skipped-tests
 rules/ts/no-test-removal/reject/destructured-todo/head/values.test.ts:2:1 ts/no-skipped-tests
+rules/ts/no-test-removal/reject/renamed-past-ava/base/tests/sum.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-ava/head/__tests__/gain.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-ava/head/tests/fixture/sum.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-every-runner/base/src/__tests__/total.ts:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-every-runner/base/tests/count.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/base/tests/net-test.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/base/tests/pay_test.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/base/tests/tax/test.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/base/tests/test-sum.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/head/tests/due.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/head/tests/net.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/head/tests/pay.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/head/tests/sum.js:1:1 ts/test-file-names use a test directory
+rules/ts/no-test-removal/reject/renamed-past-node-test/head/tests/tax/all.js:1:1 ts/test-file-names use a test directory
 rules/ts/no-test-removal/reject/test-emptied-to-its-title/head/values.test.ts:7:1 ts/no-assertionless-tests
 rules/ts/no-test-removal/reject/todo/head/values.test.ts:1:4 ts/no-skipped-tests
 rules/ts/no-test-removal/reject/unparseable/head/values.test.ts:2:23 core/unparseable Unexpected token

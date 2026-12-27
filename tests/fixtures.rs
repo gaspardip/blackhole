@@ -173,6 +173,15 @@ fn diff_case(path: &Path, side: &str, rule: &Rule) -> common::Result<()> {
         if path.ends_with("rename-fewer-cases") {
             assert_eq!(note, "test cases 3 -> 2, assertions 3 -> 2");
         }
+        if path.ends_with("renamed-past-node-test") {
+            assert_eq!(
+                note,
+                "renamed so that `node --test` no longer takes it by default"
+            );
+        }
+        if path.ends_with("renamed-but-kept-by-ava") {
+            assert_eq!(note, "renamed so that Vitest no longer takes it by default");
+        }
         writeln!(actual, "{location}")?;
     }
     verify_snapshot(expected.as_deref(), path, &actual);

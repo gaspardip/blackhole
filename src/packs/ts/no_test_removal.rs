@@ -1,7 +1,7 @@
 use super::ava_contexts::contexts;
 use super::handed_on::{Modules, Project, candidates};
 use super::no_skipped_tests::stopped;
-use super::test_context::{callback_kind, parameters, test_file_path};
+use super::test_context::{callback_kind, parameters, takers, test_file_path};
 use super::values::site;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
@@ -31,6 +31,18 @@ fn finding(path: &str, note: String) -> Finding {
         col: 1,
         note: Some(note),
     }
+}
+
+// A file that a runner takes for its folder can be a helper, so there only a test case tells.
+fn untaken(old: &str, new: &str, imports: &[(String, bool)], cases: usize) -> Option<&'static str> {
+    let before = takers(old, imports);
+    let [_, _, _, (_, named), ..] = before;
+    let lost = before
+        .into_iter()
+        .zip(takers(new, imports))
+        .find(|((_, took), (_, takes))| *took && !takes);
+    lost.filter(|_| named || cases > 0)
+        .map(|((note, _), _)| note)
 }
 
 pub(crate) fn holds_a_case(path: &str, kind: SourceType, bytes: &[u8]) -> io::Result<bool> {
@@ -84,10 +96,8 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         };
         let Some(kind) = old_kind else { continue };
         let resolved = new_kind.unwrap_or(kind);
-        // Relative imports resolve against the test's folder, so a move can change what they load.
-        let moved =
-            old.rsplit_once('/').map(|(dir, _)| dir) != new.rsplit_once('/').map(|(dir, _)| dir);
-        let changed = before.is_some_and(|id| id != after || kind != resolved || moved);
+        // A new name can take the file from its runner, and a new folder change what its imports load.
+        let changed = before.is_some_and(|id| id != after || old != new);
         if !changed && !diagnose {
             continue;
         }
@@ -125,6 +135,9 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
         base_modules.failure().and(head_modules.failure())?;
         if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
             let mut notes = compare(&base_counts, &head_counts);
+            if let Some(note) = untaken(old, new, &base_imports, base_counts.cases) {
+                notes.push(format!("renamed so that {note}"));
+            }
             let kept = subjects(ctx.head, new, resolved, &head_imports, ctx.batch)?;
             for subject in subjects(ctx.base, old, kind, &base_imports, ctx.batch)? {
                 let moved = ctx
