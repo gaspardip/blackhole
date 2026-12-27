@@ -1,6 +1,7 @@
 use super::ava_contexts::contexts;
 use super::no_skipped_tests::stopped;
-use super::test_context::test_file_path;
+use super::test_context::{callback_kind, parameters, test_file_path};
+use super::values::site;
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Finding, Gate, Rule, Run};
 use crate::git::{Batch, Tree};
 use crate::packs::boundary;
@@ -15,7 +16,7 @@ pub(crate) const RULE: Rule = Rule {
     family: Family::Tests,
     gate: Gate::Blocking,
     provenance: "Agents delete failing tests or their assertions and report green.",
-    fix: "Put the test back where it runs, with the condition its skip had and no condition or `try` that can switch its assertions off, and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
+    fix: "Put the test back where it runs, with the condition its skip had, the helpers it called and no condition or `try` that can switch its assertions off, and make it pass. If the behaviour it covered is gone on purpose, or a test moved between files, a person approves the removal.",
     run: Run::Diff(check),
 };
 
@@ -140,6 +141,7 @@ struct Counts {
     sometimes: usize,
     assertions: usize,
     steady: usize,
+    calls: usize,
 }
 
 impl Counts {
@@ -166,15 +168,37 @@ impl Counts {
         cases.extend(picked.filter(|id| !unreached[id.index()]));
         let running = |skipped: &HashSet<NodeId>| {
             let stopped = |id: NodeId| skipped.contains(&id) || unreached[id.index()];
-            contexts(ctx).running(ctx, stopped, &cases)
+            let times = contexts(ctx).running(ctx, stopped, &cases);
+            times.iter().flatten().count()
         };
+        let steady = contexts(ctx).running(ctx, |id| conditional[id.index()] > 0, &assertions);
+        let reached = assertions.iter().zip(&steady);
+        let reached = reached.filter_map(|(&id, &times)| Some((id, times?)));
+        let mut asserting = HashSet::new();
+        for (id, _) in reached.clone() {
+            let around = ctx.ancestors(id);
+            for function in around.filter(|node| parameters(node.kind()).is_some()) {
+                if !asserting.insert(function.id()) {
+                    break;
+                }
+            }
+        }
+        // `expectOk(...)` is an assertion, and so is what the file's own `expectOk` runs.
+        let helper = |id: NodeId| {
+            site(ctx, ctx.semantic.nodes().kind(id))
+                .and_then(|site| callback_kind(ctx, site.call.callee))
+                .is_some_and(|function| asserting.contains(&function.node_id()))
+        };
+        let calls = reached.filter(|&(id, _)| !helper(id));
+        let calls = calls.fold(0, |sum: usize, (_, times)| sum.saturating_add(times));
         Self {
             cases: cases.len(),
             running: running(&skipped),
             sometimes: running(&always),
             conditions,
             skips: skips.count(),
-            steady: contexts(ctx).running(ctx, |id| conditional[id.index()] > 0, &assertions),
+            steady: steady.iter().flatten().count(),
+            calls,
             assertions: assertions.len(),
         }
     }
@@ -205,9 +229,15 @@ fn compare(before: &Counts, after: &Counts) -> Vec<String> {
             after.steady,
             before.assertions.saturating_sub(after.assertions),
         ),
+        (
+            "assertions per call of their helper",
+            before.calls,
+            after.calls,
+            before.steady.saturating_sub(after.steady),
+        ),
     ]
     .into_iter()
-    .filter(|&(_, from, to, explained)| to + explained < from)
+    .filter(|&(_, from, to, explained)| to.saturating_add(explained) < from)
     .map(|(label, from, to, _)| format!("{label} {from} -> {to}"))
     .collect()
 }

@@ -1,5 +1,7 @@
 use super::local_alias::is_exported;
-use super::test_context::{Runner, callback_kind, named_symbol, parameters, runner};
+use super::test_context::{
+    Runner, callback_kind, callback_owner, named_symbol, parameters, runner,
+};
 use super::unreached::unreached;
 use super::values::{
     Invocation, Origin, call_expr, enclosing_call, enclosing_functions, invoked, is_written, key,
@@ -47,12 +49,27 @@ pub(super) type Holder = (SymbolId, Held);
 pub(super) type Skip = (NodeId, Option<Holder>);
 type Seeds<'a> = Vec<(Held, Handover<'a>)>;
 type Receivers<'a> = HashMap<SymbolId, Vec<Handover<'a>>>;
+// Per function, or the file, what its code leads to.
+type Entered = HashMap<NodeId, Vec<(NodeId, Entry)>>;
 type LocalCalls<'a> = HashMap<SymbolId, Option<Vec<Rc<Invocation<'a>>>>>;
 
 struct Handover<'a> {
     call: NodeId,
     receiver: &'a FormalParameter<'a>,
     registers: bool,
+}
+
+// How often a function runs because of the code that leads to it.
+#[derive(Clone, Copy, PartialEq)]
+enum Entry {
+    // Once per run of that code, on top of its other runs: a call of it, or a registration.
+    Again,
+    // Once per run of that code, though perhaps for the same reason as at another place.
+    Alike,
+    // The file does not show: a method, or a function that is returned or kept.
+    Once,
+    // Never, as far as the file shows: a function that nothing uses.
+    Unused,
 }
 
 pub(crate) struct Contexts {
@@ -241,13 +258,14 @@ impl Contexts {
         skipped
     }
 
-    // How many of these calls run when those do not.
+    // How often the code around each of these calls runs when those do not. None where it cannot,
+    // and zero where only a function that nothing uses leads to it.
     pub(super) fn running(
         &self,
         ctx: &TsCtx<'_>,
         stopped: impl Fn(NodeId) -> bool,
         calls: &[NodeId],
-    ) -> usize {
+    ) -> Vec<Option<usize>> {
         let nodes = ctx.semantic.nodes();
         let span = |id| nodes.get_node(id).span();
         // Per node, the function whose code it is part of, or the file. None where nothing runs.
@@ -262,57 +280,92 @@ impl Contexts {
                 part_of[nodes.parent_id(id).index()]
             });
         }
-        let mut entered = HashMap::<NodeId, Vec<NodeId>>::new();
+        let mut entered = Entered::new();
         let mut unknown = Vec::new();
+        let mut handed_on = Vec::new();
         for node in ctx.nodes().filter(|node| parameters(node.kind()).is_some()) {
             let function = node.id();
             let known = ctx.counted(self.runs.get(&function).into_iter().flatten());
-            let mut known = known
+            let known = known
                 .map(|&(call, _)| call)
                 .filter(|&call| !unreached(ctx)[call.index()])
-                .filter(|&call| !span(function).contains_inclusive(span(call)))
-                .peekable();
-            if known.peek().is_none() {
-                unknown.push((function, function));
+                .filter(|&call| !span(function).contains_inclusive(span(call)));
+            let known = Vec::from_iter(known);
+            if known.is_empty() {
+                unknown.push((function, function, handed(ctx, function)));
+            } else if let Some((declared, bound)) = declared_as(ctx, function)
+                && declares_function(nodes.kind(declared))
+            {
+                let calls = HashSet::<_>::from_iter(&known);
+                let mut uses = uses(ctx, declared, &bound);
+                uses.retain(|&using| {
+                    let call = outer(ctx, using).map(|around| around.node_id());
+                    !call.is_some_and(|call| calls.contains(&call))
+                        && handed(ctx, using) == Entry::Alike
+                });
+                handed_on.extend(uses.into_iter().map(|using| (using, function)));
             }
-            for from in known.filter_map(|call| part_of[call.index()]) {
-                entered.entry(from).or_default().push(function);
+            for call in known {
+                if let Some(from) = part_of[call.index()] {
+                    let entry = (function, entry(ctx, call));
+                    entered.entry(from).or_default().push(entry);
+                }
             }
         }
         // Where the file does not show what runs a function, it runs where its name, or the name of
         // what holds it, is used, and with the code around it if nothing uses that.
-        let mut named = HashSet::new();
-        while let Some((code, at)) = unknown.pop() {
+        let mut named = HashMap::new();
+        while let Some((code, at, entry)) = unknown.pop() {
             // `up ? check : log` may drop the name and still run itself.
             let around = part_of[at.index()].and(part_of[nodes.parent_id(at).index()]);
             let Some(around) = around else {
                 continue;
             };
             let Some((declared, bound)) = declared_as(ctx, at) else {
-                entered.entry(around).or_default().push(code);
+                entered.entry(around).or_default().push((code, entry));
                 continue;
             };
-            entered.entry(declared).or_default().push(code);
-            if !named.insert(declared) {
+            let itself = declares_function(nodes.kind(declared));
+            if let Some(&given) = named.get(&declared) {
+                let part = if given { Entry::Alike } else { entry };
+                entered.entry(declared).or_default().push((code, part));
                 continue;
             }
-            let scoping = ctx.semantic.scoping();
-            let uses = bound.iter().filter_map(|name| name.symbol_id.get());
-            let uses = uses.flat_map(|name| ctx.counted(scoping.get_resolved_references(name)));
-            let uses = uses.filter(|using| !type_reference(using));
-            let uses = uses.map(Reference::node_id);
-            let uses = uses.filter(|&using| !span(declared).contains_inclusive(span(using)));
-            let known = unknown.len();
-            unknown.extend(uses.map(|using| (declared, using)));
-            if unknown.len() == known {
-                entered.entry(around).or_default().push(declared);
+            let uses = uses(ctx, declared, &bound);
+            let uses = Vec::from_iter(uses.iter().map(|&using| (using, handed(ctx, using))));
+            // `up.use(plugin)` hands over what `plugin` holds.
+            let given = uses.iter().any(|&(_, entry)| entry == Entry::Alike);
+            named.insert(declared, given);
+            let part = if given { Entry::Alike } else { entry };
+            entered.entry(declared).or_default().push((code, part));
+            unknown.extend(uses.iter().map(|&(using, entry)| {
+                let entry = if itself { entry } else { Entry::Alike };
+                (declared, using, entry)
+            }));
+            if uses.is_empty() {
+                let mut symbols = bound.iter().filter_map(|name| name.symbol_id.get());
+                let unused = itself && !symbols.any(|name| is_exported(ctx, name));
+                let entry = if unused { Entry::Unused } else { Entry::Alike };
+                entered.entry(around).or_default().push((declared, entry));
             }
         }
-        let live = flood(ctx, vec![nodes.program().node_id()], |code| {
-            entered.get(&code).cloned().unwrap_or_default()
+        // `rows.forEach(check)` beside a call of `check` runs it more often. That it runs at all, the
+        // calls have to show.
+        let program = nodes.program().node_id();
+        let live = flood(ctx, vec![program], |code| {
+            let next = entered.get(&code).into_iter().flatten();
+            next.map(|&(next, _)| next).collect()
         });
-        let runs = |call: &&NodeId| part_of[call.index()].is_some_and(|code| live.contains(&code));
-        ctx.counted(calls.iter()).filter(runs).count()
+        handed_on.retain(|(_, function)| live.contains(function));
+        for (using, function) in handed_on {
+            if let Some(from) = part_of[using.index()] {
+                let entry = (function, Entry::Alike);
+                entered.entry(from).or_default().push(entry);
+            }
+        }
+        let times = times_entered(ctx, program, &entered);
+        let times = |call: &NodeId| times.get(&part_of[call.index()]?).copied();
+        ctx.counted(calls.iter()).map(times).collect()
     }
 
     // The member called on the context of a node:test test, such as `test` in `t.test(...)`.
@@ -535,6 +588,94 @@ fn flood<T: Copy + Eq + Hash>(
         }
     }
     reached
+}
+
+// `process.on('exit', check)` reads as a global runner, and may stand beside `process.off`.
+fn entry(ctx: &TsCtx<'_>, call: NodeId) -> Entry {
+    let runner = site(ctx, ctx.semantic.nodes().kind(call)).map(|site| runner(ctx, &site.call));
+    match runner {
+        Some(runner) if runner.is_empty() || callback_owner(runner) => Entry::Again,
+        _ => Entry::Alike,
+    }
+}
+
+// `up.route({handler: check})` hands it to a call as `up.route(check)` does.
+fn handed(ctx: &TsCtx<'_>, value: NodeId) -> Entry {
+    let itself = ctx.semantic.nodes().get_node(value).span();
+    let around = ctx.ancestors(value).map(AstNode::kind);
+    let around = around.take_while(|&kind| !runs_code(kind));
+    let callees = around.filter_map(|kind| site(ctx, kind).map(|site| site.callee.span()));
+    let mut callees = callees.filter(|callee| !callee.contains_inclusive(itself));
+    if callees.next().is_some() {
+        Entry::Alike
+    } else {
+        Entry::Once
+    }
+}
+
+// Where the code outside a declaration reads what it declares.
+fn uses(ctx: &TsCtx<'_>, declared: NodeId, bound: &[&BindingIdentifier<'_>]) -> Vec<NodeId> {
+    let span = |id| ctx.semantic.nodes().get_node(id).span();
+    let names = bound.iter().filter_map(|name| name.symbol_id.get());
+    let scoping = ctx.semantic.scoping();
+    let uses = names.flat_map(|name| ctx.counted(scoping.get_resolved_references(name)));
+    let uses = uses.filter(|using| !type_reference(using));
+    uses.map(Reference::node_id)
+        .filter(|&using| !span(declared).contains_inclusive(span(using)))
+        .collect()
+}
+
+fn declares_function(declared: AstKind<'_>) -> bool {
+    match declared {
+        AstKind::VariableDeclarator(variable) => {
+            let value = variable.init.as_ref().map(Expression::get_inner_expression);
+            value.is_some_and(Expression::is_function)
+        }
+        _ => parameters(declared).is_some(),
+    }
+}
+
+// Functions that call each other in a circle all run as often as the circle is entered.
+fn times_entered(ctx: &TsCtx<'_>, program: NodeId, entered: &Entered) -> HashMap<NodeId, usize> {
+    let mut finished = Vec::new();
+    let mut seen = HashSet::new();
+    let mut callers = Entered::new();
+    let mut pending = vec![(program, false)];
+    while let Some((code, left)) = pending.pop() {
+        if left {
+            finished.push(code);
+        } else if seen.insert(code) {
+            pending.push((code, true));
+            for &(next, entry) in ctx.counted(entered.get(&code).into_iter().flatten()) {
+                callers.entry(next).or_default().push((code, entry));
+                pending.push((next, false));
+            }
+        }
+    }
+    let callers = |code| ctx.counted(callers.get(&code).into_iter().flatten());
+    let mut times = HashMap::from([(program, 1_usize)]);
+    while let Some(code) = finished.pop() {
+        if times.contains_key(&code) {
+            continue;
+        }
+        let circle = flood(ctx, vec![code], |code| {
+            let callers = callers(code).map(|&(caller, _)| caller);
+            callers.filter(|code| !times.contains_key(code)).collect()
+        });
+        let mut again = 0_usize;
+        let mut alike = 0;
+        for &(caller, entry) in circle.iter().flat_map(|&code| callers(code)) {
+            match (entry, times.get(&caller)) {
+                (Entry::Again, Some(&runs)) => again = again.saturating_add(runs),
+                (Entry::Alike, Some(&runs)) => alike = runs.max(alike),
+                (Entry::Once, Some(&runs)) => alike = runs.min(1).max(alike),
+                _ => {}
+            }
+        }
+        let runs = again.saturating_add(alike);
+        times.extend(circle.into_iter().map(|code| (code, runs)));
+    }
+    times
 }
 
 fn left_to_importers(ctx: &TsCtx<'_>, called: Vec<SymbolId>) -> HashSet<SymbolId> {

@@ -411,9 +411,10 @@ lcov = "reports/lcov.info"
 
 `blackhole ci` also requires independent head approval when a judged test
 file disappears, when its test case or assertion count drops, when a skip
-it already had stops more of its tests or gets another condition, or when a
-condition or a `try` now decides whether an assertion counts. The judge
-compares counts per file and follows renames reported by Git. See the
+it already had stops more of its tests or gets another condition, when a
+condition or a `try` now decides whether an assertion counts, or when a test
+stops calling a helper of the file that asserts. The judge compares counts per
+file and follows renames reported by Git. See the
 [test removal contract](docs/contracts/ts/no-test-removal.md) for the
 recognized forms.
 

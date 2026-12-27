@@ -9,6 +9,8 @@ const MOCHA: &str = "import {expect} from 'chai';\n";
 
 const ONE_STOPS: &str = "tests outside a skip 1 -> 0";
 const ONE_OF_TWO_STOPS: &str = "tests outside a skip 2 -> 1";
+const ONE_BODY_STOPS: &str =
+    "tests outside a skip 1 -> 0, assertions per call of their helper 2 -> 1";
 
 // Name, runner, the file before and after, and the note the change gets.
 const CASES: &[(&str, &str, &str, &str, &str)] = &[
@@ -217,14 +219,14 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         VITEST,
         "const body = () => { it<a> }; describe('r', body); describe.skip('s', body);",
         "const body = () => { it<a> }; describe.skip('s', body);",
-        ONE_STOPS,
+        ONE_BODY_STOPS,
     ),
     (
         "shared-body-still-mentioned",
         VITEST,
         "const body = () => { it<a> }; describe('r', body); describe.skip('s', body);",
         "const body = () => { it<a> }; void body; describe.skip('s', body);",
-        ONE_STOPS,
+        ONE_BODY_STOPS,
     ),
     (
         "helper-of-a-skipped-suite",
@@ -337,7 +339,7 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         VITEST,
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> add(); });",
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
-        "",
+        "assertions per call of their helper 3 -> 2",
     ),
     // An assertion of another kind than `expect` that a condition can keep from running.
     (
@@ -1218,6 +1220,7 @@ const MAY_NOT_ASSERT: &[&str] = &[
     "xs.forEach((x) => { if (x) return; A });",
     "if (up) return; const check = () => { A }; check();",
     "const check = () => { A }; if (up) check();",
+    "const check = () => { A }; const all = []; if (up) check(); all.push(check);",
     "const check = () => { A }; xs.forEach(up ? check : log);",
     "const check = () => { A }; const run = up && check; run?.();",
     "let check; if (up) { check = () => { A }; } check?.();",
@@ -1243,6 +1246,286 @@ const ALWAYS_ASSERTS: &[&str] = &[
     "{ A; if (up) return; }",
     "check(); if (up) return; function check() { A }",
     "const check = () => { A }; check(); if (up) check();",
+];
+
+// What changes in a file with a `check` that asserts, and how often assertions run before and after.
+const CALLS_OF_HELPERS: &[(&str, &str, &str)] = &[
+    (
+        "it('a', () => { check(); A });",
+        "it('a', () => { A });",
+        "4 -> 3",
+    ),
+    (
+        "it('a', () => { check(); A });",
+        "it('a', () => { if (up) check(); A });",
+        "4 -> 3",
+    ),
+    (
+        "it('a', () => { check(); A });",
+        "it('a', () => { try { check(); } catch {} A });",
+        "4 -> 3",
+    ),
+    (
+        "it('a', () => { A check(); });",
+        "it('a', () => { A if (up) return; check(); });",
+        "4 -> 3",
+    ),
+    // The last call of a function no other file can call, and one that moves into such a function.
+    (
+        "const only = () => { A }; it('a', () => { only(); A });",
+        "const only = () => { A }; it('a', () => { A });",
+        "4 -> 3",
+    ),
+    (
+        "export const only = () => { A }; it('a', () => { only(); A });",
+        "export const only = () => { A }; it('a', () => { A });",
+        "",
+    ),
+    (
+        "it('a', () => { check(); A });",
+        "it('a', () => { const later = () => { check(); }; A });",
+        "4 -> 3",
+    ),
+    (
+        "it('a', () => { A A });",
+        "it('a', () => { const later = () => { A }; A });",
+        "4 -> 3",
+    ),
+    (
+        "const old = () => { check(); }; it('a', () => { A });",
+        "it('a', () => { A });",
+        "",
+    ),
+    (
+        "const same = () => { A }; it('a', () => { same(); A });",
+        "it('a', () => { A A });",
+        "",
+    ),
+    (
+        "function only() { A } it('a', () => { only(); A });",
+        "function only() { A } it('a', () => { A });",
+        "4 -> 3",
+    ),
+    // Each place that gives it to a suite, a hook or a step runs it.
+    (
+        "const cases = () => { it('s', () => { A }); }; describe('a', cases); describe('b', cases);",
+        "const cases = () => { it('s', () => { A }); }; describe('b', cases);",
+        "4 -> 3",
+    ),
+    (
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "describe('a', () => { it('b', () => { A }); });",
+        "4 -> 3",
+    ),
+    (
+        "describe('a', () => { beforeEach(() => { check(); }); it('b', () => { A }); });",
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "",
+    ),
+    (
+        "import {test} from '@playwright/test'; test('a', async () => { await test.step('s', check); A });",
+        "import {test} from '@playwright/test'; test('a', async () => { A });",
+        "4 -> 3",
+    ),
+    // A helper of helpers runs each of them again.
+    (
+        "const twice = () => { check(); check(); }; it('a', () => { twice(); A }); it('b', () => { twice(); A });",
+        "const twice = () => { check(); check(); }; it('a', () => { A }); it('b', () => { twice(); A });",
+        "8 -> 6",
+    ),
+    (
+        "it('a', () => { check(); }); it('b', () => { check(); });",
+        "const run = () => { check(); }; it('a', () => { run(); }); it('b', () => { run(); });",
+        "",
+    ),
+    // A callback runs with the code around the call it is handed to, wherever it is written.
+    (
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { A }); it('b', () => { wait(2); });",
+        "5 -> 4",
+    ),
+    (
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const look = () => { A }; log(look); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    (
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const seen = log(() => { A }); log(seen.x); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    (
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const seen = log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    // Neither does it matter whether an option or a list holds the callback, or a name holds those.
+    (
+        "const wait = (x) => { log({seen() { A }}); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { log({seen() { A }}); }; it('a', () => { A }); it('b', () => { wait(2); });",
+        "5 -> 4",
+    ),
+    (
+        "const wait = (x) => { new Up([() => { A }]); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { new Up([() => { A }]); }; it('a', () => { A }); it('b', () => { wait(2); });",
+        "5 -> 4",
+    ),
+    (
+        "const wait = (x) => { log(() => { A }); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { log({seen: () => { A }}); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    (
+        "const wait = (x) => { log({seen: () => { A }}); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const look = {seen: () => { A }}; log(look); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    (
+        "const wait = (x) => { const look = {seen() { A }}; log(look); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const look = {seen() { A }}; log(look); }; it('a', () => { A }); it('b', () => { wait(2); });",
+        "5 -> 4",
+    ),
+    (
+        "const wait = (x) => { const look = {seen() { A }, gone() { A }}; log(look); }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const look = {seen() { A }, gone() { A }}; log(look); }; it('a', () => { A }); it('b', () => { wait(2); });",
+        "7 -> 5",
+    ),
+    (
+        "const wait = (x) => log(() => { A }); it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "const wait = (x) => { const seen = log(() => { A }); return seen; }; it('a', () => { wait(1); A }); it('b', () => { wait(2); });",
+        "",
+    ),
+    // The second use of a name may take back the first.
+    (
+        "const look = () => { A }; it('a', () => { up.on('x', look); up.off('x', look); A });",
+        "const look = () => { A }; it('a', () => { up.once('x', look); A });",
+        "",
+    ),
+    (
+        "const look = () => { A }; process.on('exit', look); process.off('exit', look);",
+        "const look = () => { A }; process.once('exit', look);",
+        "",
+    ),
+    // A name that is handed on beside calls runs once more, unless a call or a hook is what takes it.
+    (
+        "const all = (x) => { x.forEach(check); }; it('a', () => { all(1); A }); it('b', () => { all(2); A });",
+        "const all = (x) => { x.forEach(check); }; it('a', () => { A }); it('b', () => { all(2); A });",
+        "6 -> 5",
+    ),
+    (
+        "const one = () => { A }; const all = (x) => { x.forEach(one); }; it('a', () => { all(1); A }); it('b', () => { all(2); A });",
+        "const one = () => { A }; const all = (x) => { x.forEach(one); }; it('a', () => { all(1); one(); A }); it('b', () => { all(2); A });",
+        "",
+    ),
+    (
+        "const one = () => { A }; it('a', () => { one(); A }); it('b', () => { up.forEach(one); });",
+        "const one = () => { A }; it('a', () => { A }); it('b', () => { up.forEach(one); });",
+        "5 -> 4",
+    ),
+    (
+        "it('a', () => { log(check()); A });",
+        "it('a', () => { check(); A });",
+        "",
+    ),
+    (
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "describe('a', () => { beforeEach(() => { check(); }); it('b', () => { A }); });",
+        "",
+    ),
+    (
+        "describe('a', () => { beforeEach(check!); it('b', () => { A }); });",
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "",
+    ),
+    (
+        "it('a', () => { check(); void check; A });",
+        "it('a', () => { check(); A });",
+        "",
+    ),
+    (
+        "const app = (() => { A return up; })(); it('a', () => { log(app); A });",
+        "const app = (() => { A return up; })(); it('a', () => { A });",
+        "",
+    ),
+    // Another setup is not another check.
+    (
+        "const setup = () => { const look = () => { A }; return {look}; }; it('a', () => { setup(); setup(); A });",
+        "const setup = () => { const look = () => { A }; return {look}; }; it('a', () => { setup(); A });",
+        "",
+    ),
+    (
+        "const look = () => { A }; log(look); const setup = () => { return look; }; it('a', () => { setup(); setup(); A });",
+        "const look = () => { A }; log(look); const setup = () => { return look; }; it('a', () => { setup(); A });",
+        "",
+    ),
+    (
+        "const setup = () => ({look() { A }}); it('a', () => { setup(); check(); A });",
+        "const setup = () => ({look() { A }}); it('a', () => { setup(); setup(); A });",
+        "5 -> 4",
+    ),
+    (
+        "class Page { look() { A } } const setup = () => new Page(); it('a', () => { setup(); setup(); A });",
+        "class Page { look() { A } } const setup = () => new Page(); it('a', () => { setup(); A });",
+        "",
+    ),
+    (
+        "const setup = () => { const up = {seen() { A }, gone() { A }}; return up; }; it('a', () => { setup(); setup(); A });",
+        "const setup = () => { const up = {seen() { A }, gone() { A }}; return up; }; it('a', () => { setup(); A });",
+        "",
+    ),
+    (
+        "const setup = () => { log(() => { up.seen = () => { A }; }); }; it('a', () => { setup(); setup(); A });",
+        "const setup = () => { log(() => { up.seen = () => { A }; }); }; it('a', () => { setup(); A });",
+        "",
+    ),
+    // Functions that call each other run as often as anything enters them, in any order.
+    (
+        "function tree(x) { A A if (x) return; list(x); } function list(x) { A tree(x); } it('a', () => { tree(1); }); it('b', () => { list(1); });",
+        "function tree(x) { A A if (x) return; list(x); } function list(x) { A tree(x); } it('b', () => { list(1); }); it('a', () => { tree(1); });",
+        "",
+    ),
+    (
+        "function tree(x) { A A list(x); } function list(x) { A tree(x); } it('a', () => { tree(1); }); it('b', () => { list(1); });",
+        "function tree(x) { A A list(x); } function list(x) { A tree(x); } it('b', () => { list(1); }); it('a', () => { tree(1); });",
+        "",
+    ),
+    (
+        "function tree(x) { A A list(x); } function list(x) { A tree(x); } it('a', () => { tree(1); A }); it('b', () => { list(1); });",
+        "function tree(x) { A A list(x); } function list(x) { A tree(x); } it('a', () => { A }); it('b', () => { list(1); });",
+        "9 -> 6",
+    ),
+    // A call of `expectOne` counts through what it runs.
+    (
+        "const expectOne = () => { A }; it('a', () => { expectOne(); A }); it('b', () => { expectOne(); });",
+        "const expectOne = () => { A }; it('a', () => { A A }); it('b', () => { expectOne(); });",
+        "",
+    ),
+    (
+        "const expectTwo = () => { A A }; it('a', () => { expectTwo(); A }); it('b', () => { expectTwo(); });",
+        "const expectTwo = () => { A A }; it('a', () => { A A }); it('b', () => { expectTwo(); });",
+        "7 -> 6",
+    ),
+    // One that holds no assertion that always runs counts itself.
+    (
+        "const expectUp = () => { if (!up) throw up; }; const both = () => { expectUp(); }; it('a', () => { both(); A }); it('b', () => { both(); });",
+        "const expectUp = () => { if (!up) throw up; }; const both = () => { expectUp(); }; it('a', () => { A }); it('b', () => { both(); });",
+        "5 -> 4",
+    ),
+    (
+        "const expectUp = () => { if (up) { A } }; const both = () => { expectUp(); }; it('a', () => { both(); A }); it('b', () => { both(); });",
+        "const expectUp = () => { if (up) { A } }; const both = () => { expectUp(); }; it('a', () => { A }); it('b', () => { both(); });",
+        "5 -> 4",
+    ),
+    (
+        "const expectIn = (x) => expect(x.body); const both = () => { expectIn(up).toBe(1); }; it('a', () => { both(); A }); it('b', () => { both(); });",
+        "const expectIn = (x) => expect(x.body); const both = () => { expectIn(up).toBe(1); }; it('a', () => { A }); it('b', () => { both(); });",
+        "5 -> 4",
+    ),
+    (
+        "const expectSoon = () => { log(() => { A }); }; it('a', () => { expectSoon(); A }); it('b', () => { expectSoon(); });",
+        "const expectSoon = () => { log(() => { A }); }; it('a', () => { log(() => { A }); A }); it('b', () => { expectSoon(); });",
+        "",
+    ),
 ];
 
 // `<name>` is a test of that name, so that a case shows its skips and nothing else.
@@ -1375,5 +1658,62 @@ fn assertions_that_may_not_run() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+fn calls_a_helper(text: &str) -> String {
+    let text = format!("const check = () => {{ A }}; {text} it('z', () => {{ check(); A }});")
+        .replace(" A", " expect(1).toBe(1);");
+    format!("{VITEST}import {{log, up}} from './env.js';\n{text}")
+}
+
+#[test]
+fn helpers_that_run_less() -> Result<()> {
+    let cases = (0..)
+        .zip(CALLS_OF_HELPERS)
+        .map(|(at, (base, changed, _))| {
+            (
+                format!("calls-{at}"),
+                calls_a_helper(base),
+                calls_a_helper(changed),
+            )
+        })
+        .collect::<Vec<_>>();
+    let found = judge(&cases)?;
+    let mut wrong = Vec::new();
+    for ((name, _, _), (base, changed, fall)) in cases.iter().zip(CALLS_OF_HELPERS) {
+        let expected = match *fall {
+            "" => String::new(),
+            fall => format!("assertions per call of their helper {fall}"),
+        };
+        let note = found.get(name).map_or("", String::as_str);
+        if note != expected {
+            wrong.push((base, changed, expected, note));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_helper_that_runs_less_beside_a_lost_assertion() -> Result<()> {
+    let base = calls_a_helper("it('a', () => { check(); A A });");
+    let found = judge(&[
+        (
+            "both".to_owned(),
+            base.clone(),
+            calls_a_helper("it('a', () => { A });"),
+        ),
+        (
+            "one".to_owned(),
+            base,
+            calls_a_helper("it('a', () => { check(); A });"),
+        ),
+    ])?;
+    assert_eq!(
+        found["both"],
+        "assertions 4 -> 3, assertions per call of their helper 5 -> 3"
+    );
+    assert_eq!(found["one"], "assertions 4 -> 3");
     Ok(())
 }
