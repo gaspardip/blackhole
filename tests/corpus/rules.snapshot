@@ -1393,6 +1393,8 @@ rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:16:11 ts/no-skippe
 rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:21:7 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:26:2 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/playwright-info-skip.spec.ts:6:11 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/read-by-an-unreadable-key.test.js:6:13 ts/no-skipped-tests cannot read how `test` is used here; call it by name
+rules/ts/no-skipped-tests/reject/read-by-an-unreadable-key.test.js:7:16 ts/no-skipped-tests cannot read how `test` is used here; call it by name
 rules/ts/no-skipped-tests/reject/restore-through-alias-of-skip.test.ts:5:19 ts/no-skipped-tests cannot read how `saved` is used here; call it by name
 rules/ts/no-skipped-tests/reject/review-named-import.test.ts:1:39 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/review-overlap-body-wrapped.test.ts:1:20 ts/no-skipped-tests
