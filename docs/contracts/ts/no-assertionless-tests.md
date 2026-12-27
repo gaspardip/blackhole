@@ -22,16 +22,21 @@ A test (item 1 of that list) whose callback holds no assertion (items 2 and
 judged too, once, where the macro is declared
 (`reject/ava-macro-assertionless`). A callback the rule cannot resolve, such as
 an imported function or a parameter (`test(title, run)`), is not judged
-(`accept/reference`, `accept/ava-unknown-implementation`).
+(`accept/reference`, `accept/ava-unknown-implementation`). A test that starts a
+`node:test` subtest with such a callback, `t.test('adds', adds)`, is taken to hold
+an assertion, for this rule and not for `ts/no-test-removal`
+(`accept/subtest-body-from-elsewhere`).
 
 A callback holds an assertion that is written in its body, nested functions
 included (`accept/nested-helper`), or in the body of a function of this file
-that is called there and that the rule can resolve, and so on from that
-function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`). Code
-that is never reached, item 4 of that list, holds none, and a test that stands in
-such code is reported whatever its callback holds (`reject/after-a-return`,
-`accept/after-a-return`), unless the rule cannot resolve that callback or it is
-an AVA macro, which is judged where it is declared.
+that is called there, or started there as a `node:test` subtest, and that the
+rule can resolve, and so on from that function
+(`accept/ava-context-in-a-helper`, `accept/body-in-an-object`,
+`accept/subtest-body-in-the-same-file`, `reject/subtest-body-in-the-same-file`).
+Code that is never reached, item 4 of that list, holds none, and a test that
+stands in such code is reported whatever its callback holds
+(`reject/after-a-return`, `accept/after-a-return`), unless the rule cannot
+resolve that callback or it is an AVA macro, which is judged where it is declared.
 
 `test(name, t => { ... })` may pass AVA a macro instead of a title. When the
 rule cannot read the first argument, the function after it counts as the test,

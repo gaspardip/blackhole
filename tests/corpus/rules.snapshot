@@ -561,6 +561,10 @@ rules/ts/no-assertionless-tests/reject/sinon.test.js:15:1 ts/no-assertionless-te
 rules/ts/no-assertionless-tests/reject/sinon.test.js:21:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/sinon.test.js:24:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/sinon.test.js:5:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/subtest-body-in-the-same-file.test.ts:12:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/subtest-body-in-the-same-file.test.ts:8:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/subtest-without-a-body.test.ts:4:1 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/subtest-without-a-body.test.ts:8:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:12:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:16:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/supertest.test.ts:26:1 ts/no-assertionless-tests
