@@ -150,8 +150,9 @@ tagged template.
      branch, or both branches, end that way. A function declared further down
      still counts, because the code before the end can call it.
    - In the branch that an `if` never takes because its condition is constant: a
-     literal, such as `false` or `0`, or a `const` whose own initializer is a
-     literal.
+     literal, such as `false` or `0`, another value that is always true or always
+     false where it is written, such as `undefined`, `[]` or `new Map()`, or a
+     `const` whose own initializer is one of these.
 
 ## Tests outside a skip
 
@@ -305,13 +306,16 @@ are judged separately.
 - A test that stops because another one gains `.only`, or that moves out of a
   suite marked `.only`.
 - A test in a function nothing calls, or in one assigned to a property or a
-  variable, as in `suites.a = () => { ... }`, which counts as running.
+  variable, as in `suites.a = () => { ... }`, which counts as running. So does one
+  in a function that lost its last call while the file still uses its name, as in
+  `void cases` or `export {cases}`, or a name declared together with it.
 - A new test that can end without an assertion, as in
   `if (!server) return; expect(...)`: no count falls.
 - An assertion that stops running for a reason neither list gives: a `for` that
   runs zero times, such as one over a filtered list, an optional call
   (`server?.check(() => { expect(...); })`), a logical assignment, a default
-  value (`const { sum = expect(...) } = totals`), a promise whose
+  value (`const { sum = expect(...) } = totals`), a function that a condition
+  replaces (`let run = check; if (up) run = log; run();`), a promise whose
   `.catch(() => {})` hides the failure, a call that does not come back, such as
   `process.exit(0)`, a function another one returns, called under a condition
   (`const check = checker(); if (up) check();`), or a function that is handed the
@@ -322,8 +326,8 @@ are judged separately.
   loses an assertion that a condition already held, the note names that loss
   only.
 - An assertion that goes away in code that counts as never reached although
-  something reads it: a type check under `if (0)`, or a `vi.mock` factory, which
-  Vitest moves to the top of the file.
+  something reads it: a type check under `if (0)`, or a `vi.mock` factory or a
+  `vi.hoisted` callback, which Vitest moves to the top of the file.
 - A helper that asserts and that a test no longer calls, while the test keeps
   another assertion or holds the helper itself: its assertions are counted where
   they are written, unless they need a context the test hands over.
@@ -336,8 +340,18 @@ are judged separately.
   option set after its object, as in `options.skip = true`, or one that a function
   of the file adds: `const maybe = (title, body) => describe.skip(title, body)`
   stops its own registration, but the tests in `body` count as running.
-- A test that moves into a `node:test` suite whose first argument the judge
-  cannot read, `describe(options, body)`, which may be a title.
+- A test that moves into a suite where the judge cannot tell the options from the
+  title or the body: `describe(options, body)` in `node:test` with an imported
+  `options`, `describe('sums', options, withApp(() => { ... }))` with the same, and
+  `describe('sums', withApp(() => { ... }), {skip: true})`, which Vitest 3 takes.
+- A test stopped by a skipping hook that is registered in a function the judge does
+  not follow, such as a class method.
+- A variable that a skip reads and that is declared inside the condition, as in
+  `if (onWindows) { var off = true; }`, or that has no value until a callback sets
+  it, as in `let off; start().catch(() => { off = true; })`, when it is now set
+  without that condition or callback.
+- A test with `{todo: off}` where `off` has no value until a condition sets it. It
+  counts as a plain `todo`, whatever happens to that condition.
 - A test that stops in a file where the body of an imported wrapper skips, as in
   `authTest('a', () => { test.skip(); })`: that skip counts for the whole file.
 - A test that moves under a skip while another test of the file starts to run,
@@ -377,7 +391,8 @@ These ask for an approval although no test stops:
   `...slow`, or one more name in `const {platform} = process`.
 - Another reason where the old or the new one is no plain text, as in
   `t.skip('no ' + name)`, or where a longer condition holds it, itself or in a
-  variable, as in `{skip: slow ? 'too slow' : false}`.
+  variable, as in `{skip: slow ? 'too slow' : false}`, or a variable gets it under
+  a condition, as in `let off; if (onWindows) off = 'no shell';`.
 - A plain skip that becomes `it.skip`, or gets another reason, when a spread or a
   property brings it, as in `{...flaky}` or `{skip: flags.slow}`, and something in
   that object is set under a condition.

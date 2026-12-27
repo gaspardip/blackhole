@@ -30,7 +30,7 @@ that is called there and that the rule can resolve, and so on from that
 function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`). Code
 that is never reached, item 4 of that list, holds none, and a test that stands in
 such code is reported whatever its callback holds (`reject/after-a-return`,
-`accept/after-a-return`).
+`accept/after-a-return`), unless the rule cannot resolve that callback.
 
 `test(name, t => { ... })` may pass AVA a macro instead of a title. When the
 rule cannot read the first argument, the function after it counts as the test,
