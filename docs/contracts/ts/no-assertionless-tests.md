@@ -182,6 +182,8 @@ the rule does not follow from the test. For example:
   A parameter is followed: `({expect}) => check(expect, value)`.
 - An assertion of `tspl(...)` in a function that is handed what it returned:
   `const p = tspl(t, {plan: 1}); check(p, value)`.
+- Sinon's `mock.verify()` and `sandbox.verifyAndRestore()`, and `assert` of a
+  sandbox kept on `this`: `this.sandbox.assert.called(spy)`.
 - supertest's `.expect(200)` on a request the linked list does not trace to
   `supertest`, such as `api.get('/').expect(200)` with `api` from another file
   or `this.agent.get('/').expect(200)`. The others count

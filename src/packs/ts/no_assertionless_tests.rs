@@ -471,6 +471,8 @@ const PREPARING_WORDS: &str = "addEqualityTesters addSnapshotSerializer any anyt
 fn checks_nothing<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>, parts: Runner<'a>) -> bool {
     match parts.short() {
         _ if parts.last == Some("withContext") => true,
+        // `sinon.assert.expose(target)`, `sinon.assert.pass(name)`
+        Some(["assert", "expose" | "pass"]) => true,
         // Chai's `expect(a).closeTo(1, 0.1)` checks, the description `expect.closeTo(1)` does not.
         Some(["expect", name] | ["expect", "not", name]) => {
             among(PREPARING_WORDS, name)

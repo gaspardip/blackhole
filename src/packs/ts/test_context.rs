@@ -129,6 +129,8 @@ pub(super) const CHAI: [&str; 3] = ["chai", "@esm-bundle/chai", "@open-wc/testin
 // `tspl(t, { plan: 1 })` returns the methods of `node:assert`, counted against the plan.
 pub(super) const TSPL: &str = "@matteo.collina/tspl";
 
+pub(super) const SINON: &str = "sinon";
+
 #[derive(Clone, Copy, Default, PartialEq)]
 enum ModuleRoot {
     #[default]
@@ -136,6 +138,7 @@ enum ModuleRoot {
     DefaultTest,
     CallableTest,
     Tspl,
+    Sinon,
     Unknown,
 }
 
@@ -211,6 +214,10 @@ impl<'a> Runner<'a> {
                 result.module_root = ModuleRoot::Tspl;
                 rest
             }
+            (_, [SINON, rest @ ..]) => {
+                result.module_root = ModuleRoot::Sinon;
+                rest
+            }
             _ => return None,
         };
         for name in ctx.counted(names.iter()) {
@@ -221,9 +228,15 @@ impl<'a> Runner<'a> {
 
     fn push(&mut self, name: &'a str) {
         match (self.module_root, name) {
-            (ModuleRoot::Tspl, "default" | "tspl") | (ModuleRoot::Unknown, _) => return,
+            (ModuleRoot::Tspl, "default" | "tspl")
+            // `sinon.createSandbox().assert`
+            | (ModuleRoot::Sinon, "default" | "createSandbox" | "sandbox" | "create")
+            | (ModuleRoot::Unknown, _) => return,
+            (ModuleRoot::Sinon, "assert") => (),
             // `p.end()`, `p.completed.then(f)` and `p.then(f)` wait for the plan.
-            (ModuleRoot::Tspl, "end" | "completed" | "then") => {
+            (ModuleRoot::Tspl, "end" | "completed" | "then")
+            // `sinon.stub().assert`, `sinon.test`
+            | (ModuleRoot::Sinon, _) => {
                 self.module_root = ModuleRoot::Unknown;
                 return;
             }
@@ -349,7 +362,7 @@ pub(super) fn runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
         }
         return Runner::default();
     };
-    if unpacked && result.module != Some(TSPL) {
+    if unpacked && ![Some(TSPL), Some(SINON)].contains(&result.module) {
         return Runner::default();
     }
     let mut cache = ctx.resolution.runners.borrow_mut();
