@@ -118,7 +118,7 @@ const VALUE_MATCHERS: &str = "toAppearAfter toAppearBefore toBe toBeAfter toBeAf
     haveOwnPropertyDescriptor include includes instanceOf instanceof key keys least length \
     lengthOf lessThan lessThanOrEqual lt lte match matches matchSnapshot members most nothing \
     oneOf ownProperty ownPropertyDescriptor pass property respondsTo respondTo string \
-    withContext within withTest";
+    within withTest";
 // What chai, sinon-chai and chai-as-promised check as soon as the property is read.
 const CHECKING_PROPERTIES: &str = "Arguments NaN arguments called calledOnce calledThrice \
     calledTwice calledWithNew callable empty exist exists extensible false finite frozen fulfilled \
@@ -170,9 +170,22 @@ fn should_subject<'a>(ctx: &TsCtx<'a>, chain: &'a Expression<'a>) -> Option<&'a 
     }
     None
 }
-fn should_method<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> bool {
+fn should_method<'a>(ctx: &TsCtx<'a>, node: NodeId, callee: &'a Expression<'a>) -> bool {
     let method = super::values::inner(ctx, callee).get_member_expr();
     method.is_some_and(|m| !m.optional() && should_subject(ctx, m.object()).is_some())
+        && !object_method(ctx, node, callee)
+}
+// Methods that every object and function has. None of them checks anything.
+const OBJECT_METHODS: &str = "hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString \
+    toString valueOf";
+fn object_method<'a>(ctx: &TsCtx<'a>, node: NodeId, callee: &'a Expression<'a>) -> bool {
+    use super::values::{MemberKeys, inner, outer};
+    let method = inner(ctx, callee).get_member_expr();
+    match method.and_then(|method| MemberKeys(ctx).read(method)) {
+        // What `assert.equal.bind(assert)` returns can still be called elsewhere.
+        Some("bind") => matches!(outer(ctx, node), Some(AstKind::ExpressionStatement(_))),
+        name => name.is_some_and(|name| among(OBJECT_METHODS, name)),
+    }
 }
 // Whether a property that checks when it is read does so on a constant.
 fn checking_property<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> Option<bool> {
@@ -203,10 +216,15 @@ fn expectation<'a>(
     chain: &'a Expression<'a>,
     mut follows: impl FnMut(&'a MemberExpression<'a>) -> bool,
 ) -> Option<Rc<Invocation<'a>>> {
-    use super::values::{call_expr, invoked, resolve};
+    use super::values::{MemberKeys, call_expr, inner, invoked, resolve};
+    // Jasmine's `expect(a).withContext('why')` is `expect(a)` with a message.
+    let explained = |chain| {
+        let link = inner(ctx, &call_expr(chain)?.callee).get_member_expr()?;
+        (MemberKeys(ctx).read(link)? == "withContext").then_some(link)
+    };
     let mut chain = resolve(ctx, chain);
     let mut seen = HashSet::new();
-    while let Some(m) = chain.get_member_expr()
+    while let Some(m) = chain.get_member_expr().or_else(|| explained(chain))
         && seen.insert(chain.span())
     {
         ctx.record_work(1);
@@ -446,23 +464,21 @@ fn count(assertions: &mut Assertions, start: u32, node: NodeId, constant: Option
     let (_, finding) = assertions.entry(start).or_insert((node, None));
     *finding = constant.map(|at| (at, None)).or(*finding);
 }
-fn checks_nothing(parts: Runner<'_>) -> bool {
-    matches!(
-        parts.short(),
-        Some([
-            "expect",
-            "assertions"
-                | "hasAssertions"
-                | "any"
-                | "anything"
-                | "arrayContaining"
-                | "arrayOf"
-                | "objectContaining"
-                | "stringContaining"
-                | "stringMatching"
-                | "closeTo"
-        ])
-    )
+// What `expect` offers besides checking: setting it up, describing a value and naming a subject.
+const PREPARING_WORDS: &str = "addEqualityTesters addSnapshotSerializer any anything \
+    arrayContaining arrayOf assertions closeTo configure element extend getState hasAssertions \
+    objectContaining schemaMatching setState stringContaining stringMatching";
+fn checks_nothing<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>, parts: Runner<'a>) -> bool {
+    match parts.short() {
+        _ if parts.last == Some("withContext") => true,
+        // Chai's `expect(a).closeTo(1, 0.1)` checks, the description `expect.closeTo(1)` does not.
+        Some(["expect", name] | ["expect", "not", name]) => {
+            among(PREPARING_WORDS, name)
+                && super::values::receiver(ctx, callee)
+                    .is_none_or(|(chain, _)| expectation(ctx, chain, |_| true).is_none())
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
@@ -494,7 +510,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         if !runs && !parts.test_not_hook() {
             continue;
         }
-        if should_method(ctx, c.callee) {
+        if should_method(ctx, n.id(), c.callee) {
             let constant = tautology(ctx, &inv, Runner::default()).then(position);
             count(&mut assertions, c.span.start, n.id(), constant);
             continue;
@@ -520,7 +536,7 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         // `should.exist(a)`, on what `chai.should()` returns.
         let should = base == "should" && parts != ["should"] && parts.module.is_some();
         if base.starts_with("expect") || base.starts_with("assert") || should {
-            if checks_nothing(parts) {
+            if checks_nothing(ctx, c.callee, parts) || object_method(ctx, n.id(), c.callee) {
                 continue;
             }
             if matches!(

@@ -162,13 +162,23 @@ tagged template.
 
    The judge counts each source position once across the file, including
    top-level assertions and assertions in helpers.
-3. The expectation builders `expect(...)`, `expect.soft(...)` and
-   `expect.poll(...)` are excluded. A standalone bare `expect` on a
-   recognized literal counts. The static calls `expect.assertions`,
-   `expect.hasAssertions`, `expect.any`, `expect.anything`,
-   `expect.arrayContaining`, `expect.arrayOf`, `expect.objectContaining`,
-   `expect.stringContaining`, `expect.stringMatching` and `expect.closeTo`
-   are excluded.
+3. What only prepares a check is excluded: the builders `expect(...)`,
+   `expect.soft(...)`, `expect.poll(...)`, `expect.element(...)` and Jasmine's
+   `withContext(...)`, wherever it ends the chain; the calls that set `expect` up or
+   ask about it, `expect.assertions`, `expect.hasAssertions`, `expect.extend`,
+   `expect.configure`, `expect.getState`, `expect.setState`,
+   `expect.addEqualityTesters` and `expect.addSnapshotSerializer`; and the calls
+   that describe a value, `expect.any`, `expect.anything`, `expect.arrayContaining`,
+   `expect.arrayOf`, `expect.objectContaining`, `expect.schemaMatching`,
+   `expect.stringContaining`, `expect.stringMatching` and `expect.closeTo`, also
+   after `expect.not`. A standalone bare `expect` on a recognized literal counts.
+
+   So is a method that every object has, called on an `expect`, an `assert` or a
+   `should` or on what is read from one, as in `expect(a).toString()`
+   (`evasion/assertion-turned-into-a-string`): `hasOwnProperty`, `isPrototypeOf`,
+   `propertyIsEnumerable`, `toLocaleString`, `toString` and `valueOf`. A `bind` is
+   excluded where it is a statement of its own, `assert.equal.bind(null, a, 1);`, and
+   counts elsewhere, as in `const same = assert.equal.bind(assert)`.
 4. Code that is never reached holds no test case and no assertion
    (`assertion-after-a-return`, `test-returns-before-its-assertion`,
    `suite-returns-before-its-tests`, `test-under-a-false-condition`), and a call

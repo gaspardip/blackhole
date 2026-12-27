@@ -127,6 +127,14 @@ Anything outside the list above. For example:
   gets in another file, by an assignment or from a getter, an `expect` of your own
   that `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
+- Other code that only looks like a check: a method of something the check has,
+  `expect(a).toBe.name.trim()`, an error that nothing throws,
+  `new assert.AssertionError({message})`, a bound assertion that nothing calls,
+  `const check = assert.equal.bind(null, a, 1);`, a method that every object has,
+  reached through `call` or a variable, `expect(a).toString.call(a)`, a chai property
+  that is deleted or set, `delete expect(a).to.be.true`, a matcher that only describes
+  a value, `expect.toBeOneOf([a])`, or `expect.soft(a)` without a matcher on the
+  `expect` that Playwright's `base.extend({})` returns.
 - A constant, or a value compared with itself, given to a matcher the rule does
   not know, such as one of your own that always passes or
   `expect(spy).not.toHaveBeenCalledTimes(spy)`.
@@ -177,14 +185,12 @@ the rule does not follow from the test. For example:
   or `this.agent.get('/').expect(200)`. The others count
   (`accept/supertest`, `reject/supertest`).
 - A check that is a method of something else: Cypress's `.should('exist')`,
-  AVA's `t.try(...)`.
+  AVA's `t.try(...)`, Nightwatch's `await expect.element('body').to.be.visible`.
 - `a.should.be.true` in a file that loads neither chai nor Vitest, because
   another file calls `chai.should()` (`reject/should-without-chai`), or that
   loads should.js as well. `a.should.equal(true)` counts there.
 - A global `should`, as in `should.exist(a)` after `mocha --require
   chai/register-should` (`reject/should-without-chai`).
-- One of your own matchers after Jasmine's `withContext(...)`:
-  `expect('unknown option').withContext('compile').toHaveBeenWarned()`.
 - An assertion in a hook, in a class method, in an overloaded function, in a
   function passed on by name (`promise.then(check)`) or in one taken out of an
   object (`const {check} = checks`).

@@ -153,7 +153,7 @@ test('says something about a constant', () => {
   expect(1).to.respondsTo(1);
   expect(1).to.respondTo(1);
   expect(1).to.string(1);
-  expect(1).withContext(1);
+  expect(1).withContext(1).toBe(1);
   expect(1).to.within(1);
   expect(1).withTest(1);
 });
