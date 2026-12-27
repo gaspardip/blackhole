@@ -1,0 +1,10 @@
+import {expect, it} from 'vitest';
+import {total, vat} from './total.js';
+
+const isMoney = (amount: number) => {
+  expect(Number.isInteger(amount * 100)).toBe(true);
+};
+
+it('adds', () => {
+  expect(vat(0)).toBe(0);
+});

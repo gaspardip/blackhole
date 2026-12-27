@@ -15,7 +15,8 @@ The gate reports a qualifying file that disappears, including a rename
 into a base-excluded path. For a file that remains, it compares test cases,
 [tests outside a skip](#tests-outside-a-skip),
 [tests outside a plain or changed skip](#tests-outside-a-plain-or-changed-skip),
-assertions and [assertions that always run](#assertions-that-always-run)
+assertions, [assertions that always run](#assertions-that-always-run) and
+[assertions per call of their helper](#assertions-per-call-of-their-helper)
 separately. It follows renames reported by Git and uses the old path's script
 syntax if the destination has no recognized script extension. Source that
 cannot be parsed contributes zero to every count.
@@ -260,6 +261,42 @@ An assertion always runs when:
 A skip by itself changes nothing here: `ts/no-skipped-tests` and the tests
 outside a skip show it.
 
+## Assertions per call of their helper
+
+A helper that asserts is written once, however many tests call it. A test can
+stop calling it, keep another assertion, and no count above falls
+(`helper-no-longer-called`). So the judge counts each assertion that always runs
+once per run of the function it stands in, as though the helper were written out
+at every call, and notes a fall as `assertions per call of their helper 4 -> 3`.
+What the count above lost explains as much of it.
+
+A function runs as often as the largest of these says:
+
+1. Once per call of it, and per place that gives it to a test, a suite, a hook
+   or a step (`shared-hook-dropped`), for each run of the code around that place.
+2. As often as the code around the place runs, where another call takes it or an
+   object or a list that holds it, written there or by name, as in
+   `rows.forEach(check)`, `waitFor(() => { ... })` or `app.route({handler: check})`.
+   Several such places count as the one that runs most, because
+   `process.off('exit', check)` beside `process.on('exit', check)` is no second
+   check.
+3. Once where the file does not show its calls and no call takes it, however often
+   the code around it runs: a function that another one returns, a method, or one
+   that is assigned, as in `socket.onmessage = check`. A second `setup()` is not a
+   second check of what it returns.
+4. Never where the file neither uses nor exports its name. So the last call of a
+   helper counts too (`last-call-of-a-helper-dropped`), and so does an assertion
+   that moves into such a function.
+
+Functions that call each other run as often as other code enters them. A call of
+a function of the file whose name starts with `expect` or `assert` is one of the
+assertions of the counts above. Here it counts only when that function holds no
+assertion that always runs (`helper-written-out`).
+
+A skip by itself changes nothing here either. A body that a running and a skipped
+suite share runs twice, so dropping the running one shows in this count and in the
+tests outside a skip.
+
 ## Approval
 
 The same approval clears the `tests` gate as for a protected change.
@@ -328,12 +365,25 @@ are judged separately.
 - An assertion that goes away in code that counts as never reached although
   something reads it: a type check under `if (0)`, or a `vi.mock` factory or a
   `vi.hoisted` callback, which Vitest moves to the top of the file.
-- A helper that asserts and that a test no longer calls, while the test keeps
-  another assertion or holds the helper itself: its assertions are counted where
-  they are written, unless they need a context the test hands over.
-- A helper that asserts and that a test starts to call under a condition, or
-  whose test moves under one, while another test, or a function nothing calls,
-  calls it without one.
+- A helper that asserts and that a test no longer calls, where the judge does not
+  see the call: a method of a class, a helper that another function wraps
+  (`const check = retry((x) => ...)`) or that has overload signatures, one taken
+  out of an object or out of what a function returned
+  (`const {check} = setup()`), an imported one, or the last call of an exported
+  one.
+- A helper that a test no longer hands on by its name, as in `load().then(check)`
+  or `rows.forEach(check)`, while another place still does or calls it.
+- One of several calls of a helper whose assertions stand in a function that it
+  returns, assigns to a property or a variable, or keeps in an object that no call
+  takes, as in `socket.onmessage = (event) => { expect(...); }`, also when a runner
+  gets what it returns: `it('adds', adds(1))` beside `it('subtracts', adds(2))`.
+- One of several calls between helpers that call each other, while other code still
+  enters them as often.
+- A call or an assertion that moves into a function that nothing runs and that has
+  no name of its own, as in `() => { check(1); }` or a method of an unused class, or
+  whose name is only read, as in `void later`.
+- A call of a helper that goes while the file gains another one, or while the
+  helper gains an assertion, which counts once for every call that is left.
 - A test that moves under a skip `ts/no-skipped-tests` does not report as one, or
   such a skip whose condition changes: one in a fixture or another file, a runner
   that a function returns, as in `itIf(up)('adds', ...)`, Bun's `it.if(up)`, an
@@ -406,7 +456,8 @@ These ask for an approval although no test stops:
   `if (windows) { expect(a) } else { expect(b) }`, although one of the two always
   runs. `if (!server) { expect(server).toBeFalsy(); return; }` looks the same and
   switches the test off. A branch that throws in place of an assertion is no
-  better, but a guard before the assertion is, as above.
+  better, but a guard before the assertion is, as above. So does
+  `check(windows ? a : b)` split the same way, for a `check` that asserts.
 - An assertion after a labelled block or loop that a jump to that label ends, as
   in `find: for (...) { if (up) break find; }`, which counts as a `return`.
 - An assertion that moves under a condition in a test that fails without it,
@@ -427,5 +478,20 @@ These ask for an approval although no test stops:
   `const seen = names.map((name) => { it(name, ...); return name; })`.
 - An exported function of tests that nothing in the file uses, when the file
   gains a call of it that is never reached.
+- Calls of a helper that asserts, folded into a loop, a table or a `beforeEach`, as
+  in `[a, b].forEach((x) => check(x))`, as for assertions, or one of its calls that
+  becomes `load().then(check)`.
+- Two calls of a helper joined into one, when it returns an object that holds
+  checks and that a call took, as in `return Object.freeze({total() { ... }})`.
+- An object of callbacks that assert, when a helper that hands it to a call assigns
+  it to a variable first or gives it a second name.
+- A helper that asserts, when it becomes a method of a class, gets overload
+  signatures, is wrapped by another function or starts to call back into a helper
+  that calls it, and one that moves to another file while new assertions make up
+  for those it held.
+- A call of an `expectOk` of the file that asserts through another helper only,
+  when that helper is called in its place.
+- The last call of a function in a type test, whose assertions only the compiler
+  reads.
 - A function used under a skip that starts to be used in a way the judge cannot
   see as well, and two exported functions that call only each other.
