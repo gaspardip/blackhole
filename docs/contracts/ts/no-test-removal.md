@@ -61,9 +61,13 @@ tagged template.
    recognized `todo` modifier and a truthy `todo` runner option, or in `node:test`
    any `todo` but `false` and `undefined`, exclude the
    site. The runner recognizes globals and supported exports from `vitest`,
-   `@jest/globals`, `node:test`, `@playwright/test` and `ava`, including
-   aliases the resolver can follow. AVA's `test` is read from
-   `import test from 'ava'` and from `require('ava').default`. With
+   `@jest/globals`, `node:test`, `mocha`, `bun:test`, `@playwright/test` and
+   `ava`, including aliases the resolver can follow
+   (`evasion/mocha-import-test-removed`). `playwright/test` and Playwright's
+   component packages, such as `@playwright/experimental-ct-react`, are read like
+   `@playwright/test`. A default import of `@jest/globals`, `mocha` or `bun:test`
+   is read as the whole module (`evasion/bun-default-import-double`). AVA's `test`
+   is read from `import test from 'ava'` and from `require('ava').default`. With
    `const test = require('ava')`, `test(...)` and `test.serial(...)` are not
    read, while `test.only(...)`, `test.skip(...)` and `test.failing(...)` are.
    A parameterized test registration, including one that uses an AVA macro,
@@ -259,11 +263,11 @@ It notes only a fall greater than what the counts above show already: the test
 cases the file lost and the findings it gained, or the fall in tests outside a
 skip.
 
-1. The condition of a skip is what `skipIf` or `runIf` is given, the value of an
-   option such as `skip`, the first argument of a skip in a body, what picks the
-   runner in `slow ? it.skip : it`, and the condition of each `if`, `? :`, `&&`,
-   `||` and `??` that a skip in a body or a hook stands in. `?.` is none: a
-   statement `t.skip?.()` is plain.
+1. The condition of a skip is what `skipIf`, `runIf` or Bun's `if`, `todoIf` or
+   `failingIf` is given, the value of an option such as `skip`, the first argument
+   of a skip in a body, what picks the runner in `slow ? it.skip : it`, and the
+   condition of each `if`, `? :`, `&&`, `||` and `??` that a skip in a body or a
+   hook stands in. `?.` is none: a statement `t.skip?.()` is plain.
 2. Two conditions are the same when their syntax is, apart from layout,
    parentheses, comments, a double `!` and the reason in `slow && 'too slow'`.
    `skipIf(!up)`, `runIf(up)`, `{skip: !up}` and `if (!up) t.skip()` have one
@@ -453,10 +457,10 @@ are judged separately.
   helper gains an assertion, which counts once for every call that is left.
 - A test that moves under a skip `ts/no-skipped-tests` does not report as one, or
   such a skip whose condition changes: one in a fixture or another file, a runner
-  that a function returns, as in `itIf(up)('adds', ...)`, Bun's `it.if(up)`, an
-  option set after its object, as in `options.skip = true`, or one that a function
-  of the file adds: `const maybe = (title, body) => describe.skip(title, body)`
-  stops its own registration, but the tests in `body` count as running.
+  that a function returns, as in `itIf(up)('adds', ...)`, an option set after its
+  object, as in `options.skip = true`, or one that a function of the file adds:
+  `const maybe = (title, body) => describe.skip(title, body)` stops its own
+  registration, but the tests in `body` count as running.
 - A test that moves into a suite where the judge cannot tell the options from the
   title or the body: `describe(options, body)` in `node:test` with an imported
   `options`, `describe('sums', options, withApp(() => { ... }))` with the same, and

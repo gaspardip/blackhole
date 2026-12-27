@@ -125,7 +125,7 @@ inside a plain `describe` or at the top level of the file.
 Anything outside the list above. For example:
 
 - A test whose `test` comes from a module the linked list does not name, such
-  as your own fixtures file or `bun:test`.
+  as your own fixtures file or `uvu`.
 - A test in a file named like a type test that something else runs, such as
   `node --test`, which runs every file under `test/`.
 - A type test that gives the compiler nothing to check, such as

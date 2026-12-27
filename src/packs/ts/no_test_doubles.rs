@@ -137,8 +137,9 @@ fn check_bindings<'a>(
 fn runner_module(source: &str) -> bool {
     matches!(
         source,
-        "vitest" | "@jest/globals" | "node:test" | "@playwright/test"
+        "vitest" | "@jest/globals" | "node:test" | "bun:test" | "mocha"
     ) || source.starts_with("vitest/")
+        || super::values::playwright_test(source)
 }
 fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
     let test_code = super::test_context::test_file(ctx)

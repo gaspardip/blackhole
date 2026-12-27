@@ -948,6 +948,7 @@ fn contexts_scale_linearly() {
         "parameters",
         "subtests",
         "requests",
+        "defaults",
     ] {
         let [small, large] = [100, 800].map(|n| {
             let runner = if label == "subtests" { "node:test" } else { "ava" };
@@ -982,6 +983,12 @@ fn contexts_scale_linearly() {
                         + &each(n, &|i| format!("const f{} = () => f{i}();\n", i + 1))
                         + "const f0 = () => request(app).get('/');\n"
                         + &each(n, &|i| format!("f{i}().expect(200);\n")),
+                    0,
+                ),
+                "defaults" => (
+                    String::from("const f0 = make();\n")
+                        + &each(n, &|i| format!("const f{} = f{i}.default;\n", i + 1))
+                        + &format!("f{n}.it('x', () => read());\n"),
                     0,
                 ),
                 _ => (

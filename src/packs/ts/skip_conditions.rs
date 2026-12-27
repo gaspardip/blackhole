@@ -383,8 +383,8 @@ impl<'a> Conditions<'_, 'a> {
                 continue;
             };
             let key = MemberKeys(ctx).read(member);
-            if let Some(key @ ("skipIf" | "runIf")) = key {
-                let skips = key == "skipIf";
+            if let Some(key @ ("skipIf" | "runIf" | "if" | "todoIf" | "failingIf")) = key {
+                let skips = !matches!(key, "runIf" | "if");
                 if truthy(ctx, self.value(given?)) == Some(skips) {
                     return None;
                 }

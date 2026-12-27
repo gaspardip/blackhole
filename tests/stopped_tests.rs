@@ -6,6 +6,7 @@ const VITEST: &str = "import {beforeEach, describe, expect, it} from 'vitest';\n
 const NODE: &str = "import {beforeEach, describe, expect, it} from 'node:test';\n";
 const PLAYWRIGHT: &str = "import {expect, test} from '@playwright/test';\n";
 const MOCHA: &str = "import {expect} from 'chai';\n";
+const BUN: &str = "import {beforeEach, describe, expect, it} from 'bun:test';\n";
 
 const ONE_STOPS: &str = "tests outside a skip 1 -> 0";
 const ONE_OF_TWO_STOPS: &str = "tests outside a skip 2 -> 1";
@@ -461,6 +462,10 @@ const SKIPS_MORE: &[(&str, &str, &str)] = &[
     ),
     (VITEST, "it.runIf(win)<a>", "it.runIf(false)<a>"),
     (VITEST, "it.skipIf(win)<a>", "it.skip.skipIf(win)<a>"),
+    (BUN, "it.if(win)<a>", "it.if(ci)<a>"),
+    (BUN, "it.if(win)<a>", "it.skipIf(win)<a>"),
+    (BUN, "it.todoIf(win)<a>", "it.todoIf(ci)<a>"),
+    (BUN, "it.failingIf(win)<a>", "it.failingIf(ci)<a>"),
     (
         VITEST,
         "it.skipIf(win).each([1])<a>",
