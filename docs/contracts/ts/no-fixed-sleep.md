@@ -76,7 +76,8 @@ raced several times is judged on all of its races together
 
 ### A timer the rule cannot follow
 
-In a test file, uses that would hide a later sleep:
+In a test file, unless it is a type test (`add.test-d.ts`, `add.spec-d.ts`), uses that
+would hide a later sleep:
 
 - a timer passed or stored instead of called (`timeout-stored-elsewhere`);
 - an unreadable key on a global object, `scheduler` or `Bun`
