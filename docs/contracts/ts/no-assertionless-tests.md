@@ -98,7 +98,11 @@ expression or template without substitutions, written in that place. With
 `expect` it may also be a variable the rule can resolve to one, such as
 `const one = 1`, and in `expect(a)` alone also a field. The same means the
 same literal, or the same variable, also under another name the rule can
-resolve (`const b = a`).
+resolve (`const b = a`). A variable that the file assigns after its declaration
+is resolved to nothing, because the assignment may not have run: `let called`,
+set to `true` in a callback, may still be `undefined`. A copy of such a
+variable, or of an import, is not the same as the original, which may have
+changed since (`accept/variable-set-later`, `reject/variable-with-one-value`).
 
 The assertion must be held, as in 1, by the callback of a call on `test`, `it`
 or `specify` that is neither a hook nor a `todo`. That includes `test.step`
@@ -126,9 +130,9 @@ Anything outside the list above. For example:
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
-  `assert.equal(one, 1)` with `const one = 1`, `expect(1 + 1).toBe(2)`, two
-  calls of the same function, and a field compared with itself, which the code
-  under test may have changed.
+  `assert.equal(one, 1)` with `const one = 1`, `expect(one).toBe(1)` after
+  `let one; one = 1;`, `expect(1 + 1).toBe(2)`, two calls of the same function,
+  and a field compared with itself, which the code under test may have changed.
 - A test that calls a helper with something other than what the runner handed
   it, when another test gives the same helper the real thing:
   `check(expect, total)` in one and `check(fake, total)` in the other. In
