@@ -3,7 +3,7 @@ use crate::engine::{Findings, TsCtx};
 use crate::packs::ts::{
     no_fixed_sleep::{self, SleepApi, sleep_api},
     no_flake_masking,
-    test_context::{CHAI, Runner},
+    test_context::{CHAI, Runner, TSPL},
 };
 use oxc::ast::{
     AstKind, MemberExpressionKind,
@@ -111,7 +111,10 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     let runner = Runner::from_path(ctx, origin, &path)?;
     let names = runner.short();
     let single_name = matches!(names, Some([_]));
-    let whole_module = runner.is_empty() && runner.module.is_some_and(|name| !CHAI.contains(&name));
+    let whole_module = runner.is_empty()
+        && runner
+            .module
+            .is_some_and(|name| name != TSPL && !CHAI.contains(&name));
     if whole_module
         || (runner.test_or_suite() && (runner.skipped || single_name))
         || (single_name && runner.legacy_skip())
