@@ -45,6 +45,7 @@ pub(crate) struct Resolution<'a> {
     pub(super) object_keys: OnceCell<HashSet<Option<&'a str>>>,
     pub(super) conditional: OnceCell<Vec<u32>>,
     pub(super) supertest_made: RefCell<HashMap<oxc::span::Span, bool>>,
+    pub(super) loads_chai: OnceCell<bool>,
     unreadable: OnceCell<HashSet<SymbolId>>,
     assignments: OnceCell<HashMap<SymbolId, Vec<Write<'a>>>>,
     pub(super) conservative: bool,
@@ -794,6 +795,33 @@ pub(super) fn required_module<'a>(
         return None;
     };
     literal(ctx, arg.as_expression()?)
+}
+
+/// The module that a statement or an expression loads. A type-only import loads none.
+pub(super) fn loaded_module<'a>(ctx: &TsCtx<'a>, kind: AstKind<'a>) -> Option<&'a str> {
+    use oxc::ast::ast::{ImportDeclarationSpecifier, TSModuleReference};
+    match kind {
+        AstKind::ImportDeclaration(import) => {
+            let type_only = |spec: &ImportDeclarationSpecifier| matches!(spec, ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type());
+            let names = import.specifiers.as_ref();
+            if import.import_kind.is_type()
+                || names.is_some_and(|names| !names.is_empty() && names.iter().all(type_only))
+            {
+                return None;
+            }
+            import.source.value.as_str()
+        }
+        AstKind::CallExpression(call) => required_module(ctx, call),
+        AstKind::ImportExpression(import) => literal(ctx, &import.source),
+        AstKind::TSImportEqualsDeclaration(import) if !import.import_kind.is_type() => {
+            let TSModuleReference::ExternalModuleReference(module) = &import.module_reference
+            else {
+                return None;
+            };
+            module.expression.value.as_str()
+        }
+        _ => None,
+    }
 }
 
 /// Follows `import x = a.b` to `a` and `import x = require('m')` to the module, adding the names passed to `parts`.

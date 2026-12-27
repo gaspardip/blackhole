@@ -124,26 +124,78 @@ const CHECKING_PROPERTIES: &str = "Arguments NaN arguments called calledOnce cal
     calledTwice calledWithNew callable empty exist exists extensible false finite frozen fulfilled \
     iterable notCalled null numeric ok rejected sealed true undefined";
 // What leads on to them. A runner without chai has none but `not`, and throws on the read after one.
-const LEADING_WORDS: &str = "also and at be been but does eventually has have is not of same still \
-    that to which with";
-fn checking_property<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> Option<Rc<Invocation<'a>>> {
+const LEADING_WORDS: &str = "also always and at be been but does eventually has have is not of same \
+    still that to which with";
+// Between `should` and a method also stand the words that change how the method compares.
+const COMPARING_WORDS: &str = "a all an any contain contains deep include includes itself length \
+    lengthOf nested ordered own";
+fn has_chai(module: &str) -> bool {
+    module == "vitest" || CHAI.contains(&module)
+}
+// should.js gives every value a `should` too, but there `a.should.be.true` checks only when called.
+fn loads_chai(ctx: &TsCtx<'_>) -> bool {
+    *ctx.resolution.loads_chai.get_or_init(|| {
+        let mut chai = false;
+        for node in ctx.nodes() {
+            match super::values::loaded_module(ctx, node.kind()) {
+                Some("should") => return false,
+                Some(module) => chai |= has_chai(module) || module.starts_with("chai/"),
+                None => (),
+            }
+        }
+        chai
+    })
+}
+fn among(words: &str, name: &str) -> bool {
+    words.split(' ').any(|known| known == name)
+}
+// The `a` of `a.should.not`. A runner without chai has no `should`, and throws on the read after it.
+fn should_subject<'a>(ctx: &TsCtx<'a>, chain: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
+    use super::values::{MemberKeys, resolve};
+    let mut chain = resolve(ctx, chain);
+    let mut seen = HashSet::new();
+    while let Some(link) = chain.get_member_expr()
+        && seen.insert(chain.span())
+    {
+        ctx.record_work(1);
+        match MemberKeys(ctx).read(link)? {
+            "should" => return Some(link.object()),
+            word if link.optional()
+                || !among(LEADING_WORDS, word) && !among(COMPARING_WORDS, word) =>
+            {
+                return None;
+            }
+            _ => chain = resolve(ctx, link.object()),
+        }
+    }
+    None
+}
+fn should_method<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> bool {
+    let method = super::values::inner(ctx, callee).get_member_expr();
+    method.is_some_and(|m| !m.optional() && should_subject(ctx, m.object()).is_some())
+}
+// Whether a property that checks when it is read does so on a constant.
+fn checking_property<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> Option<bool> {
     use super::values::{MemberKeys, member_object};
-    let among = |words: &str, name| words.split(' ').any(|known| known == name);
     let property = node.as_member_expression_kind()?;
     let name = MemberKeys(ctx).read_kind(property)?;
     if property.optional() || !among(CHECKING_PROPERTIES, name) {
         return None;
     }
+    let object = member_object(property);
+    if let Some(subject) = should_subject(ctx, object) {
+        return loads_chai(ctx).then(|| constant(ctx, subject));
+    }
     let mut led = false;
-    let expect = expectation(ctx, member_object(property), |link| {
+    let expect = expectation(ctx, object, |link| {
         let word = MemberKeys(ctx)
             .read(link)
             .filter(|name| !link.optional() && among(LEADING_WORDS, name));
         led |= word.is_some_and(|name| name != "not");
         word.is_some()
     })?;
-    let chai = |module| module == "vitest" || CHAI.contains(&module);
-    (led || assertion_runner(ctx, &expect).module.is_some_and(chai)).then_some(expect)
+    (led || assertion_runner(ctx, &expect).module.is_some_and(has_chai))
+        .then(|| expect.arg(0).is_some_and(|subject| constant(ctx, subject)))
 }
 // The `expect(a)` that a chain such as `expect(a).to.not` starts with.
 fn expectation<'a>(
@@ -170,10 +222,8 @@ fn expectation<'a>(
     );
     builds.then_some(expect)
 }
-fn constant_subject<'a>(ctx: &TsCtx<'a>, expect: &Invocation<'a>) -> bool {
-    expect
-        .arg(0)
-        .is_some_and(|subject| literal(ctx, settled(ctx, subject)))
+fn constant<'a>(ctx: &TsCtx<'a>, subject: &'a Expression<'a>) -> bool {
+    literal(ctx, settled(ctx, subject))
 }
 fn tautology<'a>(
     ctx: &TsCtx<'a>,
@@ -185,7 +235,7 @@ fn tautology<'a>(
     if parts == ["assert"] {
         return constant_arg(ctx, call);
     }
-    if parts.first() == Some(&"assert") {
+    if matches!(parts.first(), Some(&("assert" | "should"))) {
         return same_args(ctx, call);
     }
     let Some((object, matcher)) = receiver(ctx, call.callee) else {
@@ -194,18 +244,19 @@ fn tautology<'a>(
     if !VALUE_MATCHERS.split(' ').any(|name| name == matcher) {
         return false;
     }
-    let Some(expect) = expectation(ctx, object, |_| true) else {
+    let subject = match expectation(ctx, object, |_| true) {
+        Some(expect) => expect.arg(0),
+        None => should_subject(ctx, object),
+    };
+    let Some(subject) = subject else {
         return false;
     };
-    constant_subject(ctx, &expect)
+    constant(ctx, subject)
         && call.unreadable_args.is_none()
         && ctx
             .counted(call.args.iter())
             .all(|arg| arg.is_some_and(|value| literal(ctx, settled(ctx, value))))
-        || expect
-            .arg(0)
-            .zip(first)
-            .is_some_and(|(subject, arg)| same(ctx, subject, arg))
+        || first.is_some_and(|arg| same(ctx, subject, arg))
 }
 fn assertion_runner<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> Runner<'a> {
     let named = runner(ctx, call);
@@ -310,6 +361,8 @@ fn returned(function: AstKind<'_>) -> Option<&Expression<'_>> {
     }
 }
 
+type Assertions = BTreeMap<u32, (NodeId, Option<Finding>)>;
+
 #[derive(Default)]
 struct Plans {
     planned: HashSet<SymbolId>,
@@ -318,7 +371,7 @@ struct Plans {
 
 impl Plans {
     // `t.plan(n)` makes AVA count the assertions run, so reaching a counted `t.pass()` is checked.
-    fn settle(self, assertions: &mut BTreeMap<u32, (NodeId, Option<Finding>)>) {
+    fn settle(self, assertions: &mut Assertions) {
         for (start, id) in self.passes {
             if self.planned.contains(&id)
                 && let Some((_, finding)) = assertions.get_mut(&start)
@@ -339,7 +392,7 @@ fn record_assertion<'a>(
         u32,
     ),
     position: impl FnOnce() -> usize,
-    assertions: &mut BTreeMap<u32, (NodeId, Option<Finding>)>,
+    assertions: &mut Assertions,
     plans: &mut Plans,
 ) {
     // AVA binds `plan` to its test, so `const plan = t.plan; plan(1)` plans too.
@@ -377,7 +430,7 @@ fn record_assertion<'a>(
 
 pub(super) struct Inventory {
     pub(super) cases: Vec<NodeId>,
-    assertions: BTreeMap<u32, (NodeId, Option<Finding>)>,
+    assertions: Assertions,
     helpers: BTreeMap<u32, oxc::span::Span>,
     unseen: BTreeSet<u32>,
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
@@ -389,6 +442,10 @@ impl Inventory {
     }
 }
 
+fn count(assertions: &mut Assertions, start: u32, node: NodeId, constant: Option<usize>) {
+    let (_, finding) = assertions.entry(start).or_insert((node, None));
+    *finding = constant.map(|at| (at, None)).or(*finding);
+}
 fn checks_nothing(parts: Runner<'_>) -> bool {
     matches!(
         parts.short(),
@@ -410,7 +467,7 @@ fn checks_nothing(parts: Runner<'_>) -> bool {
 
 pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     let mut cases = Vec::new();
-    let mut assertions = BTreeMap::<u32, (NodeId, Option<Finding>)>::new();
+    let mut assertions = Assertions::new();
     let mut helpers = BTreeMap::new();
     let mut unseen = BTreeSet::new();
     let mut tests = Vec::new();
@@ -419,12 +476,10 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
     for n in ctx.nodes() {
         let Some(c) = super::values::site(ctx, n.kind()) else {
             if !unreached[n.id().index()]
-                && let Some(expect) = checking_property(ctx, n.kind())
+                && let Some(constant) = checking_property(ctx, n.kind())
             {
-                let start = n.kind().span().start;
-                let constant = constant_subject(ctx, &expect).then_some((start as usize, None));
-                let (_, finding) = assertions.entry(start).or_insert((n.id(), None));
-                *finding = constant.or(*finding);
+                let at = n.kind().span().start;
+                count(&mut assertions, at, n.id(), constant.then_some(at as usize));
             }
             continue;
         };
@@ -437,6 +492,11 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         let runs = !unreached[n.id().index()];
         // A test that never runs is still reported, as one that asserts nothing.
         if !runs && !parts.test_not_hook() {
+            continue;
+        }
+        if should_method(ctx, c.callee) {
+            let constant = tautology(ctx, &inv, Runner::default()).then(position);
+            count(&mut assertions, c.span.start, n.id(), constant);
             continue;
         }
         if parts.is_empty() {
@@ -457,7 +517,9 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
         let Some(&base) = parts.first() else {
             continue;
         };
-        if base.starts_with("expect") || base.starts_with("assert") {
+        // `should.exist(a)`, on what `chai.should()` returns.
+        let should = base == "should" && parts != ["should"] && parts.module.is_some();
+        if base.starts_with("expect") || base.starts_with("assert") || should {
             if checks_nothing(parts) {
                 continue;
             }
@@ -473,14 +535,12 @@ pub(super) fn inventory(ctx: &TsCtx<'_>) -> Inventory {
                         .and_then(|kind| kind.as_member_expression_kind())
                         .is_none()
                 {
-                    assertions.insert(c.span.start, (n.id(), Some((position(), None))));
+                    count(&mut assertions, c.span.start, n.id(), Some(position()));
                 }
                 continue;
             }
-            let (_, finding) = assertions.entry(c.span.start).or_insert((n.id(), None));
-            if tautology(ctx, &inv, parts) {
-                *finding = Some((position(), None));
-            }
+            let constant = tautology(ctx, &inv, parts).then(position);
+            count(&mut assertions, c.span.start, n.id(), constant);
         }
         if !parts.test_not_hook() || parts.todo {
             continue;
@@ -527,7 +587,7 @@ fn check(ctx: &TsCtx<'_>, findings: &mut Findings) {
 fn report_assertions(
     ctx: &TsCtx<'_>,
     tests: Vec<(Option<Finding>, Option<oxc::span::Span>)>,
-    assertions: &BTreeMap<u32, (NodeId, Option<Finding>)>,
+    assertions: &Assertions,
     helpers: &BTreeMap<u32, oxc::span::Span>,
     unseen: &BTreeSet<u32>,
     findings: &mut Findings,

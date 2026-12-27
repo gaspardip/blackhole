@@ -74,8 +74,9 @@ Reported at the assertion, also beside others that can fail:
 | `expect(a).matcher(...)` or `expect.soft(a).matcher(...)`, also through members such as `.not` | the rule knows the matcher, and `a` and all its arguments, if any, are literals or its first argument is the same as `a` | `reject/constant`, `reject/same-id` |
 | `expect(a)` alone | `a` is a literal | `reject/review-assertion-bare-literal` |
 | `expect(a).to.be.true` or another property that checks when it is read (item 2 of that list) | `a` is a literal | `reject/chai` |
+| `a.should.matcher(...)` or `a.should.be.true`, chai's `should` style | as for `expect(a)` in the first and the third row | `reject/should` |
 | `assert(a)`, unless it is the `strict` or `ok` export of Node's `assert` | `a` is a literal | `reject/constant-assert` |
-| `assert.method(a, b)` | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
+| `assert.method(a, b)`, or `should.method(a, b)` on what `chai.should()` returns | `b` is the same as `a` | `reject/same-literal`, `reject/same-assert` |
 | `t.true`, `t.false`, `t.truthy`, `t.falsy` or `t.assert` of `(a)` | `a` is a literal | `reject/ava-tautology` |
 | `t.is`, `t.not`, `t.deepEqual`, `t.notDeepEqual` or `t.like` of `(a, b)` | `b` is the same as `a` | `reject/ava-tautology` |
 | `t.pass()` in the test itself | the test never calls `t.plan(...)` on its own `t` | `reject/ava-tautology`, `accept/ava-counted-pass` |
@@ -122,14 +123,18 @@ Anything outside the list above. For example:
   a `try` swallows. When a change brings one of these to an assertion that had
   none, `ts/no-test-removal` asks for an approval, except for the callback.
 - An assertion that says little, such as `toBeDefined()`, a function named
-  `assertX` or `expectX` that asserts nothing, an `expect` of your own that
-  `test.extend` puts in the test context, and a function given to supertest
+  `assertX` or `expectX` that asserts nothing, a `should` of your own that a value
+  gets in another file, by an assignment or from a getter, an `expect` of your own
+  that `test.extend` puts in the test context, and a function given to supertest
   that asserts nothing: `request(app).get('/').expect(() => {})`.
 - A constant, or a value compared with itself, given to a matcher the rule does
   not know, such as one of your own that always passes or
   `expect(spy).not.toHaveBeenCalledTimes(spy)`.
 - A supertest request that is never sent: `request(app).get('/').expect(200)`
   without `await`, `return`, `.end(...)` or a callback.
+- `parse('1').should.be.true` in a file that loads chai or Vitest while should.js
+  comes from another file or under a path (`should/should.js`). `true` is a method
+  there, and reading it checks nothing.
 - A check on a promise that nothing waits for: `expect(saved).to.be.rejected`
   without `await` or `return`.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
@@ -155,10 +160,14 @@ the rule does not follow from the test. For example:
   such as your own fixtures file.
 - A property that a chai plugin checks when it is read, unless the linked list
   names it, such as `expect(transaction).to.be.reverted`.
+- A `should` check whose method follows a word that chai itself does not have:
+  `total.should.be.bignumber.equal(1)` of a plugin, or should.js's
+  `json.should.have.only.keys('a')`.
 - A chai property that follows a global `expect(a)`, or a test context's,
   without a connecting word, such as `expect(a).exist` or `expect(a).not.ok`.
-- Chai's `expect` taken from a call or from another name of the module:
-  `chai.use(plugin).expect`, `import {chai} from '@open-wc/testing'`.
+- Chai's `expect` or `should` taken from a call or from another name of the
+  module: `chai.use(plugin).expect`, `chai.use(plugin).should()`,
+  `import {chai} from '@open-wc/testing'`.
 - The `expect` or `assert` of a test context inside a nested pattern,
   `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
   `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
@@ -168,7 +177,12 @@ the rule does not follow from the test. For example:
   or `this.agent.get('/').expect(200)`. The others count
   (`accept/supertest`, `reject/supertest`).
 - A check that is a method of something else: Cypress's `.should('exist')`,
-  chai's `total.should.equal(1)`, AVA's `t.try(...)`.
+  AVA's `t.try(...)`.
+- `a.should.be.true` in a file that loads neither chai nor Vitest, because
+  another file calls `chai.should()` (`reject/should-without-chai`), or that
+  loads should.js as well. `a.should.equal(true)` counts there.
+- A global `should`, as in `should.exist(a)` after `mocha --require
+  chai/register-should` (`reject/should-without-chai`).
 - One of your own matchers after Jasmine's `withContext(...)`:
   `expect('unknown option').withContext('compile').toHaveBeenWarned()`.
 - An assertion in a hook, in a class method, in an overloaded function, in a

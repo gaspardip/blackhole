@@ -64,3 +64,7 @@ it("reads a property without a word before it", () => {
 it("reads a property without a word before it in Vitest", () => {
   vitest(parse("1")).not.undefined;
 });
+
+it("reads a property that asks for every call", () => {
+  expect(parse).to.always.have.been.calledWithNew;
+});
