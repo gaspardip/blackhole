@@ -29,9 +29,10 @@ an assertion, for this rule and not for `ts/no-test-removal`
 
 A callback holds an assertion that is written in its body, nested functions
 included (`accept/nested-helper`), or in the body of a function of this file
-that is called there, or started there as a `node:test` subtest, and that the
-rule can resolve, and so on from that function
-(`accept/ava-context-in-a-helper`, `accept/body-in-an-object`,
+that is called there, handed to a call by its name as in `load().then(check)`, or
+started there as a `node:test` subtest, and that the rule can resolve, and so on
+from that function (`accept/ava-context-in-a-helper`, `accept/body-in-an-object`,
+`accept/function-passed-by-name`, `reject/function-passed-by-name`,
 `accept/subtest-body-in-the-same-file`, `reject/subtest-body-in-the-same-file`).
 Code that is never reached, item 4 of that list, holds none, and a test that
 stands in such code is reported whatever its callback holds
@@ -125,9 +126,10 @@ Anything outside the list above. For example:
 - A test whose `test` comes from a module the linked list does not name, such
   as your own fixtures file or `bun:test`.
 - An assertion behind a condition the rule cannot read, such as
-  `if (!server) return;` before it, in a callback nobody calls, or whose failure
-  a `try` swallows. When a change brings one of these to an assertion that had
-  none, `ts/no-test-removal` asks for an approval, except for the callback.
+  `if (!server) return;` before it, in a callback nobody calls, written in place
+  or named as in `ignore(check)`, or whose failure a `try` swallows. When a change
+  brings one of these to an assertion that had none, `ts/no-test-removal` asks for
+  an approval, except for the callback.
 - An assertion that says little, such as `toBeDefined()`, a function named
   `assertX` or `expectX` that asserts nothing, a `should` of your own that a value
   gets in another file, by an assignment or from a getter, an `expect` of your own
@@ -202,8 +204,8 @@ the rule does not follow from the test. For example:
 - A global `should`, as in `should.exist(a)` after `mocha --require
   chai/register-should` (`reject/should-without-chai`).
 - An assertion in a hook, in a class method, in an overloaded function, in a
-  function passed on by name (`promise.then(check)`) or in one taken out of an
-  object (`const {check} = checks`).
+  function passed on inside an object or a list (`run({done: check})`) or in one
+  taken out of an object (`const {check} = checks`).
 - An assertion on the parameter that a function of this file gives a callback,
   as in `each(t, c => c.is(...))` (`reject/ava-context-in-a-parameter`) or
   `each(context, ({expect}) => ...)`.
