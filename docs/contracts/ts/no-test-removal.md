@@ -125,10 +125,9 @@ tagged template.
    variable or an object field the judge can resolve, or through a function of
    this file that ends by returning it, such as
    `const get = path => request(app).get(path)`. A request that comes from another
-   file or sits on `this` does not count, nor does one from
-   `import request = require('supertest')` or `new Test(...)`. One in a parameter
-   or a variable does not count when the judge cannot tell which value that
-   holds.
+   file or sits on `this` does not count, nor does one from `new Test(...)`. One
+   in a parameter or a variable does not count when the judge cannot tell which
+   value that holds.
 
    The judge counts each source position once across the file, including
    top-level assertions and assertions in helpers.

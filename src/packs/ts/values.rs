@@ -16,6 +16,7 @@ use oxc::{
         ast::{
             Argument, BindingPattern, CallExpression, Expression, IdentifierReference,
             ImportDeclaration, MemberExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
+            TSModuleReference, TSTypeName,
         },
     },
     semantic::AstNode,
@@ -794,6 +795,44 @@ pub(super) fn required_module<'a>(
     literal(ctx, arg.as_expression()?)
 }
 
+/// Follows `import x = a.b` to `a` and `import x = require('m')` to the module, adding the names passed to `parts`.
+fn import_equals<'a>(
+    ctx: &TsCtx<'a>,
+    mut id: &'a IdentifierReference<'a>,
+    parts: &mut Vec<&'a str>,
+) -> Option<(&'a IdentifierReference<'a>, bool)> {
+    let mut seen = HashSet::new();
+    while let Some(symbol) = symbol(ctx, id)
+        && let AstKind::TSImportEqualsDeclaration(import) =
+            ctx.semantic.symbol_declaration(symbol).kind()
+    {
+        if !ctx.take_work(1) || !seen.insert(symbol) {
+            return None;
+        }
+        let mut name = match &import.module_reference {
+            TSModuleReference::ExternalModuleReference(module) => {
+                parts.push(module.expression.value.as_str()?);
+                return Some((id, true));
+            }
+            TSModuleReference::IdentifierReference(name) => {
+                id = name;
+                continue;
+            }
+            TSModuleReference::QualifiedName(name) => name,
+        };
+        parts.push(name.right.name.as_str());
+        while let TSTypeName::QualifiedName(left) = &name.left {
+            name = left;
+            parts.push(name.right.name.as_str());
+        }
+        let TSTypeName::IdentifierReference(root) = &name.left else {
+            return None;
+        };
+        id = root;
+    }
+    Some((id, false))
+}
+
 pub(super) fn origin_path<'a>(
     ctx: &TsCtx<'a>,
     expr: &'a Expression<'a>,
@@ -834,6 +873,11 @@ pub(super) fn origin_path<'a>(
         let Expression::Identifier(id) = expr else {
             return None;
         };
+        let (id, required) = import_equals(ctx, id, &mut parts)?;
+        if required {
+            origin = Origin::Required;
+            break;
+        }
         if ctx.semantic.is_reference_to_global_variable(id) {
             parts.push(id.name.as_str());
             break;
