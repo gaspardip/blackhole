@@ -644,6 +644,13 @@ fn string_title<'a>(ctx: &TsCtx<'a>, arg: &'a Expression<'a>) -> bool {
                 return true;
             }
             _ if returns_string(ctx, value) => return true,
+            // `describe(Store.name, ...)`: what a class or a function is called.
+            _ if value
+                .get_member_expr()
+                .is_some_and(|member| MemberKeys(ctx).read(member) == Some("name")) =>
+            {
+                return true;
+            }
             _ => (),
         }
     }
@@ -721,12 +728,15 @@ impl<'a> Runner<'a> {
         {
             let before_callback = third.is_some_and(is_callback);
             let titled = !first.is_some_and(|arg| {
-                is_callback(arg) || self.option_syntax == OptionSyntax::Node && imported(arg)
+                is_callback(arg)
+                    || self.option_syntax == OptionSyntax::Node
+                        && imported(arg)
+                        && !string_title(ctx, arg)
             });
             // Alone after a title, it may be the body.
             let may_be_body = titled
                 && !before_callback
-                && !third.is_some_and(opaque)
+                && !third.is_some_and(|arg| may_hold_function(ctx, arg))
                 && call.unreadable_args.is_none();
             if let Some(arg) = second
                 && (self.length == 1 || before_callback)
@@ -809,7 +819,7 @@ pub(super) fn returned_values<'a>(
     }
 }
 
-// A value missing here reads as no body, so a new way to write one is reported, not missed.
+// A value missing here reads as no body: its test is reported, but options before it are missed.
 fn may_hold_function<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> bool {
     let mut pending = vec![expr];
     let mut seen = std::collections::HashSet::new();
@@ -822,7 +832,10 @@ fn may_hold_function<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> bool {
             Expression::Identifier(_) => !["undefined", "NaN", "Infinity"]
                 .iter()
                 .any(|name| resolves_to_global(ctx, value, name)),
-            Expression::TaggedTemplateExpression(_) | Expression::AssignmentExpression(_) => true,
+            // `new Proxy(body, {})`
+            Expression::TaggedTemplateExpression(_)
+            | Expression::AssignmentExpression(_)
+            | Expression::NewExpression(_) => true,
             _ => {
                 value.is_function()
                     || call_expr(value).is_some()
