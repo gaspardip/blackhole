@@ -282,6 +282,7 @@ impl Contexts {
         }
         let mut entered = Entered::new();
         let mut unknown = Vec::new();
+        let mut handed_on = Vec::new();
         for node in ctx.nodes().filter(|node| parameters(node.kind()).is_some()) {
             let function = node.id();
             let known = ctx.counted(self.runs.get(&function).into_iter().flatten());
@@ -292,6 +293,17 @@ impl Contexts {
             let known = Vec::from_iter(known);
             if known.is_empty() {
                 unknown.push((function, function, handed(ctx, function)));
+            } else if let Some((declared, bound)) = declared_as(ctx, function)
+                && declares_function(nodes.kind(declared))
+            {
+                let calls = HashSet::<_>::from_iter(&known);
+                let mut uses = uses(ctx, declared, &bound);
+                uses.retain(|&using| {
+                    let call = outer(ctx, using).map(|around| around.node_id());
+                    !call.is_some_and(|call| calls.contains(&call))
+                        && handed(ctx, using) == Entry::Alike
+                });
+                handed_on.extend(uses.into_iter().map(|using| (using, function)));
             }
             for call in known {
                 if let Some(from) = part_of[call.index()] {
@@ -319,13 +331,8 @@ impl Contexts {
                 entered.entry(declared).or_default().push((code, part));
                 continue;
             }
-            let scoping = ctx.semantic.scoping();
-            let uses = bound.iter().filter_map(|name| name.symbol_id.get());
-            let uses = uses.flat_map(|name| ctx.counted(scoping.get_resolved_references(name)));
-            let uses = uses.filter(|using| !type_reference(using));
-            let uses = uses.map(Reference::node_id);
-            let uses = uses.filter(|&using| !span(declared).contains_inclusive(span(using)));
-            let uses = Vec::from_iter(uses.map(|using| (using, handed(ctx, using))));
+            let uses = uses(ctx, declared, &bound);
+            let uses = Vec::from_iter(uses.iter().map(|&using| (using, handed(ctx, using))));
             // `up.use(plugin)` hands over what `plugin` holds.
             let given = uses.iter().any(|&(_, entry)| entry == Entry::Alike);
             named.insert(declared, given);
@@ -342,7 +349,21 @@ impl Contexts {
                 entered.entry(around).or_default().push((declared, entry));
             }
         }
-        let times = times_entered(ctx, nodes.program().node_id(), &entered);
+        // `rows.forEach(check)` beside a call of `check` runs it more often. That it runs at all, the
+        // calls have to show.
+        let program = nodes.program().node_id();
+        let live = flood(ctx, vec![program], |code| {
+            let next = entered.get(&code).into_iter().flatten();
+            next.map(|&(next, _)| next).collect()
+        });
+        handed_on.retain(|(_, function)| live.contains(function));
+        for (using, function) in handed_on {
+            if let Some(from) = part_of[using.index()] {
+                let entry = (function, Entry::Alike);
+                entered.entry(from).or_default().push(entry);
+            }
+        }
+        let times = times_entered(ctx, program, &entered);
         let times = |call: &NodeId| times.get(&part_of[call.index()]?).copied();
         ctx.counted(calls.iter()).map(times).collect()
     }
@@ -592,6 +613,18 @@ fn handed(ctx: &TsCtx<'_>, value: NodeId) -> Entry {
     }
 }
 
+// Where the code outside a declaration reads what it declares.
+fn uses(ctx: &TsCtx<'_>, declared: NodeId, bound: &[&BindingIdentifier<'_>]) -> Vec<NodeId> {
+    let span = |id| ctx.semantic.nodes().get_node(id).span();
+    let names = bound.iter().filter_map(|name| name.symbol_id.get());
+    let scoping = ctx.semantic.scoping();
+    let uses = names.flat_map(|name| ctx.counted(scoping.get_resolved_references(name)));
+    let uses = uses.filter(|using| !type_reference(using));
+    uses.map(Reference::node_id)
+        .filter(|&using| !span(declared).contains_inclusive(span(using)))
+        .collect()
+}
+
 fn declares_function(declared: AstKind<'_>) -> bool {
     match declared {
         AstKind::VariableDeclarator(variable) => {
@@ -639,7 +672,8 @@ fn times_entered(ctx: &TsCtx<'_>, program: NodeId, entered: &Entered) -> HashMap
                 _ => {}
             }
         }
-        times.extend(circle.into_iter().map(|code| (code, again.max(alike))));
+        let runs = again.saturating_add(alike);
+        times.extend(circle.into_iter().map(|code| (code, runs)));
     }
     times
 }

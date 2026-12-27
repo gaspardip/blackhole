@@ -270,7 +270,7 @@ once per run of the function it stands in, as though the helper were written out
 at every call, and notes a fall as `assertions per call of their helper 4 -> 3`.
 What the count above lost explains as much of it.
 
-A function runs as often as the largest of these says:
+A function runs as often as these add up to:
 
 1. Once per call of it, and per place that gives it to a test, a suite, a hook
    or a step (`shared-hook-dropped`), for each run of the code around that place.
@@ -279,7 +279,8 @@ A function runs as often as the largest of these says:
    `rows.forEach(check)`, `waitFor(() => { ... })` or `app.route({handler: check})`.
    Several such places count as the one that runs most, because
    `process.off('exit', check)` beside `process.on('exit', check)` is no second
-   check.
+   check. For a function that the file also calls, only its own name counts here,
+   not an object that holds it.
 3. Once where the file does not show its calls and no call takes it, however often
    the code around it runs: a function that another one returns, a method, or one
    that is assigned, as in `socket.onmessage = check`. A second `setup()` is not a
@@ -367,12 +368,16 @@ are judged separately.
   `vi.hoisted` callback, which Vitest moves to the top of the file.
 - A helper that asserts and that a test no longer calls, where the judge does not
   see the call: a method of a class, a helper that another function wraps
-  (`const check = retry((x) => ...)`) or that has overload signatures, one taken
+  (`const check = retry((x) => ...)`) or that has overload signatures, one in an
+  object of an object (`is.money.ok(1)`) or in `Object.freeze({...})`, one taken
   out of an object or out of what a function returned
   (`const {check} = setup()`), an imported one, or the last call of an exported
   one.
+- The last call of a helper whose name stays, as in `void check` or
+  `const c = check`.
 - A helper that a test no longer hands on by its name, as in `load().then(check)`
-  or `rows.forEach(check)`, while another place still does or calls it.
+  or `rows.forEach(check)`, while another place still does, or no longer hands on
+  in an object, as in `app.use(is)`, while the file also calls `is.ok(1)`.
 - One of several calls of a helper whose assertions stand in a function that it
   returns, assigns to a property or a variable, or keeps in an object that no call
   takes, as in `socket.onmessage = (event) => { expect(...); }`, also when a runner
@@ -479,8 +484,12 @@ These ask for an approval although no test stops:
 - An exported function of tests that nothing in the file uses, when the file
   gains a call of it that is never reached.
 - Calls of a helper that asserts, folded into a loop, a table or a `beforeEach`, as
-  in `[a, b].forEach((x) => check(x))`, as for assertions, or one of its calls that
-  becomes `load().then(check)`.
+  in `[a, b].forEach((x) => check(x))`, as for assertions, or two of its calls that
+  become `load().then(check)`.
+- A helper in an object that a call takes, as in `app.use(is)`, when the file gains
+  a call of it, as in `is.ok(1)`.
+- The skipped one of two suites that share a body, when it goes, and a helper that
+  nothing in the file uses, when it loses its `export`.
 - Two calls of a helper joined into one, when it returns an object that holds
   checks and that a call took, as in `return Object.freeze({total() { ... }})`.
 - An object of callbacks that assert, when a helper that hands it to a call assigns
@@ -489,8 +498,9 @@ These ask for an approval although no test stops:
   signatures, is wrapped by another function or starts to call back into a helper
   that calls it, and one that moves to another file while new assertions make up
   for those it held.
-- A call of an `expectOk` of the file that asserts through another helper only,
-  when that helper is called in its place.
+- A call of an `expectAll` of the file that asserts through another helper only,
+  when that helper is called in its place, or when `xs.forEach(expectOne)` in it
+  becomes a loop that calls `expectOne`.
 - The last call of a function in a type test, whose assertions only the compiler
   reads.
 - A function used under a skip that starts to be used in a way the judge cannot

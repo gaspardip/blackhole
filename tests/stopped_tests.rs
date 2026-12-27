@@ -339,7 +339,7 @@ const CASES: &[(&str, &str, &str, &str, &str)] = &[
         VITEST,
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> add(); });",
         "const add = () => { it<a> }; [1].forEach(add); describe('s', () => { it<b> return; add(); });",
-        "",
+        "assertions per call of their helper 3 -> 2",
     ),
     // An assertion of another kind than `expect` that a condition can keep from running.
     (
@@ -1220,6 +1220,7 @@ const MAY_NOT_ASSERT: &[&str] = &[
     "xs.forEach((x) => { if (x) return; A });",
     "if (up) return; const check = () => { A }; check();",
     "const check = () => { A }; if (up) check();",
+    "const check = () => { A }; const all = []; if (up) check(); all.push(check);",
     "const check = () => { A }; xs.forEach(up ? check : log);",
     "const check = () => { A }; const run = up && check; run?.();",
     "let check; if (up) { check = () => { A }; } check?.();",
@@ -1299,6 +1300,11 @@ const CALLS_OF_HELPERS: &[(&str, &str, &str)] = &[
         "const same = () => { A }; it('a', () => { same(); A });",
         "it('a', () => { A A });",
         "",
+    ),
+    (
+        "function only() { A } it('a', () => { only(); A });",
+        "function only() { A } it('a', () => { A });",
+        "4 -> 3",
     ),
     // Each place that gives it to a suite, a hook or a step runs it.
     (
@@ -1400,10 +1406,56 @@ const CALLS_OF_HELPERS: &[(&str, &str, &str)] = &[
         "const look = () => { A }; process.once('exit', look);",
         "",
     ),
+    // A name that is handed on beside calls runs once more, unless a call or a hook is what takes it.
+    (
+        "const all = (x) => { x.forEach(check); }; it('a', () => { all(1); A }); it('b', () => { all(2); A });",
+        "const all = (x) => { x.forEach(check); }; it('a', () => { A }); it('b', () => { all(2); A });",
+        "6 -> 5",
+    ),
+    (
+        "const one = () => { A }; const all = (x) => { x.forEach(one); }; it('a', () => { all(1); A }); it('b', () => { all(2); A });",
+        "const one = () => { A }; const all = (x) => { x.forEach(one); }; it('a', () => { all(1); one(); A }); it('b', () => { all(2); A });",
+        "",
+    ),
+    (
+        "const one = () => { A }; it('a', () => { one(); A }); it('b', () => { up.forEach(one); });",
+        "const one = () => { A }; it('a', () => { A }); it('b', () => { up.forEach(one); });",
+        "5 -> 4",
+    ),
+    (
+        "it('a', () => { log(check()); A });",
+        "it('a', () => { check(); A });",
+        "",
+    ),
+    (
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "describe('a', () => { beforeEach(() => { check(); }); it('b', () => { A }); });",
+        "",
+    ),
+    (
+        "describe('a', () => { beforeEach(check!); it('b', () => { A }); });",
+        "describe('a', () => { beforeEach(check); it('b', () => { A }); });",
+        "",
+    ),
+    (
+        "it('a', () => { check(); void check; A });",
+        "it('a', () => { check(); A });",
+        "",
+    ),
+    (
+        "const app = (() => { A return up; })(); it('a', () => { log(app); A });",
+        "const app = (() => { A return up; })(); it('a', () => { A });",
+        "",
+    ),
     // Another setup is not another check.
     (
         "const setup = () => { const look = () => { A }; return {look}; }; it('a', () => { setup(); setup(); A });",
         "const setup = () => { const look = () => { A }; return {look}; }; it('a', () => { setup(); A });",
+        "",
+    ),
+    (
+        "const look = () => { A }; log(look); const setup = () => { return look; }; it('a', () => { setup(); setup(); A });",
+        "const look = () => { A }; log(look); const setup = () => { return look; }; it('a', () => { setup(); A });",
         "",
     ),
     (
