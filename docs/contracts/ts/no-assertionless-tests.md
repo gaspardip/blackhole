@@ -35,8 +35,9 @@ an AVA macro, which is judged where it is declared.
 
 `test(name, t => { ... })` may pass AVA a macro instead of a title. When the
 rule cannot read the first argument, the function after it counts as the test,
-and the finding says so. If the first argument is a macro, put a title before
-it (`reject/ava-title-it-cannot-read`, `accept/ava-title-it-cannot-read`).
+and the finding says so. A member called `name` is read as a title. If the first
+argument is a macro, put a title before it (`reject/ava-title-it-cannot-read`,
+`accept/ava-title-it-cannot-read`).
 
 In an AVA test, `run(t)` counts as an assertion too, for this rule and not for
 `ts/no-test-removal`, when `run` can only come from another file, as in

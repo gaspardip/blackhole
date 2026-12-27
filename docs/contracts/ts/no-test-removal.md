@@ -460,8 +460,9 @@ are judged separately.
   an imported name, as in `test(flaky, body)`. An option that comes from a loop over
   an import, `Object.freeze(flaky)`, `slow ? flaky : 'adds'`, a function that
   returns `{...flaky}`, `Object.defineProperty`, `Object.fromEntries`, `JSON.parse`
-  or a class is not seen there, nor is a member read by its place, as in
-  `test(flaky[0], body)`, an import given to a function of the file, as in
+  or a class is not seen there, nor is a member read by its place or called `name`,
+  as in `test(flaky[0], body)`, `test(flaky.name, body)` or, with the body kept
+  there, `test(checks.name, flaky)`, an import given to a function of the file, as in
   `const add = (options) => test(options, body); add(flaky);`, or an option assigned
   in a function that is handed the object (`off(options)`) or before a condition
   picks it (`options.skip = true; test(slow ? options : 'adds', body)`).

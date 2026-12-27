@@ -1017,6 +1017,9 @@ rules/ts/no-fixed-sleep/reject/wrapped-timeout.test.ts:1:1 ts/no-assertionless-t
 rules/ts/no-fixed-sleep/reject/wrapped-timeout.test.ts:1:25 ts/no-fixed-sleep
 rules/ts/no-flake-masking/reject/bracket-set-config.test.ts:1:19 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/computed-retry.test.ts:1:13 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/computed-timeout-after-a-wrapped-body.test.ts:10:39 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/computed-timeout-after-a-wrapped-body.test.ts:11:44 ts/no-flake-masking
+rules/ts/no-flake-masking/reject/computed-timeout-after-a-wrapped-body.test.ts:12:45 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/configure-retries.test.ts:1:27 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/const-options.test.ts:1:13 ts/no-flake-masking
 rules/ts/no-flake-masking/reject/parenthesized-options.test.ts:1:14 ts/no-flake-masking
@@ -1474,6 +1477,9 @@ rules/ts/no-skipped-tests/reject/one-skip-in-a-shared-function.test.ts:8:21 ts/n
 rules/ts/no-skipped-tests/reject/only.ts:1:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/option-under-an-unread-key-node.test.ts:7:6 ts/no-flake-masking
 rules/ts/no-skipped-tests/reject/option-under-an-unread-key-node.test.ts:7:6 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/options-before-a-body.test.ts:7:21 ts/no-skipped-tests
+rules/ts/no-skipped-tests/reject/options-before-a-body.test.ts:8:52 ts/no-flake-masking
+rules/ts/no-skipped-tests/reject/options-before-a-body.test.ts:9:57 ts/no-flake-masking
 rules/ts/no-skipped-tests/reject/options-the-file-shows-node.test.ts:10:6 ts/no-flake-masking
 rules/ts/no-skipped-tests/reject/options-the-file-shows-node.test.ts:10:6 ts/no-skipped-tests
 rules/ts/no-skipped-tests/reject/options-the-file-shows-node.test.ts:11:10 ts/no-flake-masking
