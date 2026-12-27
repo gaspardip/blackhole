@@ -975,6 +975,22 @@ fn traced<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>, merges: bool) -> Option
 
 // One name for what several modules hand on, and for a timer that is also a global.
 pub(super) fn known_names(origin: Origin, mut parts: Vec<&str>) -> Path<'_> {
+    // Their default export holds what the module exports.
+    if origin != Origin::Global
+        && let [
+            "@jest/globals"
+            | "bun:test"
+            | "mocha"
+            | "node:timers"
+            | "timers"
+            | "node:timers/promises"
+            | "timers/promises",
+            "default",
+            ..,
+        ] = parts.as_slice()
+    {
+        parts.remove(1);
+    }
     if matches!(
         parts.as_slice(),
         ["node:timers" | "timers", "setTimeout" | "setInterval"]
@@ -983,17 +999,9 @@ pub(super) fn known_names(origin: Origin, mut parts: Vec<&str>) -> Path<'_> {
     }
     if origin != Origin::Global
         && let Some(source) = parts.first_mut()
+        && playwright_test(source)
     {
-        if playwright_test(source) {
-            *source = "@playwright/test";
-        }
-        // Their default export holds what the module exports.
-        if matches!(
-            parts.as_slice(),
-            ["@jest/globals" | "bun:test" | "mocha", "default", ..]
-        ) {
-            parts.remove(1);
-        }
+        *source = "@playwright/test";
     }
     (origin, parts)
 }
