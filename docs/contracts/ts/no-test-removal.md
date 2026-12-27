@@ -74,12 +74,14 @@ tagged template.
    `ts/no-assertionless-tests` reports it unless `ts/no-skipped-tests` does.
    The title and an argument the runner never calls, such as a fourth one, are
    no body. Only `node:test` also takes the body first or as `fn` in its
-   options, and there `fn` replaces a function passed beside it. A value the
-   resolver cannot read, such as an imported name, a call or an unreadable
-   spread, counts as a body (`unreadable-options-removed`). A function added
-   to an array or an object after its literal, and one wrapped in `new Proxy`,
-   reads as no body. AVA refuses a test without a body, so the judge does not
-   look for one there. A Playwright skip inside a body, such as
+   options, and there `fn` replaces a function passed beside it. There a member
+   called `name` in the first place is a title, as in `test(checks.name)`. A value
+   the resolver cannot read, such as an imported name, a call, `new Proxy(...)` or
+   any other `new`, or an unreadable spread, counts as a body
+   (`unreadable-options-removed`). What a list or an object gets after its literal
+   is not seen, so `options.fn = () => { ... }; test('adds', options)` reads as no
+   body. AVA refuses a test without a body, so the judge does not look for one
+   there. A Playwright skip inside a body, such as
    `test.skip(slow, 'why')`, is no case either (`playwright-skip-removed`).
 2. Assertions are invocation sites whose resolved runner starts with a name
    beginning with `expect` or `assert`, including Node's `assert` and strict
@@ -136,7 +138,8 @@ tagged template.
    chai's connecting words (`to`, `be`, `been`, `is`, `that`, `which`, `and`,
    `has`, `have`, `with`, `at`, `of`, `same`, `but`, `does`, `still`, `also`),
    `not`, `eventually` and `always`. Unless this file takes `expect` from chai or Vitest by
-   `import` or `require`, at least one word other than `not` must stand there:
+   `import` or `require`, or from Vitest's test context, at least one word other
+   than `not` must stand there:
    Jest's `expect` has none of them, so `expect(a).to.be.true` fails there, but
    `expect(a).toBe.true` or `expect(a).not.null` checks nothing and goes on
    (`evasion/jest-matcher-left-uncalled`). A method that is not called checks
@@ -434,7 +437,7 @@ are judged separately.
 - A helper that a test no longer hands on by its name, as in `load().then(check)` or
   `rows.forEach(check)`, while another place still does or an argument of a call
   still reads its name, as in `describe(check.name, ...)`, or no longer hands on in
-  an object, as in `app.use(is)`, while the file also calls `is.ok(1)`.
+  an object that has a name, as in `app.use(is)`.
 - One of several calls of a helper whose assertions stand in a function that it
   returns, assigns to a property or a variable, or keeps in an object that no call
   takes, as in `socket.onmessage = (event) => { expect(...); }`, also when a runner
@@ -477,10 +480,10 @@ are judged separately.
 - A test stopped by a skipping hook that is registered in a function the judge does
   not follow, such as a class method.
 - A variable that a skip reads and that is declared inside the condition, as in
-  `if (onWindows) { var off = true; }` when the skip reads nothing else, or that a
-  callback, a loop or a chain with `?.` sets, as in
-  `let off = false; start().catch(() => { off = true; })`. A change of that
-  condition, callback, loop or chain can go unnoticed.
+  `if (onWindows) { var off = true; }` when the skip reads nothing else, or that is
+  set in a callback, a loop, a `catch`, a `case` or a chain with `?.`, or after an
+  early `return`, as in `let off = false; try { start(); } catch { off = true; }`.
+  What that code depends on, here `start()`, can change unnoticed.
 - A test with `{todo: off}` where `off` has no value until a condition sets it to a
   constant that is true, such as `true` or a text. It counts as a plain `todo`,
   whatever happens to that condition.

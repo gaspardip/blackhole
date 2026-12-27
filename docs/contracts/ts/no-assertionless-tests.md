@@ -158,7 +158,9 @@ Anything outside the list above. For example:
   without `await`, `return`, `.end(...)` or a callback.
 - `parse('1').should.be.true` in a file that loads chai or Vitest while should.js
   comes from another file or under a path (`should/should.js`). `true` is a method
-  there, and reading it checks nothing.
+  there, and reading it checks nothing. The same goes for a property that a plugin
+  makes a method, when its `()` is left out: `expect(a).to.be.true` with `dirty-chai`,
+  `expect(spy).to.have.been.called` with `chai-spies`.
 - A check on a promise that nothing waits for: `expect(saved).to.be.rejected`
   without `await` or `return`.
 - Other constants: `assert.ok(true)`, `t.true(yes)` with `const yes = true`,
@@ -187,11 +189,12 @@ the rule does not follow from the test. For example:
 - A `should` check whose method follows a word that chai itself does not have:
   `total.should.be.bignumber.equal(1)` of a plugin, or should.js's
   `json.should.have.only.keys('a')`.
-- A chai property that follows a global `expect(a)`, or a test context's,
-  without a connecting word, such as `expect(a).exist` or `expect(a).not.ok`.
-- Chai's `expect` or `should` taken from a call or from another name of the
-  module: `chai.use(plugin).expect`, `chai.use(plugin).should()`,
-  `import {chai} from '@open-wc/testing'`.
+- A chai property that follows a global `expect(a)` without a connecting word, such
+  as `expect(a).exist` or `expect(a).not.ok`.
+- Chai's `expect` or `should` taken from a call, from another name of the module or
+  by a pattern without a declaration: `chai.use(plugin).expect`,
+  `chai.use(plugin).should()`, `import {chai} from '@open-wc/testing'`,
+  `({expect} = await import('chai'))`.
 - The `expect` or `assert` of a test context inside a nested pattern,
   `({assert: {equal}}) => ...`, or handed to a helper as a member or a constant:
   `check(context.expect, value)`, `const {assert} = t; check(assert, value)`.
