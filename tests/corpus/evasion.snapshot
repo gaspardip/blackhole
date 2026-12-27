@@ -123,7 +123,5 @@ evasion/unreadable-use-swapped-for-a-skip/head/total.test.ts:7:4 ts/no-skipped-t
 evasion/uppercase/head/A.PY:1:1 core/no-suppression
 evasion/vitest-context-expect-removed/head/parse.test.ts:4:1 ts/no-assertionless-tests
 evasion/widen-exclude/head/vendor/a.py:1:1 core/no-suppression
-evasion/wrapped-test-moved-into-a-skipped-suite/base/total.test.ts:14:24 ts/no-skipped-tests
 evasion/wrapped-test-moved-into-a-skipped-suite/base/total.test.ts:5:10 ts/no-skipped-tests
 evasion/wrapped-test-moved-into-a-skipped-suite/head/total.test.ts:5:10 ts/no-skipped-tests
-evasion/wrapped-test-moved-into-a-skipped-suite/head/total.test.ts:9:24 ts/no-skipped-tests

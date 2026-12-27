@@ -42,6 +42,7 @@ pub(crate) struct Resolution<'a> {
         OnceCell<HashMap<oxc::syntax::node::NodeId, Vec<super::test_context::CallbackSite<'a>>>>,
     pub(super) contexts: OnceCell<super::ava_contexts::Contexts>,
     pub(super) unreached: OnceCell<Vec<bool>>,
+    pub(super) object_keys: OnceCell<HashSet<Option<&'a str>>>,
     pub(super) conditional: OnceCell<Vec<u32>>,
     pub(super) supertest_made: RefCell<HashMap<oxc::span::Span, bool>>,
     unreadable: OnceCell<HashSet<SymbolId>>,

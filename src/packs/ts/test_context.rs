@@ -1,8 +1,9 @@
 use super::ava_contexts::{AVA, NODE, PLAYWRIGHT, VITEST, skips};
+use super::no_skipped_tests::SKIPPING_OPTIONS;
 use super::values::MemberKeys;
 use super::values::{
     Invocation, Origin, Properties, binding_value, call_expr, declaration, initializer, invoked,
-    origin_path, properties, resolve, resolves_to_global, symbol, unwrapped,
+    key, origin_path, properties, resolve, resolves_to_global, symbol, unwrapped,
 };
 use crate::engine::{TsCtx, source_type};
 use oxc::ast::{
@@ -597,6 +598,18 @@ fn string_title<'a>(ctx: &TsCtx<'a>, arg: &'a Expression<'a>) -> bool {
     false
 }
 
+// Whether the file writes one of these options in an object, or a key that cannot be read.
+fn may_write(ctx: &TsCtx<'_>, names: &[&str]) -> bool {
+    let written = ctx.resolution.object_keys.get_or_init(|| {
+        let properties = ctx.nodes().filter_map(|node| match node.kind() {
+            AstKind::ObjectProperty(property) => Some(key(ctx, &property.key)),
+            _ => None,
+        });
+        properties.collect()
+    });
+    written.contains(&None) || names.iter().any(|&name| written.contains(&Some(name)))
+}
+
 impl<'a> Runner<'a> {
     pub(super) fn test_options(
         self,
@@ -616,6 +629,8 @@ impl<'a> Runner<'a> {
                 && !resolves_to_global(ctx, value, "undefined")
                 && !is_callback(arg)
         };
+        let imported =
+            |arg| origin_path(ctx, arg).is_some_and(|(origin, _)| origin != Origin::Global);
         let [first, second, third] = [call.arg(0), call.arg(1), call.arg(2)];
         if (self.option_syntax == OptionSyntax::Node
             || self.option_syntax == OptionSyntax::Flexible && self.length == 1)
@@ -630,13 +645,19 @@ impl<'a> Runner<'a> {
                 && opaque(first)
                 && !string_title(ctx, first)
             {
-                return [
-                    Some(TestOption::Opaque {
-                        at: first.span().start as usize,
-                        before_callback: true,
-                    }),
-                    None,
-                ];
+                let at = first.span().start as usize;
+                if imported(first) || may_write(ctx, &SKIPPING_OPTIONS) {
+                    return [
+                        Some(TestOption::Opaque {
+                            at,
+                            before_callback: true,
+                        }),
+                        None,
+                    ];
+                }
+                if may_write(ctx, &["retry", "timeout"]) {
+                    return [Some(TestOption::Timeout(at)), None];
+                }
             }
         }
         let mut options = second.and_then(object);
@@ -647,9 +668,18 @@ impl<'a> Runner<'a> {
             )
         {
             let before_callback = third.is_some_and(is_callback);
+            let titled = !first.is_some_and(|arg| {
+                is_callback(arg) || self.option_syntax == OptionSyntax::Node && imported(arg)
+            });
+            // Alone after a title, it may be the body.
+            let may_be_body = titled
+                && !before_callback
+                && !third.is_some_and(opaque)
+                && call.unreadable_args.is_none();
             if let Some(arg) = second
                 && (self.length == 1 || before_callback)
                 && opaque(arg)
+                && (!may_be_body || may_write(ctx, &SKIPPING_OPTIONS))
             {
                 options = Some(TestOption::Opaque {
                     at: arg.span().start as usize,
