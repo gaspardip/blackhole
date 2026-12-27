@@ -687,6 +687,12 @@ rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:97:3 ts/no-asserti
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:98:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:99:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/value-matchers.test.ts:9:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:10:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:15:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:23:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:29:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:34:3 ts/no-assertionless-tests
+rules/ts/no-assertionless-tests/reject/variable-with-one-value.test.ts:9:3 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:10:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:14:1 ts/no-assertionless-tests
 rules/ts/no-assertionless-tests/reject/vitest-context-expect.test.ts:18:1 ts/no-assertionless-tests

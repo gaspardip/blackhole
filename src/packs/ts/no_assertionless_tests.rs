@@ -26,13 +26,36 @@ fn literal(ctx: &TsCtx<'_>, e: &Expression<'_>) -> bool {
     let e = super::values::unwrapped(ctx, e);
     e.is_literal() || matches!(e,Expression::TemplateLiteral(t) if t.expressions.is_empty())
 }
+// What a name is sure to hold: a later write may not have run, and a copy keeps the value from before it.
+fn settled<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    use super::values::{declaration, initializer, unwrapped};
+    let mut value = unwrapped(ctx, expr);
+    let mut seen = HashSet::new();
+    while let Expression::Identifier(id) = value
+        && ctx.take_work(1)
+        && seen.insert(id.span)
+        && let Some(next) = initializer(ctx, id)
+    {
+        let next = unwrapped(ctx, next);
+        if let Expression::Identifier(source) = next
+            && matches!(
+                declaration(ctx, source),
+                None | Some(AstKind::ImportSpecifier(_) | AstKind::ImportDefaultSpecifier(_))
+            )
+        {
+            break;
+        }
+        value = next;
+    }
+    value
+}
 // Verdicts follow binding aliases only: a field read sees whatever the code under test left there.
 fn same<'a>(ctx: &TsCtx<'a>, a: &'a Expression<'a>, b: &'a Expression<'a>) -> bool {
-    use super::values::{binding_value, same_key, same_string_bytes, symbol, unwrapped};
+    use super::values::{same_key, same_string_bytes, symbol, unwrapped};
     let (a, b) = (unwrapped(ctx, a), unwrapped(ctx, b));
     match (a, b) {
         (Expression::Identifier(_), Expression::Identifier(_)) => {
-            let (a, b) = (binding_value(ctx, a), binding_value(ctx, b));
+            let (a, b) = (settled(ctx, a), settled(ctx, b));
             match (a, b) {
                 (Expression::Identifier(x), Expression::Identifier(y)) => {
                     match (symbol(ctx, x), symbol(ctx, y)) {
@@ -98,7 +121,7 @@ fn tautology<'a>(
     call: &super::values::Invocation<'a>,
     parts: super::test_context::Runner<'a>,
 ) -> bool {
-    use super::values::{binding_value, call_expr, invoked, receiver, resolve};
+    use super::values::{call_expr, invoked, receiver, resolve};
     let first = call.arg(0);
     if parts == ["assert"] {
         return constant_arg(ctx, call);
@@ -125,11 +148,11 @@ fn tautology<'a>(
         assertion_runner(ctx, &expect).short(),
         Some(["expect"] | ["expect", "soft"])
     ) && expect.arg(0).is_some_and(|subject| {
-        literal(ctx, binding_value(ctx, subject))
+        literal(ctx, settled(ctx, subject))
             && call.unreadable_args.is_none()
             && ctx
                 .counted(call.args.iter())
-                .all(|arg| arg.is_some_and(|value| literal(ctx, binding_value(ctx, value))))
+                .all(|arg| arg.is_some_and(|value| literal(ctx, settled(ctx, value))))
             || first.is_some_and(|arg| same(ctx, subject, arg))
     })
 }
