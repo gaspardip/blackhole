@@ -3,13 +3,14 @@
 Blocking. A name such as `reject/empty` is a fixture under
 `rules/ts/no-assertionless-tests`, without `.ts`, `.js`, `.test` or `.spec`.
 
-The rule reads JavaScript and TypeScript files, whatever their names. It judges
-what is written, not what runs, and leaves out only code that is plainly never
-reached. Which calls are tests, which are assertions and which code is never
-reached is defined once, in the numbered list of
-[`ts/no-test-removal`](no-test-removal.md). Names, aliases and object fields
-are followed inside one file where the rule can resolve them; the lists at the
-end name common cases where it cannot.
+The rule reads JavaScript and TypeScript files, whatever their names, except
+Vitest's type tests: `add.test-d.ts`, `add.spec-d.ts`. Vitest never runs those,
+the compiler fails them (`accept/type-test`). It judges what is written, not what
+runs, and leaves out only code that is plainly never reached. Which calls are
+tests, which are assertions and which code is never reached is defined once, in the
+numbered list of [`ts/no-test-removal`](no-test-removal.md). Names, aliases and
+object fields are followed inside one file where the rule can resolve them; the
+lists at the end name common cases where it cannot.
 
 ## Catches
 
@@ -125,6 +126,13 @@ Anything outside the list above. For example:
 
 - A test whose `test` comes from a module the linked list does not name, such
   as your own fixtures file or `bun:test`.
+- A test in a file named like a type test that something else runs, such as
+  `node --test`, which runs every file under `test/`.
+- A type test that gives the compiler nothing to check, such as
+  `test('adds', () => {})`, or that no longer does, as in
+  `const sum: number = add(1, 2)` changed to `add(1, 2)`. `ts/no-test-removal` does
+  not see that change either: there it counts tests and calls such as
+  `expectTypeOf(...)` and `assertType(...)`.
 - An assertion behind a condition the rule cannot read, such as
   `if (!server) return;` before it, in a callback nobody calls, written in place
   or named as in `ignore(check)`, or whose failure a `try` swallows. When a change

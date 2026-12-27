@@ -47,7 +47,7 @@ fn source(path: &str, bytes: &[u8]) -> bool {
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     let suffix = stem.rsplit_once('.').map(|(_, suffix)| suffix);
     let test = parts.any(|dir| matches!(dir, "__tests__" | "tests" | "test" | "spec"))
-        || matches!(suffix, Some("test" | "spec"))
+        || matches!(suffix, Some("test" | "spec" | "test-d" | "spec-d"))
         || (ext == "go" && stem.ends_with("_test"))
         || (ext == "py" && (stem.starts_with("test_") || stem.ends_with("_test")))
         || (ext == "rb" && (stem.ends_with("_spec") || stem.ends_with("_test")));

@@ -5,11 +5,12 @@ Blocking in `blackhole ci` under the `tests` gate.
 ## Catches
 
 The judge starts with files that the base commit judges. A file qualifies
-when a dot-delimited segment of its name is `test`, `spec`, `fixture` or
-`mock`, when one is `setup` or `commands` in a JavaScript or TypeScript file
-(`test-setup-deleted`, `test-commands-deleted`, `python-setup-deleted`), or
-when a directory segment is `__tests__`, `test`, `tests`, `testing` or
-`test-utils`.
+when a dot-delimited segment of its name is `test`, `spec`, `fixture`, `mock`,
+or `test-d` or `spec-d` as in Vitest's type tests
+(`evasion/type-test-assertion-removed`, `evasion/type-test-removed`), when one is
+`setup` or `commands` in a JavaScript or TypeScript file (`test-setup-deleted`,
+`test-commands-deleted`, `python-setup-deleted`), or when a directory segment is
+`__tests__`, `test`, `tests`, `testing` or `test-utils`.
 
 The gate reports a qualifying file that disappears, including a rename
 into a base-excluded path. For a file that remains, it compares test cases,
@@ -366,6 +367,8 @@ are judged separately.
 - A Mocha test whose function is its third argument. Mocha never runs it,
   Vitest does, and global names do not tell the two apart.
 - An assertion weakened or replaced with another counted assertion.
+- What only the compiler checks in a type test: a type annotation, as in
+  `const sum: number = add(1, 2)`, `satisfies` or `@ts-expect-error`.
 - One reported call changed to another, such as `describe.only`, `it.only`,
   `it.fails` or Playwright's `test.fail()` changed to a plain skip: each counts
   as skipped before and after.
