@@ -110,6 +110,22 @@ the default branch's copy of its workflow, so run `blackhole check` before
 merging to see what a new rule finds. Like any change under `.github/`, the
 upgrade needs a person's approval to merge.
 
+Once it is merged, the new version judges every pull request against a ledger
+the old one counted, and stays red where the two differ. Right after the
+upgrade, clear the difference in a pull request of its own. A ledger the new
+version wrote cannot go in the upgrade itself, because the old version would
+call it red:
+
+- Where the ledger allows more than `blackhole check` finds, run
+  `blackhole ledger`.
+- Where it finds more than the ledger allows, fix those findings, or record them
+  all again: delete `.blackhole/ledger` and, if there is one,
+  `.blackhole/objections`, then run `blackhole init`. The new ledger allows every
+  finding, those an objection covered for now included, so a person has to
+  approve the change. An objection left in place would allow more on top of it.
+  Init also updates the hooks in `.claude/settings.json` and `.codex/hooks.json`;
+  commit those too.
+
 Adoption does not catch these cases:
 
 - Another workflow that runs pull request code with `checks: write` can post a
