@@ -70,3 +70,14 @@ afterEach(() => {
 });
 
 afterEach(() => mock.restoreAll());
+
+test("converts with a mock it lets go", ({ mock: kit }) => {
+  kit.method(rates, "rate", () => 2);
+  lower(kit);
+  assert.equal(convert(1), 2);
+  kit = undefined;
+});
+
+function lower(kit) {
+  kit.method(rates, "fee", () => 0);
+}
