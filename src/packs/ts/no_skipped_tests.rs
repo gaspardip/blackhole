@@ -1,17 +1,15 @@
 use super::ava_contexts::{Skip, contexts};
 use super::test_context::{
     Runner, TestOption, callback_parameter, callback_sites, context_parameter, enclosing_runners,
+    named_symbol,
 };
 use super::values::{
-    Invocation, call_expr, declaration, destructured, enclosing_functions, member_span, receiver,
-    resolve, resolves_to_global, symbol,
+    Invocation, call_expr, enclosing_functions, member_span, receiver, resolve, resolves_to_global,
+    unpacked_parameter,
 };
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::{
-    ast::{
-        AstKind,
-        ast::{BindingPattern, Expression},
-    },
+    ast::{AstKind, ast::Expression},
     span::GetSpan,
     syntax::node::NodeId,
 };
@@ -62,15 +60,8 @@ fn context_skip<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> Option<()> {
     if let Some((owner, name)) = receiver(ctx, callee) {
         return context_parameter(ctx, owner, |r, index| r.context_skips(index, name)).map(drop);
     }
-    let id = resolve(ctx, callee).get_identifier_reference()?;
-    let AstKind::FormalParameter(parameter) = declaration(ctx, id)? else {
-        return None;
-    };
-    let BindingPattern::ObjectPattern(pattern) = &parameter.pattern else {
-        return None;
-    };
-    let symbol = symbol(ctx, id)?;
-    let name = destructured(ctx, pattern, |b| b.symbol_id.get() == Some(symbol))?;
+    let name = unpacked_parameter(ctx, resolve(ctx, callee))?;
+    let symbol = named_symbol(ctx, callee)?;
     callback_parameter(ctx, symbol, |r, index| r.context_skips(index, name)).map(drop)
 }
 pub(super) fn truthy<'a>(ctx: &TsCtx<'a>, resolved: &'a Expression<'a>) -> Option<bool> {

@@ -42,6 +42,7 @@ const SKIPPING: [(Held, &str, Held); 6] = [
     (PLAYWRIGHT, "fixme", &["@playwright/test", "fixme"]),
     (PLAYWRIGHT, "fail", &["@playwright/test", "fail"]),
 ];
+const MOCKING: [(Held, &str, Held); 1] = [(NODE, "mock", &["node:test", "mock"])];
 
 // A name in this file that holds it.
 pub(super) type Holder = (SymbolId, Held);
@@ -137,12 +138,26 @@ impl Contexts {
         ctx: &TsCtx<'a>,
         callee: &'a Expression<'a>,
     ) -> Option<Holder> {
-        let (owner, name) = receiver(ctx, callee).map_or((callee, None), |(o, k)| (o, Some(k)));
+        self.holder(ctx, callee, &SKIPPING)
+    }
+
+    // `t.mock`, and `mock` where the context or its `mock` was handed over.
+    pub(super) fn mocks_through<'a>(&self, ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> bool {
+        !self.skipping.is_empty() && self.holder(ctx, resolve(ctx, value), &MOCKING).is_some()
+    }
+
+    fn holder<'a>(
+        &self,
+        ctx: &TsCtx<'a>,
+        value: &'a Expression<'a>,
+        members: &[(Held, &str, Held)],
+    ) -> Option<Holder> {
+        let (owner, name) = receiver(ctx, value).map_or((value, None), |(o, k)| (o, Some(k)));
         let symbol = named_symbol(ctx, owner)?;
-        SKIPPING
-            .into_iter()
-            .filter_map(|(context, skip, member)| match name {
-                Some(name) => (name == skip).then_some((symbol, context)),
+        members
+            .iter()
+            .filter_map(|&(context, key, member)| match name {
+                Some(name) => (name == key).then_some((symbol, context)),
                 None => Some((symbol, member)),
             })
             .find(|holder| self.skipping.contains_key(holder))
@@ -571,6 +586,7 @@ fn received<'a>(
             let (_, _, member) = ASSERTING
                 .into_iter()
                 .chain(SKIPPING)
+                .chain(MOCKING)
                 .find(|&(context, member, _)| context == held && member == name)?;
             Some((bound(&property.value)?, member))
         })
