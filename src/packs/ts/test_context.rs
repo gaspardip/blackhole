@@ -316,8 +316,10 @@ impl<'a> Runner<'a> {
             }
             _ => (),
         }
-        // Without Playwright, `test.expect?.(value)` does nothing.
-        if name == "expect" && self.test() && self.is_playwright() {
+        // Only Playwright's `test`, also an extended one, has an `expect`: `test.step.expect?.()` does nothing.
+        let itself = |last: &str| is_test(last) || last == "extend";
+        if name == "expect" && self.test() && self.is_playwright() && self.last.is_some_and(itself)
+        {
             self.length = 0;
         }
         let root = std::mem::take(&mut self.module_root);
