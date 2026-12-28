@@ -299,8 +299,8 @@ impl<'a> Runner<'a> {
         match (self.module_root, name) {
             (ModuleRoot::AvaTest, "default")
             | (ModuleRoot::Tspl, "default" | "tspl")
-            // `sinon.createSandbox().assert`
-            | (ModuleRoot::Sinon, "default" | "createSandbox" | "sandbox" | "create")
+            // `sinon.createSandbox.call(sinon).assert`
+            | (ModuleRoot::Sinon, "createSandbox" | "sandbox" | "create")
             | (ModuleRoot::Unknown, _) => return,
             (ModuleRoot::Sinon, "assert") => (),
             // `p.end()`, `p.completed.then(f)` and `p.then(f)` wait for the plan.

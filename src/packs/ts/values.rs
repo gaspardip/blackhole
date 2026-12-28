@@ -46,6 +46,7 @@ pub(crate) struct Resolution<'a> {
     pub(super) conditional: OnceCell<Vec<u32>>,
     pub(super) supertest_made: RefCell<HashMap<oxc::span::Span, bool>>,
     pub(super) loads_chai: OnceCell<bool>,
+    pub(super) loads_sinon: OnceCell<bool>,
     unreadable: OnceCell<HashSet<SymbolId>>,
     assignments: OnceCell<HashMap<SymbolId, Vec<Write<'a>>>>,
     pub(super) conservative: bool,
@@ -874,11 +875,24 @@ pub(super) fn origin_path<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> Opti
     traced(ctx, expr, true)
 }
 
-// `mergeTests(cart, admin)` is a `test` with the fixtures of both.
+// `mergeTests(cart, admin)` is a `test` with the fixtures of both, and a sandbox is a whole `sinon`.
 pub(super) fn merged<'a>(ctx: &TsCtx<'a>, call: &'a CallExpression<'a>) -> Option<Path<'a>> {
-    call.arguments.first()?;
-    let (_, path) = traced(ctx, &call.callee, false)?;
+    // A long chain holds many calls without arguments, and only these two names make a sandbox.
+    if call.arguments.is_empty()
+        && call
+            .callee
+            .get_member_expr()
+            .and_then(MemberExpression::static_property_name)
+            .is_some_and(|key| !matches!(key.as_str(), Some("createSandbox" | "create")))
+    {
+        return None;
+    }
+    let (origin, path) = traced(ctx, &call.callee, false)?;
     let name = match path.as_slice() {
+        ["sinon", "createSandbox"] | ["sinon", "sandbox", "create"] => {
+            return Some((origin, vec!["sinon"]));
+        }
+        _ if call.arguments.is_empty() => return None,
         ["@playwright/test", "mergeTests"] => "test",
         ["@playwright/test", "mergeExpects"] => "expect",
         _ => return None,
@@ -981,6 +995,7 @@ pub(super) fn known_names(origin: Origin, mut parts: Vec<&str>) -> Path<'_> {
             "@jest/globals"
             | "bun:test"
             | "mocha"
+            | "sinon"
             | "node:timers"
             | "timers"
             | "node:timers/promises"

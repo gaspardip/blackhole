@@ -150,7 +150,10 @@ fn among(words: &str, name: &str) -> bool {
     words.split(' ').any(|known| known == name)
 }
 // The `a` of `a.should.not`. A runner without chai has no `should`, and throws on the read after it.
-fn should_subject<'a>(ctx: &TsCtx<'a>, chain: &'a Expression<'a>) -> Option<&'a Expression<'a>> {
+pub(super) fn should_subject<'a>(
+    ctx: &TsCtx<'a>,
+    chain: &'a Expression<'a>,
+) -> Option<&'a Expression<'a>> {
     use super::values::{MemberKeys, resolve};
     let mut chain = resolve(ctx, chain);
     let mut seen = HashSet::new();

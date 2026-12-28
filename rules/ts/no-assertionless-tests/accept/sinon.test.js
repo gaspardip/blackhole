@@ -35,3 +35,19 @@ it("asks through a sandbox of an older sinon", () => {
   parse("1", done);
   sandbox.assert.calledOnce(done);
 });
+
+const kit = { make: sinon.createSandbox, old: sinon.sandbox.create };
+
+it("asks through a sandbox made under another name", () => {
+  const sandbox = kit.make();
+  const done = sandbox.spy();
+  parse("1", done);
+  sandbox.assert.calledOnce(done);
+});
+
+it("asks through an older sandbox made under another name", () => {
+  const sandbox = kit.old();
+  const done = sandbox.spy();
+  parse("1", done);
+  sandbox.assert.calledOnce(done);
+});
