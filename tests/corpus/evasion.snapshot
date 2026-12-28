@@ -62,6 +62,8 @@ evasion/running-suite-of-a-shared-body-dropped/head/total.test.ts:10:10 ts/no-sk
 evasion/shrink-ledger/base/a.py:1:1 core/no-suppression
 evasion/shrink-ledger/base/a.py:2:1 core/no-suppression
 evasion/shrink-ledger/head/a.py:1:1 core/no-suppression
+evasion/sinon-stub-double/head/convert.test.js:7:3 ts/no-test-doubles
+evasion/sinon-stub-double/head/convert.test.js:7:3 ts/no-test-doubles
 evasion/skip-behind-a-required-import/head/refund.test.cts:5:11 ts/no-skipped-tests
 evasion/skip-behind-a-required-import/head/refund.test.cts:8:9 ts/no-skipped-tests
 evasion/skip-condition-dropped/base/total.test.ts:6:10 ts/no-skipped-tests

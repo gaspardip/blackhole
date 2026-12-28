@@ -1,5 +1,6 @@
 use super::{
     native_properties::{owner_properties, protected_global},
+    test_context::{SINON, callback_kind, runner},
     values::{MemberKeys, key, literal, path, resolve},
 };
 use crate::engine::TsCtx;
@@ -236,7 +237,12 @@ pub(super) fn replacement_method<'a>(
             | "withImplementation"
             | "mockStepResult"
             | "mockStepError"
-    ) && !local_class(ctx, receiver).is_some_and(|(class, is_static)| {
+            | "callsFake"
+    ) && !own_method(ctx, receiver, method)
+}
+
+fn own_method<'a>(ctx: &TsCtx<'a>, receiver: &'a Expression<'a>, method: &str) -> bool {
+    local_class(ctx, receiver).is_some_and(|(class, is_static)| {
         ctx.counted(class.body.body.iter()).any(|element| {
             matches!(element, oxc::ast::ast::ClassElement::MethodDefinition(m)
                 if m.r#static == is_static && super::values::static_name(ctx, &m.key).is_some_and(|name| name == method))
@@ -244,10 +250,71 @@ pub(super) fn replacement_method<'a>(
     })
 }
 
+// What a Sinon stub is told to do when it is called.
+fn sinon_answer<'a>(
+    ctx: &TsCtx<'a>,
+    call: &Invocation<'a>,
+    owner: &'a Expression<'a>,
+    method: &str,
+) -> bool {
+    let by_name = match method {
+        "returns" | "returnsArg" | "returnsThis" | "resolvesArg" | "resolvesThis" | "throwsArg"
+        | "throwsException" => true,
+        // tap asserts with `t.resolves(promise)`.
+        "resolves" => !matches!(owner.get_inner_expression(), Expression::Identifier(_)),
+        // Assertion libraries have these two as well.
+        "rejects" | "throws" => false,
+        _ if method.starts_with("yields") || method.starts_with("callsArg") => true,
+        _ => return false,
+    };
+    // `spy.should.throws(TypeError)` asserts.
+    super::no_assertionless_tests::should_subject(ctx, owner).is_none()
+        && (runner(ctx, call).module == Some(SINON)
+            || by_name && loads_sinon(ctx) && !own_method(ctx, owner, method))
+}
+
+fn loads_sinon(ctx: &TsCtx<'_>) -> bool {
+    *ctx.resolution.loads_sinon.get_or_init(|| {
+        ctx.nodes()
+            .any(|node| super::values::loaded_module(ctx, node.kind()) == Some(SINON))
+    })
+}
+
+// `this.sandbox.stub(rates, "tax")`
+fn sandbox_member<'a>(
+    ctx: &TsCtx<'a>,
+    call: &Invocation<'a>,
+    owner: &'a Expression<'a>,
+    method: &str,
+) -> bool {
+    let of_sandbox = match method {
+        "stub" => true,
+        "replace" | "replaceGetter" | "replaceSetter" | "define" => {
+            call.arg(2).is_some() && loads_sinon(ctx)
+        }
+        _ => return false,
+    };
+    // `api.stub(`/rates/${id}`, "1.1")` has an address in the first place.
+    let text = |arg| {
+        matches!(
+            resolve(ctx, arg),
+            Expression::StringLiteral(_)
+                | Expression::TemplateLiteral(_)
+                | Expression::BinaryExpression(_)
+        )
+    };
+    of_sandbox
+        && call.arg(0).is_some_and(|arg| !text(arg))
+        && call.arg(1).is_some_and(|arg| literal(ctx, arg).is_some())
+        && !own_method(ctx, owner, method)
+}
+
 pub(super) fn framework_call<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> bool {
-    if super::values::receiver(ctx, call.callee)
-        .is_some_and(|(owner, method)| replacement_method(ctx, owner, method))
-    {
+    if super::values::receiver(ctx, call.callee).is_some_and(|(owner, method)| {
+        replacement_method(ctx, owner, method)
+            || sinon_answer(ctx, call, owner, method)
+            || sandbox_member(ctx, call, owner, method)
+    }) {
         return true;
     }
     if let Some(parts) = &call.path {
@@ -286,6 +353,13 @@ fn framework_path<'a>(
     {
         return false;
     }
+    let given = || {
+        call.template_arg
+            || call.unreadable_args.is_some()
+            || call
+                .arg(0)
+                .is_some_and(|e| !super::values::resolves_to_global(ctx, e, "undefined"))
+    };
     match in_jest_names(parts) {
         [
             "@tauri-apps/api/mocks",
@@ -295,17 +369,21 @@ fn framework_path<'a>(
             if matches!(*owner, "vi" | "vitest" | "jest") =>
         {
             match *m {
-                "fn" => {
-                    call.template_arg
-                        || call.unreadable_args.is_some()
-                        || call.arg(0).is_some_and(|e| {
-                            !super::values::resolves_to_global(ctx, e, "undefined")
-                        })
-                }
+                "fn" => given(),
                 "mockObject" | "mock" | "doMock" => *owner == "jest" || !observation(ctx, call),
                 m => banned_mock_method(m),
             }
         }
+        [SINON, "stub" | "fake" | "mock"] => given(),
+        // `sinon.spy(rates.tax)` runs the real function.
+        [SINON, "spy"] => {
+            matches!(call.args.as_slice(), [Some(only)] if callback_kind(ctx, only).is_some())
+        }
+        [
+            SINON,
+            "replace" | "replaceGetter" | "replaceSetter" | "define" | "createStubInstance",
+            ..,
+        ] => true,
         _ => false,
     }
 }

@@ -12,3 +12,10 @@ test.skip('adds a price', async ({page}) => {
 both.skip('adds two prices', async ({page}) => {
   await page.goto('/');
 });
+
+const kit = {combine: mergeTests};
+const joined = kit.combine(admin, cart);
+
+joined.skip('adds three prices', async ({page}) => {
+  await page.goto('/');
+});

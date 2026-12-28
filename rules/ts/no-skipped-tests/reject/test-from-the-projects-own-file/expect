@@ -7,6 +7,7 @@ e2e/kit.spec.ts:3:9
 e2e/kit.spec.ts:7:11
 e2e/merged.spec.ts:8:6
 e2e/merged.spec.ts:12:6
+e2e/merged.spec.ts:19:8
 unit/cart.test.ts:3:10
 unit/cart.test.ts:7:7
 unit/new.test.ts:3:7
