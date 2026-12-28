@@ -167,6 +167,22 @@ pub(super) fn destructured<'a>(
     key(ctx, &property.key)
 }
 
+// `mock` for the `tracker` of `({ mock: tracker }) => {}`.
+pub(super) fn unpacked_parameter<'a>(
+    ctx: &TsCtx<'a>,
+    value: &'a Expression<'a>,
+) -> Option<&'a str> {
+    let id = value.get_identifier_reference()?;
+    let AstKind::FormalParameter(parameter) = declaration(ctx, id)? else {
+        return None;
+    };
+    let BindingPattern::ObjectPattern(pattern) = &parameter.pattern else {
+        return None;
+    };
+    let symbol = symbol(ctx, id)?;
+    destructured(ctx, pattern, |b| b.symbol_id.get() == Some(symbol))
+}
+
 fn unreadable(ctx: &TsCtx<'_>, sym: SymbolId) -> bool {
     ctx.resolution.unreadable.get_or_init(|| {
         let mut symbols=HashSet::new();

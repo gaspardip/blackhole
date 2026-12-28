@@ -1,7 +1,8 @@
 use super::{MemberKeys, Origin, origin_path, resolve, unwrapped};
 use crate::engine::{Findings, TsCtx};
 use crate::packs::ts::{
-    double_mutations::{banned_mock_method, in_jest_names},
+    ava_contexts::contexts,
+    double_mutations::{banned_mock_method, in_jest_names, node_mock, replacement_method},
     no_fixed_sleep::{self, SleepApi, sleep_api},
     no_flake_masking,
     test_context::{CHAI, Runner, SINON, TSPL, test_file},
@@ -29,8 +30,11 @@ fn normalized_prefix<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
     let Some(member) = callee.get_member_expr() else {
         return 0;
     };
-    if origin_path(ctx, member.object()).is_none()
-        && !super::super::strict_msw::tracked(ctx, member.object())
+    let method = member.object();
+    if origin_path(ctx, method).is_none()
+        && !super::super::strict_msw::tracked(ctx, method)
+        && !super::receiver(ctx, method)
+            .is_some_and(|(owner, _)| contexts(ctx).mocks_through(ctx, owner))
     {
         return 0;
     }
@@ -42,6 +46,9 @@ fn normalized_prefix<'a>(ctx: &TsCtx<'a>, callee: &'a Expression<'a>) -> usize {
 }
 
 fn mock_value(origin: Origin, path: &[&str]) -> bool {
+    if node_mock(path) {
+        return true;
+    }
     let ((Origin::Global, names) | (_, ["vitest" | "@jest/globals" | "bun:test", names @ ..])) =
         (origin, in_jest_names(path))
     else {
@@ -91,9 +98,9 @@ fn owner<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> Option<&'static str>
     if super::super::strict_msw::tracked(ctx, value) {
         return Some("ts/strict-msw");
     }
-    if super::receiver(ctx, value).is_some_and(|(owner, key)| {
-        super::super::double_mutations::replacement_method(ctx, owner, key)
-    }) {
+    if super::receiver(ctx, value).is_some_and(|(owner, key)| replacement_method(ctx, owner, key))
+        || contexts(ctx).mocks_through(ctx, value)
+    {
         return Some("ts/no-test-doubles");
     }
     if let Expression::ThisExpression(t) = super::resolve(ctx, value)

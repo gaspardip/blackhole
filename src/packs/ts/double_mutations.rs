@@ -314,6 +314,7 @@ pub(super) fn framework_call<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> bool
         replacement_method(ctx, owner, method)
             || sinon_answer(ctx, call, owner, method)
             || sandbox_member(ctx, call, owner, method)
+            || node_double(ctx, call, owner, method)
     }) {
         return true;
     }
@@ -330,6 +331,42 @@ pub(super) fn framework_call<'a>(ctx: &TsCtx<'a>, call: &Invocation<'a>) -> bool
             framework_path(ctx, call, Some(origin), &parts)
         })
     })
+}
+
+// node:test's `mock` watches a function unless it is given something to put in its place. In a helper
+// that takes a test's context, only the name `mock` shows what it is.
+fn node_double<'a>(
+    ctx: &TsCtx<'a>,
+    call: &Invocation<'a>,
+    owner: &'a Expression<'a>,
+    method: &str,
+) -> bool {
+    let watched = match method {
+        "module" | "fn" => 0,
+        "method" | "getter" | "setter" | "property" => 2,
+        _ => return false,
+    };
+    let replaces = |given: Option<&'a Expression<'a>>| {
+        method == "property"
+            || given.is_none_or(|value| {
+                !super::values::resolves_to_global(ctx, value, "undefined")
+                    && super::values::properties(ctx, value).is_none()
+            })
+    };
+    let mut given = ctx.counted(call.args.iter().skip(watched)).copied();
+    (call.unreadable_args.is_some() || given.any(replaces))
+        && super::values::any_value(ctx, owner, |owner| {
+            super::values::receiver(ctx, owner)
+                .map(|(_, name)| name)
+                .or_else(|| super::values::unpacked_parameter(ctx, owner))
+                .is_some_and(|name| name == "mock")
+                || super::values::origin_path(ctx, owner).is_some_and(|(_, path)| node_mock(&path))
+        })
+}
+
+// `test.mock` and `mock` are the same object.
+pub(super) fn node_mock(path: &[&str]) -> bool {
+    matches!(path, ["node:test", .., "mock"])
 }
 
 /// Bun's own `mock` does what its `jest` does.
