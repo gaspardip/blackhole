@@ -8,3 +8,9 @@ test('compares a constant', () => {
 test('adds the prices', () => {
   test.expect(total([1, 2]));
 });
+
+test('adds two prices', () => {
+  test.step.expect?.(total([1, 2])).toBe(4);
+  test.describe.expect?.(total([1, 2])).toBe(4);
+  test.info.expect?.(total([1, 2])).toBe(4);
+});

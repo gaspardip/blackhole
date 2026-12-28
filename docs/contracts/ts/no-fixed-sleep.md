@@ -131,8 +131,8 @@ Waits that are fine:
   `restore-destructured-save`, `restore-through-global-alias`,
   `restore-mixing-alias-and-name`,
   `restore-beside-other-global-writes`,
-  `restore-through-alias-beside-private-field`). Only for a global timer:
-  putting back one of `node:timers/promises` is reported.
+  `restore-through-alias-beside-private-field`). Not for
+  `node:timers/promises`: putting back one of its timers is reported.
 - A value defined through itself, which fails before any timer runs
   (`cyclic-define-target`, `restore-self-referential-alias`).
 - Replacing a global timer by plain assignment (`writes-global-timers`),

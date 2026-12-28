@@ -213,8 +213,9 @@ the rule does not follow from the test. For example:
 - Sinon's `mock.verify()` and `sandbox.verifyAndRestore()`, and `assert` of a
   sandbox kept on `this`, `this.sandbox.assert.called(spy)`, in a variable that is
   set more than once, as with `sandbox = null` in `afterEach`, or handed to or
-  returned by a function of the file, of a global `sinon`, and of another `assert`
-  that `sinon.assert.expose(chai.assert, {prefix: ''})` fills.
+  returned by a function of the file, and of a global `sinon`. After
+  `sinon.assert.expose(chai.assert, {prefix: ''})` its assertions count, but one
+  that names a spy twice is reported: `chai.assert.callOrder(a, a, b)`.
 - supertest's `.expect(200)` on a request the linked list does not trace to
   `supertest`, such as `api.get('/').expect(200)` with `api` from another file
   or `this.agent.get('/').expect(200)`. The others count

@@ -130,7 +130,8 @@ tagged template.
    (`evasion/check-in-a-chain-removed`). A global counts as a runner here only
    when it names a test or a suite, or starts with `expect` or `assert`. So a check
    of Cypress's `cy` counts (`evasion/check-of-a-global-removed`), and so does a
-   call of `const assertDone = jest.fn()`, as of any function with such a name.
+   call of `const assertDone = jest.fn()` with the global `jest`, but not with an
+   imported one.
    Playwright's `test.expect(...)` is read as `expect(...)`.
    The assertions a runner hands to the test itself count too:
    - Vitest's `expect` and the `assert` of `node:test`, read as the imported
