@@ -70,3 +70,11 @@ it("converts with the sandbox of the hook", () => {
   this.sandbox.define(rates, "rate", () => 2);
   assert.equal(convert(1), 2);
 });
+
+it("converts with a stub kept as should", () => {
+  const checks = {};
+  checks.should = sinon.stub();
+  checks.should.returns(2);
+  checks.should.yields(null, 2);
+  assert.equal(convert(1, checks), 2);
+});

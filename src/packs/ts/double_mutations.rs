@@ -268,7 +268,7 @@ fn sinon_answer<'a>(
         _ => return false,
     };
     // `spy.should.throws(TypeError)` asserts.
-    super::no_assertionless_tests::should_subject(ctx, owner).is_none()
+    (method != "throws" || super::no_assertionless_tests::should_subject(ctx, owner).is_none())
         && (runner(ctx, call).module == Some(SINON)
             || by_name && loads_sinon(ctx) && !own_method(ctx, owner, method))
 }
@@ -360,6 +360,7 @@ fn node_double<'a>(
                 .map(|(_, name)| name)
                 .or_else(|| super::values::unpacked_parameter(ctx, owner))
                 .is_some_and(|name| name == "mock")
+                || super::ava_contexts::contexts(ctx).mocks_through(ctx, owner)
                 || super::values::origin_path(ctx, owner).is_some_and(|(_, path)| node_mock(&path))
         })
 }

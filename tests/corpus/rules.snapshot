@@ -1913,6 +1913,9 @@ rules/ts/no-test-doubles/reject/node-mocks.test.mjs:44:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mocks.test.mjs:56:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mocks.test.mjs:63:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mocks.test.mjs:65:3 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/node-mocks.test.mjs:75:3 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/node-mocks.test.mjs:76:9 ts/no-test-doubles cannot read how `kit` is used here; call it by name
+rules/ts/no-test-doubles/reject/node-mocks.test.mjs:82:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mocks.test.mjs:8:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mocks.test.mjs:9:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/overwritten-protected-key.test.ts:1:44 ts/no-test-doubles
@@ -2320,6 +2323,8 @@ rules/ts/no-test-doubles/reject/sinon-replacements.test.js:67:3 ts/no-test-doubl
 rules/ts/no-test-doubles/reject/sinon-replacements.test.js:68:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/sinon-replacements.test.js:69:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/sinon-replacements.test.js:70:3 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/sinon-replacements.test.js:77:3 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/sinon-replacements.test.js:78:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/sinon-sandbox-from-another-file/tree/convert.test.js:6:16 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/sinon-with-casts.test.ts:10:3 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/sinon-with-casts.test.ts:11:3 ts/no-test-doubles

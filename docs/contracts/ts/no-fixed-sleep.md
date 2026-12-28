@@ -132,7 +132,7 @@ Waits that are fine:
   `restore-mixing-alias-and-name`,
   `restore-beside-other-global-writes`,
   `restore-through-alias-beside-private-field`). Not for
-  `node:timers/promises`: putting back one of its timers is reported.
+  `node:timers/promises`: putting back its `setTimeout` is reported.
 - A value defined through itself, which fails before any timer runs
   (`cyclic-define-target`, `restore-self-referential-alias`).
 - Replacing a global timer by plain assignment (`writes-global-timers`),
