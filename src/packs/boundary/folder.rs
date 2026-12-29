@@ -4,12 +4,12 @@ use super::{
     resolver::{Charge, Conditions, repository_name},
     specifier,
 };
-use crate::engine::{Family, Findings, Gate, ModuleSource, Rule, Run, TsCtx};
+use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use globset::Candidate;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
 pub const FOLDER: Rule = Rule {
@@ -24,17 +24,19 @@ pub const FOLDER: Rule = Rule {
 type Targets = Mutex<BTreeMap<Conditions, BTreeMap<String, Target>>>;
 
 pub(crate) struct ExportSource {
-    module: Arc<ModuleSource>,
+    has_module_syntax: bool,
+    javascript: bool,
     imports: Vec<Import>,
     targets: Targets,
 }
 
 impl ExportSource {
-    pub(crate) fn new(ts: &TsCtx<'_>, module: Arc<ModuleSource>) -> Self {
+    pub(crate) fn new(ts: &TsCtx<'_>) -> Self {
         let mut imports = collect_imports(ts);
         imports.retain(Import::is_reexport);
         Self {
-            module,
+            has_module_syntax: ts.has_module_syntax,
+            javascript: ts.program.source_type.is_javascript(),
             imports,
             targets: Mutex::default(),
         }
@@ -76,7 +78,7 @@ impl Importer<'_, '_, '_> {
                 || (target != name && matches(target))
                 || (specifier::relative(&name)
                     && written != target
-                    && tree.contains(&written)
+                    && tree.files.contains(&Path::new("/").join(written.as_ref()))
                     && matches(&written))
             {
                 return Ok(Some(target.to_owned()));
@@ -135,18 +137,16 @@ fn crossing(
         let Some(dependency) = repo.dependency(&path)? else {
             continue;
         };
-        let source = dependency
-            .exports(repo, ts)
-            .map_err(|note| note.to_string())?;
+        let source = dependency.exports(repo, ts)?;
         if source.imports.is_empty() {
             continue;
         }
-        let root = Path::new("/").join(source.module.path.as_ref());
+        let root = Path::new("/").join(&path);
         let site = Importer::new(
             &repo.boundary.resolution,
             &root,
-            source.module.has_module_syntax,
-            source.module.javascript,
+            source.has_module_syntax,
+            source.javascript,
         );
         site.path()?;
         let prior = pending.len();

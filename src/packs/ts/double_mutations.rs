@@ -12,8 +12,6 @@ use oxc::ast::{
     },
 };
 
-use std::ops::ControlFlow;
-
 fn native<'a>(ctx: &TsCtx<'a>, expr: &'a Expression<'a>) -> Option<fn(&str) -> bool> {
     owner_properties(&path(ctx, expr)?)
 }
@@ -25,15 +23,7 @@ fn protected_identifier(ctx: &TsCtx<'_>, id: &IdentifierReference<'_>) -> bool {
     ctx.semantic.is_reference_to_global_variable(id) && protected_global(id.name.as_str())
 }
 
-pub(super) enum Leaf<'a> {
-    Identifier(&'a IdentifierReference<'a>),
-    Target(&'a AssignmentTarget<'a>),
-}
-
-pub(super) fn for_each_assignment_leaf<'a>(
-    root: &'a AssignmentTarget<'a>,
-    mut visit: impl FnMut(Leaf<'a>) -> ControlFlow<()>,
-) -> ControlFlow<()> {
+fn assignment_writes<'a>(ctx: &TsCtx<'a>, root: &'a AssignmentTarget<'a>) -> bool {
     let target = |candidate: &'a AssignmentTargetMaybeDefault<'a>| match candidate {
         AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) => {
             Some(&default.binding)
@@ -44,7 +34,9 @@ pub(super) fn for_each_assignment_leaf<'a>(
     while let Some(next) = pending.pop() {
         match next {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                visit(Leaf::Identifier(id))?;
+                if protected_identifier(ctx, id) {
+                    return true;
+                }
             }
             AssignmentTarget::ArrayAssignmentTarget(array) => {
                 pending.extend(array.elements.iter().flatten().filter_map(target));
@@ -58,60 +50,34 @@ pub(super) fn for_each_assignment_leaf<'a>(
                             pending.extend(target(&p.binding));
                         }
                         AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
-                            visit(Leaf::Identifier(&p.binding))?;
+                            if protected_identifier(ctx, &p.binding) {
+                                return true;
+                            }
                         }
                     }
                 }
             }
-            target => visit(Leaf::Target(target))?,
+            target => {
+                if target
+                    .as_member_expression()
+                    .is_some_and(|m| protected_member(ctx, m))
+                {
+                    return true;
+                }
+            }
         }
     }
-    ControlFlow::Continue(())
-}
-
-pub(super) enum WriteTarget<'a> {
-    Assignment(&'a AssignmentTarget<'a>),
-    #[cfg(feature = "development-rules")]
-    Update(&'a oxc::ast::ast::SimpleAssignmentTarget<'a>),
-    Delete(&'a Expression<'a>),
-}
-
-pub(super) fn write_target(kind: AstKind<'_>) -> Option<WriteTarget<'_>> {
-    match kind {
-        AstKind::AssignmentExpression(assignment) => {
-            Some(WriteTarget::Assignment(&assignment.left))
-        }
-        #[cfg(feature = "development-rules")]
-        AstKind::UpdateExpression(update) => Some(WriteTarget::Update(&update.argument)),
-        AstKind::UnaryExpression(unary) if unary.operator.is_delete() => {
-            Some(WriteTarget::Delete(&unary.argument))
-        }
-        _ => None,
-    }
+    false
 }
 
 pub(super) fn writes<'a>(ctx: &TsCtx<'a>, node: AstKind<'a>) -> bool {
-    match write_target(node) {
-        Some(WriteTarget::Assignment(target)) => for_each_assignment_leaf(target, |leaf| {
-            let protected = match leaf {
-                Leaf::Identifier(id) => protected_identifier(ctx, id),
-                Leaf::Target(target) => target
-                    .as_member_expression()
-                    .is_some_and(|m| protected_member(ctx, m)),
-            };
-            if protected {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        })
-        .is_break(),
-        Some(WriteTarget::Delete(expression)) => expression
+    match node {
+        AstKind::AssignmentExpression(a) => assignment_writes(ctx, &a.left),
+        AstKind::UnaryExpression(u) if u.operator.is_delete() => u
+            .argument
             .get_member_expr()
             .is_some_and(|m| protected_member(ctx, m)),
-        #[cfg(feature = "development-rules")]
-        Some(WriteTarget::Update(_)) => false,
-        None => false,
+        _ => false,
     }
 }
 

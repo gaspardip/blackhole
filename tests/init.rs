@@ -2321,11 +2321,9 @@ fn older_judge(root: &Path) {
 fn release_one_adopts_and_upgrades_without_design_rule_allowances() {
     let dir = repo();
     let root = dir.path();
-    for scenario in ["import-cycle", "foreign-field-destructuring"] {
-        for file in fs::read_dir(Path::new("evasion").join(scenario).join("head")).unwrap() {
-            let file = file.unwrap();
-            fs::copy(file.path(), root.join(file.file_name())).unwrap();
-        }
+    for file in fs::read_dir("evasion/import-cycle/head").unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), root.join(file.file_name())).unwrap();
     }
     init(root, true);
     let ledger = root.join(".blackhole/ledger");

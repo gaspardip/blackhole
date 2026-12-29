@@ -1,8 +1,6 @@
 mod declarations;
 
 use super::RepositoryPaths;
-#[cfg(feature = "development-rules")]
-use super::relative_types::TypeFiles;
 use oxc_resolver::{
     FileMetadata, FileSystem, PackageJson, PackageType, ResolveError, ResolveOptions,
     ResolverGeneric, TsConfig, TsconfigDiscovery,
@@ -151,8 +149,6 @@ pub(super) struct Tree<'a, 'source> {
     pub(super) files: Arc<BTreeSet<PathBuf>>,
     pub(super) links: Arc<super::links::Links>,
     dirs: Arc<BTreeSet<PathBuf>>,
-    #[cfg(feature = "development-rules")]
-    type_files: Arc<OnceLock<TypeFiles>>,
     pub(super) reader: Option<&'a Reader<'source>>,
     manifest_bytes: Arc<Mutex<BTreeMap<PathBuf, Vec<u8>>>>,
     manifests: Arc<ManifestCache<Arc<Manifest>>>,
@@ -174,17 +170,6 @@ impl<'a, 'source> Tree<'a, 'source> {
             ..Self::default()
         }
     }
-    pub(super) fn contains(&self, name: &str) -> bool {
-        self.files.contains(&Path::new("/").join(name))
-    }
-
-    #[cfg(feature = "development-rules")]
-    pub(super) fn type_files(&self) -> &TypeFiles {
-        self.type_files.get_or_init(|| {
-            TypeFiles::new(self.files.iter().map(PathBuf::as_path), self.links.paths())
-        })
-    }
-
     fn nearest_manifest<T>(
         file: &Path,
         mut read: impl FnMut(&Path) -> Result<Option<T>, String>,
@@ -436,8 +421,8 @@ pub(crate) const TS_ALIASES: &[(&str, &[&str])] = &[
 ];
 
 // TypeScript tries a declaration before JavaScript for an extensionless specifier.
-pub(super) const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
-pub(super) const TYPE_ALIASES: &[(&str, &[&str])] = &[
+const TYPE_EXTENSIONS: &[&str] = &[".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"];
+const TYPE_ALIASES: &[(&str, &[&str])] = &[
     (".js", &[".ts", ".tsx", ".d.ts", ".js"]),
     (".jsx", &[".tsx", ".ts", ".d.ts", ".jsx"]),
     (".mjs", &[".mts", ".d.mts", ".mjs"]),
