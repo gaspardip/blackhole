@@ -122,6 +122,8 @@ rules/boundary/folder-imports/reject/require-bindings/tree/b.ts:6:9 boundary/fol
 rules/boundary/folder-imports/reject/type-across-folder/tree/ui/a.ts:1:24 boundary/folder-imports [advisory] db/index.ts
 rules/boundary/folder-imports/reject/type-conditions/tree/ui/app.cts:1:23 boundary/folder-imports [advisory] node_modules/pkg/db/denied.d.mts
 rules/boundary/folder-imports/reject/type-conditions/tree/ui/app.mts:1:28 boundary/folder-imports [advisory] node_modules/pkg/db/denied.d.cts
+rules/boundary/folder-imports/reject/unparseable-reexport/tree/shared/index.ts:1:15 core/unparseable Expected `,` or `}` but found `string`
+rules/boundary/folder-imports/reject/unparseable-reexport/tree/ui/app.ts:1:23 boundary/folder-imports [advisory] shared/index.ts: Expected `,` or `}` but found `string`
 rules/boundary/folder-imports/reject/url-specifiers/tree/ui/a.ts:13:8 boundary/folder-imports [advisory] specifier is empty
 rules/boundary/folder-imports/reject/url-specifiers/tree/ui/a.ts:1:8 boundary/folder-imports [advisory] db/x.mjs
 rules/boundary/folder-imports/reject/url-specifiers/tree/ui/a.ts:2:8 boundary/folder-imports [advisory] file URL has no repository-relative target
@@ -1792,6 +1794,7 @@ rules/ts/no-test-doubles/reject/module-mocking-invalid-04.ts:1:1 ts/no-test-doub
 rules/ts/no-test-doubles/reject/module-mocking-invalid-05.ts:1:30 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/module-mocking-invalid-06.ts:1:41 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/module-mocking-invalid-07.ts:1:39 ts/no-test-doubles
+rules/ts/no-test-doubles/reject/native-overwritten-in-a-destructuring-default.test.ts:1:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/nested-pattern-mock.test.ts:1:39 ts/no-test-doubles cannot read how `vi` is used here; call it by name
 rules/ts/no-test-doubles/reject/node-mock-from-another-file/tree/convert.test.mjs:7:1 ts/no-test-doubles
 rules/ts/no-test-doubles/reject/node-mock-from-another-file/tree/convert.test.mjs:8:1 ts/no-test-doubles

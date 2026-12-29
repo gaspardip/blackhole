@@ -1,4 +1,8 @@
 use super::{judge, lines_for};
+use blackhole_check::{
+    config::parse,
+    engine::{registry, run_with_work},
+};
 
 const FOLDERS: &str = "[[boundaries.folders]]\nfrom='ui/**'\ndeny=['db/**']";
 
@@ -1627,6 +1631,37 @@ fn type_packages_resolve_through_linked_module_and_scope_directories() {
             "ui/deep/app.mts:1:26 boundary/folder-imports [advisory] db/packages/first/index.d.ts",
             "ui/deep/app.mts:2:36 boundary/folder-imports [advisory] db/packages/second/index.d.ts",
         ]
+    );
+}
+
+#[test]
+fn bytes_of_an_unparseable_reexport_count_as_work() {
+    let rule = registry()
+        .iter()
+        .find(|rule| rule.id == "boundary/folder-imports")
+        .unwrap();
+    let config = parse(FOLDERS.as_bytes()).unwrap();
+    let measure = |length: usize| {
+        let broken = format!("/*{}*/ export {{ from '../db/model';", "x".repeat(length));
+        let (hits, work) = run_with_work(
+            std::slice::from_ref(rule),
+            &config,
+            [
+                (
+                    "ui/app.ts",
+                    b"export { model } from '../shared';".as_slice(),
+                ),
+                ("shared/index.ts", broken.as_bytes()),
+            ],
+        );
+        (hits.len(), work)
+    };
+    let (small_hits, small_work) = measure(1);
+    let (large_hits, large_work) = measure(65_536);
+    assert_eq!((small_hits, large_hits), (1, 1));
+    assert!(
+        large_work >= small_work + 65_535,
+        "{small_work} -> {large_work}"
     );
 }
 
