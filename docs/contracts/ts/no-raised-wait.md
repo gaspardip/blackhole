@@ -25,8 +25,9 @@ The rule reports a wait only when all of these hold:
 Two waits are the same when these texts are equal, without white space,
 comments and numbers: the call of the test up to its title, those of the calls
 around it, the statement of the wait, and the statements before and after it in
-the same block. The file can have a new name (`renamed-test-file`). Several
-equal waits of one test pair in order (`first-of-two-equal-waits`).
+the same block. The rest of the file can change (`new-fixture-beside-it`), and
+so can its name (`renamed-test-file`). Several equal waits of one test pair in
+order (`first-of-two-equal-waits`).
 
 ## Fix
 
@@ -40,7 +41,8 @@ If that code waits on a timer, move the runner's fake clock.
   condition replaced (`wait-replaced-by-a-condition`).
 - A wait after the last assertion (`last-wait`): it gives a late error more time
   to appear.
-- The interval of a loop that polls for a condition (`polling-interval`).
+- The interval of a `while` or `do` loop that polls for a condition
+  (`polling-interval`).
 - A limit: the runner's, a request's (`request-timeout`), or one on a promise
   (`promise-limit`).
 
@@ -55,6 +57,7 @@ An approval is the way out.
 - A wait before a check that something does not happen, when real time has to
   pass.
 - An interval that the test measures.
+- The interval of a `for` loop that polls for a condition.
 - A test that a function of another name now registers, with the same title and
   statements.
 
@@ -70,11 +73,13 @@ Everything else is silent, for example:
   (`pause(100)`, `utils.delay(100)`, `cy.wait(500)`),
   `timers.setTimeout(100)` of `node:timers/promises`, a chained wait
   (`return delay(100).then(check)`), a promise that a name holds
-  (`shared-by-tests`), and a timer whose callback checks
+  (`shared-by-tests`), a function that a name holds (`new Promise(tick)`), and a
+  timer whose callback checks
   (`setTimeout(() => { expect(…); done(); }, 100)`).
 - A number where there was none: `setTimeout(resolve)` before.
-- Another place: a step (`in-a-step`), a subtest of `node:test`, a hook, a
-  helper, a callback inside the test (`act(async () => { await delay(100); })`),
+- Another place: a step (`in-a-step`), a subtest of `node:test`, the body of a
+  suite (`in-a-suite`), a hook, a helper, a callback inside the test
+  (`act(async () => { await delay(100); })`),
   a callback passed by name or as an option, a test without a title
   (`untitled-test`), and a test whose runner the rule cannot follow.
 - A check that the rule cannot see: one in a function of the same file, or one
