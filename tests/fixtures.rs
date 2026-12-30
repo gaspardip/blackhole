@@ -225,9 +225,7 @@ fn fixtures() {
     let root = Path::new("rules");
     let mut expected: BTreeSet<_> = registry().iter().map(|r| root.join(r.id)).collect();
     if !cfg!(feature = "development-rules") {
-        expected.extend(
-            ["boundary/no-import-cycles", "ts/no-foreign-field-access"].map(|id| root.join(id)),
-        );
+        expected.insert(root.join("boundary/no-import-cycles"));
     }
     let families: BTreeSet<_> = expected
         .iter()

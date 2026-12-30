@@ -93,7 +93,7 @@ fn verify(tree: &str) -> Result<()> {
         .filter(|line| {
             !matches!(
                 line.split_whitespace().nth(1),
-                Some("boundary/no-import-cycles" | "ts/no-foreign-field-access")
+                Some("boundary/no-import-cycles")
             )
         })
         .collect();

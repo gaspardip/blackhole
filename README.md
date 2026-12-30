@@ -477,11 +477,10 @@ for the supported import forms and resolution limits.
 
 ### Rules under development
 
-Release one omits [import cycles](docs/contracts/boundary/no-import-cycles.md)
-and [foreign field access](docs/contracts/ts/no-foreign-field-access.md).
+Release one omits [import cycles](docs/contracts/boundary/no-import-cycles.md).
 Build with `cargo build --locked --features development-rules` to test
-these two blocking rules ahead of release two. Use a disposable checkout
-for adoption tests. Release one cannot read ledger rows for these rules.
+this blocking rule ahead of release two. Use a disposable checkout
+for adoption tests. Release one cannot read ledger rows for this rule.
 
 ## GitHub judge
 
