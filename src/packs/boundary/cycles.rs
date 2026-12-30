@@ -162,7 +162,7 @@ fn parse_file(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>) -> Vec<Edge> {
     let importer = Importer::new(
         &repo.boundary.resolution,
         &rooted,
-        ts.has_module_syntax,
+        ts.module_record.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
     let charge = ts.work_budget();

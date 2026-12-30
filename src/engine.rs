@@ -15,7 +15,10 @@ use oxc::{
     parser::{ParseOptions, Parser},
     semantic::{AstNode, Semantic, SemanticBuilder},
     span::SourceType,
-    syntax::{line_terminator::is_line_terminator, node::NodeId, symbol::SymbolFlags},
+    syntax::{
+        line_terminator::is_line_terminator, module_record::ModuleRecord, node::NodeId,
+        symbol::SymbolFlags,
+    },
 };
 use std::{
     cell::{Cell, OnceCell},
@@ -190,7 +193,7 @@ pub struct TsCtx<'a> {
     pub(crate) project: Option<Project<'a>>,
     pub path: &'a str,
     pub text: &'a str,
-    pub(crate) has_module_syntax: bool,
+    pub(crate) module_record: ModuleRecord<'a>,
     pub program: &'a Program<'a>,
     pub semantic: Semantic<'a>,
     pub comments: &'a [Comment],
@@ -361,6 +364,8 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_known_value_widening::RULE,
         crate::packs::ts::no_non_null_assertion::RULE,
         crate::packs::ts::no_object_parameters::RULE,
+        #[cfg(feature = "development-rules")]
+        crate::packs::ts::no_orphaned_export::RULE,
         crate::packs::ts::no_reduce_accumulator_copy::RULE,
         crate::packs::ts::no_reflect_apply::RULE,
         crate::packs::ts::no_reflect_get::RULE,
@@ -397,7 +402,7 @@ fn decode_units(units: impl Iterator<Item = Option<char>>, tail: &[u8]) -> (Stri
 }
 
 // A UTF-32LE mark starts with the UTF-16LE mark.
-fn decode(bytes: &[u8]) -> (String, Option<usize>) {
+pub(crate) fn decode(bytes: &[u8]) -> (String, Option<usize>) {
     let wide = |unit: fn([u8; 2]) -> u16| {
         let (pairs, tail) = bytes[2..].as_chunks();
         let chars = char::decode_utf16(pairs.iter().copied().map(unit)).map(Result::ok);
@@ -507,7 +512,7 @@ fn parse<'a>(
         arena,
         resolution: crate::packs::ts::values::Resolution::default(),
         project: None,
-        has_module_syntax: parsed.module_record.has_module_syntax,
+        module_record: parsed.module_record,
         path,
         text,
         program,
@@ -718,6 +723,19 @@ impl Source {
             });
         }
     }
+}
+
+/// Adds a finding of `rule` at `offset` of the parsed text of `bytes`.
+#[cfg(feature = "development-rules")]
+pub(crate) fn locate(
+    rule: &Rule,
+    path: &str,
+    bytes: &[u8],
+    offset: usize,
+    note: String,
+    findings: &mut Vec<Finding>,
+) {
+    Source::new(bytes).locate(path, vec![(offset, rule, Some(note), None)], findings);
 }
 
 pub(crate) fn test_counts<T: Default>(

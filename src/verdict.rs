@@ -56,7 +56,7 @@ pub struct Change {
     pub path: String,
 }
 impl Change {
-    fn old(&self) -> Option<&str> {
+    pub(crate) fn old(&self) -> Option<&str> {
         match &self.kind {
             Kind::Moved(old) => Some(old),
             _ => None,

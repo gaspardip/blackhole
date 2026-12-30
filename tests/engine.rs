@@ -8,12 +8,13 @@ use rule_runner::run_rule;
 
 #[test]
 fn release_two_rules_require_a_development_build() {
-    assert_eq!(
-        registry()
-            .iter()
-            .any(|rule| rule.id == "boundary/no-import-cycles"),
-        cfg!(feature = "development-rules")
-    );
+    for id in ["boundary/no-import-cycles", "ts/no-orphaned-export"] {
+        assert_eq!(
+            registry().iter().any(|rule| rule.id == id),
+            cfg!(feature = "development-rules"),
+            "{id}"
+        );
+    }
 }
 
 fn mark(ctx: &FileCtx<'_>, findings: &mut Findings) {
