@@ -21,6 +21,7 @@ PULL = re.compile(r"\(#(\d+)\)$")
 SOURCE = (".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".jsx")
 LOGGED_VERDICT = re.compile(r"^\S+ (blackhole ci: .*)$")
 LABELS = {"true-positive", "false-positive"}
+AGENT_SETTINGS = (".claude/settings.json", ".codex/hooks.json")
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,10 @@ def select(clone: Path, env: dict[str, str], project: Project) -> list[tuple[str
 
 
 def adopt(clone: Path, env: dict[str, str], binary: Path, version: str) -> str:
+    # Git never ignores a tracked file, so init accepts a project whose .gitignore hides the agent settings.
+    empty = git(clone, env, "hash-object", os.devnull).stdout.strip()
+    for path in AGENT_SETTINGS:
+        git(clone, env, "update-index", "--add", "--cacheinfo", f"100644,{empty},{path}")
     adopt_without_origin(clone, env, binary)
     git(clone, env, "add", "-A")
     git(clone, env, "commit", "-q", "-m", f"chore: adopt blackhole {version}")

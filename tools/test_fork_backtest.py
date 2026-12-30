@@ -25,6 +25,11 @@ if sys.argv[1:] == ['--version']:
     print('blackhole 0.0.0')
 elif sys.argv[1:] == ['init']:
     assert 'remote "origin"' not in Path('.git/config').read_text()
+    for settings in ['.claude/settings.json', '.codex/hooks.json']:
+        if subprocess.run(['git', 'check-ignore', '--', settings]).returncode != 1:
+            sys.exit(2)
+        Path(settings).parent.mkdir()
+        Path(settings).write_text('hooks\\n')
     workflow = Path('.github/workflows/blackhole.yml')
     workflow.parent.mkdir(parents=True, exist_ok=True)
     Path('.blackhole').mkdir(exist_ok=True)
@@ -379,6 +384,20 @@ class ForkBacktestTests(unittest.TestCase):
         result = self.open_prs()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.requests()[0], self.workflow_request())
+
+    def test_open_adopts_a_project_that_ignores_the_agent_settings(self) -> None:
+        self.commit(".gitignore", ".claude\n.codex/\n", "Ignore agent settings")
+        tip = self.commit("code.ts", "export const code = 5;\n", "Change code (#5)")
+        git(self.work, self.env, "push", self.upstream, "main")
+        self.manifest.write_text(json.dumps([{
+            "name": "example", "upstream": str(self.upstream), "fork": "owner/example", "tip": tip, "limit": 1,
+        }]))
+        result = self.open_prs()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for side in ("base", "head"):
+            for path in (".claude/settings.json", ".codex/hooks.json"):
+                self.assertEqual(git(self.fork, self.env, "show", f"backtest/01-{side}:{path}").stdout, "hooks\n")
+        self.assertEqual(git(self.fork, self.env, "show", "backtest/01-base:.gitignore").stdout, ".claude\n.codex/\n")
 
     def test_local_lets_the_ledger_follow_each_change_before_committing_it(self) -> None:
         green = {"local": "blackhole ci: green", "code": 0, "records": []}
