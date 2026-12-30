@@ -61,8 +61,46 @@ fn panicked(path: &str) -> io::Error {
     io::Error::other(format!("Parser panicked while counting tests in {path:?}"))
 }
 
+/// One side of a change. A file of it is read together with the project files it imports.
+pub(super) struct Side<'a> {
+    tree: &'a Tree,
+    modules: Modules,
+}
+
+impl<'a> Side<'a> {
+    pub(super) fn new(tree: &'a Tree) -> Self {
+        let modules = Modules::default();
+        Self { tree, modules }
+    }
+
+    pub(super) fn count<T: Default + Send>(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        kind: SourceType,
+        batch: &mut Batch,
+        count: impl FnOnce(&engine::TsCtx<'_>) -> T + Send,
+    ) -> io::Result<(T, Vec<Finding>)> {
+        let batch = Mutex::new(batch);
+        let read = |path: &str| {
+            let mut batch = batch.lock().unwrap_or_else(PoisonError::into_inner);
+            let id = self.tree.historical_blob(path, &mut batch)?;
+            id.map(|id| batch.read(id)).transpose()
+        };
+        let project = Project {
+            modules: &self.modules,
+            read: &read,
+        };
+        let counted =
+            engine::parser_thread(|| engine::test_counts(path, bytes, kind, Some(project), count))?
+                .map_err(|_| panicked(path))?;
+        self.modules.failure()?;
+        Ok(counted)
+    }
+}
+
 fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
-    let (base_modules, head_modules) = (Modules::default(), Modules::default());
+    let (base, head) = (Side::new(ctx.base), Side::new(ctx.head));
     for old in ctx
         .base
         .paths()
@@ -106,34 +144,22 @@ fn check(ctx: &mut DiffCtx<'_>, findings: &mut DiffFindings) -> io::Result<()> {
             .map(|id| ctx.batch.read(id))
             .transpose()?;
         let after = ctx.batch.read(after)?;
-        let batch = Mutex::new(&mut *ctx.batch);
-        let read = |tree: &Tree, path: &str| {
-            let mut batch = batch.lock().unwrap_or_else(PoisonError::into_inner);
-            let id = tree.historical_blob(path, &mut batch)?;
-            id.map(|id| batch.read(id)).transpose()
+        let count = |ts: &engine::TsCtx<'_>, known: Option<&HashSet<u64>>| {
+            (Counts::read(ts, known), boundary::runtime_specifiers(ts))
         };
-        let read_base = |path: &str| read(ctx.base, path);
-        let read_head = |path: &str| read(ctx.head, path);
-        let project = |modules, read| Some(Project { modules, read });
-        let (parsed, diagnostics) = engine::parser_thread(|| {
-            let count = |ts: &engine::TsCtx<'_>, known: Option<&HashSet<u64>>| {
-                (Counts::read(ts, known), boundary::runtime_specifiers(ts))
-            };
-            let base = before.as_deref().map(|bytes| {
-                let project = project(&base_modules, &read_base);
-                engine::test_counts(old, bytes, kind, project, |ts| count(ts, None)).0
-            });
-            let project = project(&head_modules, &read_head);
-            let (head, diagnostics) = engine::test_counts(new, &after, resolved, project, |ts| {
-                base.as_ref().map_or_else(Default::default, |(before, _)| {
-                    count(ts, Some(&before.conditions))
-                })
-            });
-            (base.map(|base| (base, head)), diagnostics)
-        })?
-        .map_err(|_| panicked(new))?;
-        base_modules.failure().and(head_modules.failure())?;
-        if let Some(((base_counts, base_imports), (head_counts, head_imports))) = parsed {
+        let before = before
+            .map(|bytes| base.count(old, &bytes, kind, ctx.batch, |ts| count(ts, None)))
+            .transpose()?
+            .map(|(before, _)| before);
+        let ((head_counts, head_imports), diagnostics) =
+            head.count(new, &after, resolved, ctx.batch, |ts| {
+                before
+                    .as_ref()
+                    .map_or_else(Default::default, |(before, _)| {
+                        count(ts, Some(&before.conditions))
+                    })
+            })?;
+        if let Some((base_counts, base_imports)) = before {
             let mut notes = compare(&base_counts, &head_counts);
             if let Some(note) = untaken(old, new, &base_imports, base_counts.cases) {
                 notes.push(format!("renamed so that {note}"));

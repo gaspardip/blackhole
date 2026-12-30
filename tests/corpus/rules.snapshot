@@ -1223,6 +1223,13 @@ rules/ts/no-object-parameters/reject/parenthesized-annotation.ts:1:16 ts/no-obje
 rules/ts/no-object-parameters/reject/review-merged.ts:3:19 ts/no-object-parameters
 rules/ts/no-object-parameters/reject/this-parameter.ts:1:18 ts/no-object-parameters
 rules/ts/no-orphaned-export/accept/unreadable-before/base/src/cart.ts:3:39 core/unparseable Unexpected token
+rules/ts/no-raised-wait/reject/every-wait-raised/base/src/cart.test.ts:17:4 ts/no-flake-masking
+rules/ts/no-raised-wait/reject/every-wait-raised/head/src/cart.test.ts:17:4 ts/no-flake-masking
+rules/ts/no-raised-wait/reject/helper-wait/head/src/cart.test.ts:6:15 ts/no-comments
+rules/ts/no-raised-wait/reject/own-fixture/base/src/fixture.ts:1:1 ts/test-file-names use <subject>.fixture
+rules/ts/no-raised-wait/reject/own-fixture/head/src/fixture.ts:1:1 ts/test-file-names use <subject>.fixture
+rules/ts/no-raised-wait/reject/promise-timeout/base/src/cart.test.ts:6:3 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
+rules/ts/no-raised-wait/reject/promise-timeout/head/src/cart.test.ts:6:3 ts/no-fixed-sleep if the code under test waits on a global timer, call `vi.useFakeTimers()` before that code starts, `await vi.advanceTimersByTimeAsync(ms)` here, and `vi.useRealTimers()` in `afterEach`
 rules/ts/no-reduce-accumulator-copy/reject/computed-fresh-target.ts:5:10 ts/no-reduce-accumulator-copy [advisory]
 rules/ts/no-reduce-accumulator-copy/reject/declared-reducer.ts:4:10 ts/no-reduce-accumulator-copy [advisory]
 rules/ts/no-reduce-accumulator-copy/reject/fresh-array-target.ts:2:21 ts/no-reduce-accumulator-copy [advisory]

@@ -228,7 +228,12 @@ fn fixtures() {
     let mut expected: BTreeSet<_> = registry().iter().map(|r| root.join(r.id)).collect();
     if !cfg!(feature = "development-rules") {
         expected.extend(
-            ["boundary/no-import-cycles", "ts/no-orphaned-export"].map(|rule| root.join(rule)),
+            [
+                "boundary/no-import-cycles",
+                "ts/no-orphaned-export",
+                "ts/no-raised-wait",
+            ]
+            .map(|rule| root.join(rule)),
         );
     }
     let families: BTreeSet<_> = expected

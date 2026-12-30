@@ -366,6 +366,8 @@ pub fn registry() -> &'static [Rule] {
         crate::packs::ts::no_object_parameters::RULE,
         #[cfg(feature = "development-rules")]
         crate::packs::ts::no_orphaned_export::RULE,
+        #[cfg(feature = "development-rules")]
+        crate::packs::ts::no_raised_wait::RULE,
         crate::packs::ts::no_reduce_accumulator_copy::RULE,
         crate::packs::ts::no_reflect_apply::RULE,
         crate::packs::ts::no_reflect_get::RULE,
