@@ -2,9 +2,9 @@ use super::{
     no_assertionless_tests::inventory,
     no_fixed_sleep::promise,
     no_test_removal::Side,
-    test_context::{callback_kind, callback_sites},
+    test_context::{callback_kind, runner},
     unreached::statements,
-    values::{call_expr, enclosing_call, enclosing_functions},
+    values::{Site, call_expr, enclosing_functions, outer, site},
 };
 use crate::engine::{self, DiffCtx, DiffFindings, Family, Gate, Rule, Run, TsCtx, source_type};
 use oxc::{
@@ -101,7 +101,7 @@ fn lengths(waits: &[Wait]) -> Vec<f64> {
 }
 
 /// The fixed waits that stand directly in a titled test and have an assertion after them.
-fn waits(ts: &TsCtx<'_>) -> Vec<(Place, Wait)> {
+fn waits<'a>(ts: &TsCtx<'a>) -> Vec<(Place, Wait)> {
     let awaited = ts
         .nodes_with_ids()
         .filter_map(|(id, node)| match node.kind() {
@@ -130,11 +130,11 @@ fn waits(ts: &TsCtx<'_>) -> Vec<(Place, Wait)> {
         text.retain(|c| !c.is_whitespace());
         text
     };
-    let titled = |function: NodeId| {
-        let call = enclosing_call(ts, function)?;
-        let title = call.arg(0)?;
+    let taking = |function: NodeId| site(ts, outer(ts, function)?);
+    let titled = |site: &Site<'a>| {
+        let title = site.call.arg(0)?;
         let title = callback_kind(ts, title).is_none().then_some(title)?;
-        let [callee, title] = [call.callee, title].map(|part| spelled(part.span()));
+        let [callee, title] = [site.callee, title].map(|part| spelled(part.span()));
         Some(callee + &title)
     };
     let assertions = inventory(ts).assertions().into_iter();
@@ -143,7 +143,8 @@ fn waits(ts: &TsCtx<'_>) -> Vec<(Place, Wait)> {
     let placed = |(id, length): (NodeId, &NumericLiteral<'_>)| {
         let mut around = enclosing_functions(ts, id);
         let test = around.next()?;
-        if !callback_sites(ts, test.id()).any(|site| site.runner.registers()) {
+        let case = taking(test.id())?;
+        if !runner(ts, &case.call).case(case.call.callee) {
             return None;
         }
         let mut inside = ts.ancestors(id).take_while(|node| node.id() != test.id());
@@ -156,8 +157,8 @@ fn waits(ts: &TsCtx<'_>) -> Vec<(Place, Wait)> {
         if !assertions.iter().any(later) {
             return None;
         }
-        let mut place = vec![titled(test.id())?];
-        place.extend(around.filter_map(|function| titled(function.id())));
+        let mut place = vec![titled(&case)?];
+        place.extend(around.filter_map(|function| titled(&taking(function.id())?)));
         place.extend([before, own, after].map(spelled));
         let wait = Wait {
             test: test.id(),
@@ -187,7 +188,9 @@ fn length<'a>(ts: &TsCtx<'a>, awaited: &'a Expression<'a>) -> Option<&'a Numeric
         length.as_expression().filter(|_| waits)?
     };
     match length.get_inner_expression() {
-        Expression::NumericLiteral(number) => Some(number),
+        Expression::NumericLiteral(number) if awaited.span().contains_inclusive(number.span) => {
+            Some(number)
+        }
         _ => None,
     }
 }
