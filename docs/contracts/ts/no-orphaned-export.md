@@ -103,8 +103,8 @@ file's name.
   such a component file drops.
 - A file named `index` (`in-an-index-file`), a declaration file
   (`in-a-declaration-file`), an excluded file (`in-an-excluded-file`), a file
-  whose name starts with `#`, `~` or `@`, and one with its extension in
-  capitals (`price.TS`).
+  whose name starts with `#`, `~` or `@` or ends with `!` (`price!.ts`), and one
+  with its extension in capitals (`price.TS`).
 - Default exports (`exported-as-the-default`).
 - A declaration that the change moves, a name that a barrel still hands on by
   name, and names taken by a `require` or `import()` pattern, by a member of a

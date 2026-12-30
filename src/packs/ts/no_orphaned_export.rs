@@ -251,10 +251,15 @@ fn stem(path: &str) -> &str {
     bare(path.rsplit('/').next().unwrap_or(path))
 }
 
-/// A run of text as a path: no query, closing punctuation or script extension.
-fn clean(run: &str) -> &str {
+/// A run of text without a query or closing punctuation.
+fn trimmed(run: &str) -> &str {
     let run = run.split_once('?').map_or(run, |(path, _)| path);
-    bare(run.trim_end_matches(['.', ':', '!', '\\']))
+    run.trim_end_matches(['.', ':', '!', '\\'])
+}
+
+/// A run of text as a path: trimmed, without a script extension.
+fn clean(run: &str) -> &str {
+    bare(trimmed(run))
 }
 
 fn names(run: &str, file: &str) -> bool {
@@ -293,7 +298,7 @@ fn published(file: &str, ctx: &mut DiffCtx<'_>) -> io::Result<bool> {
         };
         if folder.is_empty() || manifest.get("name").is_some() {
             let exports = manifest.get("exports").map(Value::to_string);
-            let path = |run: &str| run.contains('/') || bare(run) != run;
+            let path = |run: &str| run.contains('/') || clean(run) != trimmed(run);
             return Ok(exports.is_some_and(|exports| exports.contains('*'))
                 || runs(&text).any(|run| names(run, file) && path(run)));
         }

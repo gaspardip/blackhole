@@ -66,6 +66,17 @@ const SILENT: &[Case] = &[
         "src/price",
         &[("knip.json", r#"{ "entry": ["src/price.ts!"] }"#)],
     ),
+    (
+        "cli",
+        &[(
+            "package.json",
+            r#"{ "scripts": { "build": "esbuild \"cli.ts\" --bundle" } }"#,
+        )],
+    ),
+    (
+        "cli",
+        &[("package.json", r#"{ "knip": { "entry": ["cli.ts!"] } }"#)],
+    ),
     ("src/price", &[("rates.txt", "'#price'")]),
     ("src/price", &[("rates.txt", "`#price`")]),
     ("src/price", &[("rates.txt", "(@price)")]),
