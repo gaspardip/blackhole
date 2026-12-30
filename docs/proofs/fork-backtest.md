@@ -10,7 +10,7 @@ The published `@gaspardip/blackhole@0.0.0` judge ran on GitHub for 40 real merge
 2. applies the upstream change on top as `Replay change <k>`;
 3. pushes `backtest/<k>-base` and `backtest/<k>-head` to the fork and opens a pull request between them.
 
-Every commit uses one fixed identity and date. Fork text names no upstream issue, pull request or person. `pull_request_target` runs the workflow file on the repository's default branch, never the one on the pull request's base, so `open` first puts init's judge workflow on each fork's default branch.
+Since that run, the harness tracks `.claude/settings.json` and `.codex/hooks.json` before it runs init, so it can replay a project that ignores them; for a user, init still refuses such a project. Every commit uses one fixed identity and date. Fork text names no upstream issue, pull request or person. `pull_request_target` runs the workflow file on the repository's default branch, never the one on the pull request's base, so `open` first puts init's judge workflow on each fork's default branch.
 
 `collect` reads each pull request's `blackhole` check and the verdict line from its job log. It then fetches both commits from the fork and reruns the same binary locally with `ci --findings`. Any row whose local verdict differs from GitHub's makes it fail. It writes one group per (change, file, rule) with the finding lines and that file's diff.
 
