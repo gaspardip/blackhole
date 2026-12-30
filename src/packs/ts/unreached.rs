@@ -159,7 +159,7 @@ fn constant<'a>(ctx: &TsCtx<'a>, condition: &'a Expression<'a>) -> Option<bool> 
     truthy(ctx, held.map_or(condition, |held| unwrapped(ctx, held)))
 }
 
-fn statements(kind: AstKind<'_>) -> &[Statement<'_>] {
+pub(super) fn statements(kind: AstKind<'_>) -> &[Statement<'_>] {
     match kind {
         AstKind::Program(file) => &file.body,
         AstKind::FunctionBody(body) => &body.statements,

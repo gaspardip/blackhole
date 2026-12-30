@@ -39,6 +39,8 @@ mod packs {
         pub(crate) mod no_object_parameters;
         #[cfg(feature = "development-rules")]
         pub(crate) mod no_orphaned_export;
+        #[cfg(feature = "development-rules")]
+        pub(crate) mod no_raised_wait;
         pub(crate) mod no_reduce_accumulator_copy;
         pub(crate) mod no_reflect_apply;
         pub(crate) mod no_reflect_get;

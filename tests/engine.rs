@@ -8,7 +8,11 @@ use rule_runner::run_rule;
 
 #[test]
 fn release_two_rules_require_a_development_build() {
-    for id in ["boundary/no-import-cycles", "ts/no-orphaned-export"] {
+    for id in [
+        "boundary/no-import-cycles",
+        "ts/no-orphaned-export",
+        "ts/no-raised-wait",
+    ] {
         assert_eq!(
             registry().iter().any(|rule| rule.id == id),
             cfg!(feature = "development-rules"),

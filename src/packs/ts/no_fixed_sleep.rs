@@ -2,8 +2,8 @@ use super::test_context::{
     Runner, callback_sites, context_parameter, runner, single_effect, single_return, suite,
 };
 use super::values::{
-    Origin, any_assigned_path, call_expr, const_initializer, enclosing_functions, invoked, outer,
-    path, resolve, symbol,
+    Invocation, Origin, any_assigned_path, call_expr, const_initializer, enclosing_functions,
+    invoked, outer, path, resolve, symbol,
 };
 use crate::engine::{Family, Findings, Gate, Rule, Run, TsCtx};
 use oxc::ast::{
@@ -15,7 +15,10 @@ use oxc::{
     span::{GetSpan, Span},
     syntax::node::NodeId,
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    rc::Rc,
+};
 pub(crate) const RULE: Rule = Rule {
     id: "ts/no-fixed-sleep",
     family: Family::Tests,
@@ -62,60 +65,38 @@ pub(super) fn may_reach_global_sleep<'a>(
     })
 }
 
-fn promise<'a>(ctx: &TsCtx<'a>, n: &'a NewExpression<'a>) -> bool {
+/// The timer that settles the promise.
+pub(super) fn promise<'a>(ctx: &TsCtx<'a>, n: &'a NewExpression<'a>) -> Option<Rc<Invocation<'a>>> {
     if path(ctx, &n.callee).as_deref() != Some(&["Promise"]) {
-        return false;
+        return None;
     }
-    let Some(callback) = n
-        .arguments
-        .first()
-        .and_then(|a| a.as_expression())
-        .map(|e| resolve(ctx, e))
-    else {
-        return false;
-    };
+    let callback = resolve(ctx, n.arguments.first()?.as_expression()?);
     let params = match callback {
         Expression::ArrowFunctionExpression(f) => &f.params,
         Expression::FunctionExpression(f) => &f.params,
-        _ => return false,
+        _ => return None,
     };
-    let Some(resolver) = params
-        .items
-        .first()
-        .and_then(|p| p.pattern.get_binding_identifier())
-        .and_then(|id| id.symbol_id.get())
-    else {
-        return false;
-    };
-    let Some(effect) = single_effect(callback).and_then(|e| call_expr(resolve(ctx, e))) else {
-        return false;
-    };
-    let timer = invoked(ctx, effect);
+    let resolver = params.items.first()?.pattern.get_binding_identifier()?;
+    let resolver = resolver.symbol_id.get()?;
+    let effect = |callback| call_expr(resolve(ctx, single_effect(callback)?));
+    let timer = invoked(ctx, effect(callback)?);
     if !any_assigned_path(ctx, timer.callee, |origin, path| {
         sleep_api(origin, path) == Some(SleepApi::CallbackTimeout)
     }) {
-        return false;
+        return None;
     }
-    let Some(arg) = timer.arg(0).map(|e| resolve(ctx, e)) else {
-        return false;
-    };
-    let callee = match arg {
-        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
-            single_effect(arg)
-                .and_then(|e| call_expr(resolve(ctx, e)))
-                .map(|c| invoked(ctx, c).callee)
+    let settle = match resolve(ctx, timer.arg(0)?) {
+        arg @ (Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => {
+            invoked(ctx, effect(arg)?).callee
         }
-        e => Some(e),
+        arg => arg,
     };
-    callee
-        .and_then(Expression::get_identifier_reference)
-        .and_then(|id| symbol(ctx, id))
-        == Some(resolver)
+    (symbol(ctx, settle.get_identifier_reference()?)? == resolver).then_some(timer)
 }
 
 fn sleep<'a>(ctx: &TsCtx<'a>, value: &'a Expression<'a>) -> bool {
     if let Expression::NewExpression(n) = value {
-        promise(ctx, n)
+        promise(ctx, n).is_some()
     } else {
         call_expr(value).is_some_and(|call| {
             any_assigned_path(ctx, invoked(ctx, call).callee, |origin, path| {

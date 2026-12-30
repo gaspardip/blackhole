@@ -480,7 +480,8 @@ for the supported import forms and resolution limits.
 Release one omits these blocking rules:
 
 - [import cycles](docs/contracts/boundary/no-import-cycles.md);
-- [exports a change leaves without a user](docs/contracts/ts/no-orphaned-export.md),
+- [exports a change leaves without a user](docs/contracts/ts/no-orphaned-export.md)
+  and [waits a change raises in a test](docs/contracts/ts/no-raised-wait.md),
   which only `blackhole ci` runs.
 
 Build with `cargo build --locked --features development-rules` to test them
