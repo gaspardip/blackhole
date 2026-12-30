@@ -37,6 +37,8 @@ mod packs {
         pub(crate) mod no_known_value_widening;
         pub(crate) mod no_non_null_assertion;
         pub(crate) mod no_object_parameters;
+        #[cfg(feature = "development-rules")]
+        pub(crate) mod no_orphaned_export;
         pub(crate) mod no_reduce_accumulator_copy;
         pub(crate) mod no_reflect_apply;
         pub(crate) mod no_reflect_get;

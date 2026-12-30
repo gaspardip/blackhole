@@ -309,6 +309,14 @@ impl Tree {
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
+    /// The regular files with their blob ids; a link is none.
+    #[cfg(feature = "development-rules")]
+    pub(crate) fn files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().filter_map(|(path, entry)| match entry {
+            Entry::File(id) => Some((path.as_str(), id.as_str())),
+            _ => None,
+        })
+    }
     pub(crate) fn repository_paths(
         &self,
         batch: &mut Batch,

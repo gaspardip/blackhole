@@ -204,7 +204,7 @@ fn banned(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     let site = Importer::new(
         &repo.boundary.resolution,
         &rooted,
-        ts.has_module_syntax,
+        ts.module_record.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
     site.prepare_banned(imports);

@@ -477,10 +477,15 @@ for the supported import forms and resolution limits.
 
 ### Rules under development
 
-Release one omits [import cycles](docs/contracts/boundary/no-import-cycles.md).
-Build with `cargo build --locked --features development-rules` to test
-this blocking rule ahead of release two. Use a disposable checkout
-for adoption tests. Release one cannot read ledger rows for this rule.
+Release one omits these blocking rules:
+
+- [import cycles](docs/contracts/boundary/no-import-cycles.md);
+- [exports a change leaves without a user](docs/contracts/ts/no-orphaned-export.md),
+  which only `blackhole ci` runs.
+
+Build with `cargo build --locked --features development-rules` to test them
+ahead of release two. Use a disposable checkout for adoption tests. Release one
+cannot read ledger rows for import cycles.
 
 ## GitHub judge
 

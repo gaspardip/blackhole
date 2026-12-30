@@ -35,7 +35,7 @@ impl ExportSource {
         let mut imports = collect_imports(ts);
         imports.retain(Import::is_reexport);
         Self {
-            has_module_syntax: ts.has_module_syntax,
+            has_module_syntax: ts.module_record.has_module_syntax,
             javascript: ts.program.source_type.is_javascript(),
             imports,
             targets: Mutex::default(),
@@ -192,7 +192,7 @@ fn folders(ts: &TsCtx<'_>, repo: &RepoCtx<'_, '_>, findings: &mut Findings) {
     let importer = Importer::new(
         &repo.boundary.resolution,
         &root,
-        ts.has_module_syntax,
+        ts.module_record.has_module_syntax,
         ts.program.source_type.is_javascript(),
     );
     let charge = ts.work_budget();

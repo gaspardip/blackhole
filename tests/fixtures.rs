@@ -153,7 +153,9 @@ fn diff_case(path: &Path, side: &str, rule: &Rule) -> common::Result<()> {
     let stdout = String::from_utf8(out.stdout)?;
     let last = stdout.lines().last().unwrap_or_default();
     // A removed test waits for a person, and other findings in the case make the verdict red as well.
-    let judged = if expected.is_some() {
+    let judged = if expected.is_some() && rule.id != "ts/no-test-removal" {
+        last == "blackhole ci: red (findings)" && out.status.code() == Some(1)
+    } else if expected.is_some() {
         let waiting =
             last.ends_with("waiting (tests)") || last.starts_with("blackhole ci: waiting (tests):");
         let code = if last.starts_with("blackhole ci: red (") {
@@ -225,7 +227,9 @@ fn fixtures() {
     let root = Path::new("rules");
     let mut expected: BTreeSet<_> = registry().iter().map(|r| root.join(r.id)).collect();
     if !cfg!(feature = "development-rules") {
-        expected.insert(root.join("boundary/no-import-cycles"));
+        expected.extend(
+            ["boundary/no-import-cycles", "ts/no-orphaned-export"].map(|rule| root.join(rule)),
+        );
     }
     let families: BTreeSet<_> = expected
         .iter()
