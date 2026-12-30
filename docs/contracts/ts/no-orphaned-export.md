@@ -35,9 +35,9 @@ at the first one of an overloaded function (`overloaded`).
    `named-as-a-yaml-key`).
 
 A path points at a file when its last segment is the file's name, without a
-script extension, a query (`loaded-with-a-query`), a closing dot or colon
-(`named-at-the-end-of-a-sentence`) and a leading `#`, `~` or `@`. A relative
-path must also lead to the file from where it stands
+script extension, a query (`loaded-with-a-query`), a closing dot, colon
+(`named-at-the-end-of-a-sentence`), exclamation mark or backslash, and a leading
+`#`, `~` or `@`. A relative path must also lead to the file from where it stands
 (`test-helper-beside-a-namesake-barrel`); any other path needs a `/` or that
 leading character (`namespace-through-an-alias`). An `http` or `https` address
 points at nothing (`beside-a-url`), and what the file says of itself does not
@@ -52,8 +52,9 @@ the name (`no-longer-exported`).
 
 ## Allowed
 
-- An export its package publishes: the nearest `package.json` with a `name` has
-  a `*` in its `exports`, or holds a path that ends in the file's name.
+- An export its package publishes: the nearest `package.json` that parses and
+  has a `name`, else the root one, has a `*` in its `exports` or holds a path
+  that ends in the file's name.
 - A type that its own file mentions again (`type-in-a-signature`), since it can
   be part of another export's signature. Its place in an export list is no
   mention (`type-listed-and-nowhere-else`), and a type that shares its name with
@@ -75,8 +76,8 @@ other use is left. An approval is the way out.
 - A path relative to another folder than the one of the file it stands in, or
   one that goes through a symbolic link.
 - A path whose file name holds a space or one of `` "'`()<>,;|= ``
-  (`"./my price"`), or one with a backslash, a percent escape or a `#fragment`
-  (`price.ts#L3`).
+  (`"./my price"`), or one with backslashes between its folders, a percent
+  escape, a `#fragment`, a line number (`price.ts:12`) or an `&&` right after it.
 - A web address, such as a page that loads
   `http://localhost:5173/src/price.ts`.
 - A package entry that a bundler gives another name, or one written as a bare

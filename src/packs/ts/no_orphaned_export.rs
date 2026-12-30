@@ -254,7 +254,7 @@ fn stem(path: &str) -> &str {
 /// A run of text as a path: no query, closing punctuation or script extension.
 fn clean(run: &str) -> &str {
     let run = run.split_once('?').map_or(run, |(path, _)| path);
-    bare(run.trim_end_matches(['.', ':']))
+    bare(run.trim_end_matches(['.', ':', '!', '\\']))
 }
 
 fn names(run: &str, file: &str) -> bool {
