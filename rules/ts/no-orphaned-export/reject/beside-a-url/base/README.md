@@ -1,1 +1,1 @@
-Prices follow https://example.org/price
+Prices follow https://example.org/price and http://localhost/price

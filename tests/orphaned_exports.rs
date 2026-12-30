@@ -50,6 +50,21 @@ const SILENT: &[Case] = &[
     ),
     (
         "src/price",
+        &[
+            ("src/package.json", "{ {{name}} }"),
+            ("package.json", r#"{ "exports": { "./*": "./dist/*.js" } }"#),
+        ],
+    ),
+    ("src/price", &[("rates.txt", "'#price'")]),
+    ("src/price", &[("rates.txt", "`#price`")]),
+    ("src/price", &[("rates.txt", "(@price)")]),
+    ("src/price", &[("rates.txt", "<~price>")]),
+    ("src/price", &[("rates.txt", "rates=#price;")]),
+    ("src/price", &[("rates.txt", "a|#price,b")]),
+    ("src/price", &[("rates.txt", "[#price]")]),
+    ("src/price", &[("rates.txt", "{#price}")]),
+    (
+        "src/price",
         &[(
             "src/report.ts",
             "import * as money from \"./price\";\n\nconsole.log(Object.keys(money);\n",

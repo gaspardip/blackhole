@@ -2,4 +2,8 @@ export interface Tax {
   share: number;
 }
 
-export const price = (net: number, tax: Tax) => net * tax.share;
+export namespace money {
+  export type Net = number;
+}
+
+export const price = (net: money.Net, tax: Tax) => net * tax.share;

@@ -1,3 +1,3 @@
-import { tax } from "../src/price";
+declare const shop: { tax(net: number): number };
 
-console.log(tax(1));
+console.log(shop.tax(1));

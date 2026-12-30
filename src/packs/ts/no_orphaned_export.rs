@@ -201,10 +201,8 @@ fn export(ts: &TsCtx<'_>, name: &str) -> Option<usize> {
     let scoping = ts.semantic.scoping();
     let symbol = scoping.get_root_binding(local.name.into());
     let mentioned = symbol.is_some_and(|symbol| {
-        let flags = scoping.symbol_flags(symbol);
         let mut references = scoping.get_resolved_references(symbol);
-        flags.is_type()
-            && !flags.is_value()
+        !scoping.symbol_flags(symbol).is_value()
             && references.any(|reference| {
                 let parent = ts.semantic.nodes().parent_kind(reference.node_id());
                 !matches!(parent, AstKind::ExportSpecifier(_))
@@ -291,7 +289,7 @@ fn published(file: &str, ctx: &mut DiffCtx<'_>) -> io::Result<bool> {
         let text = decode(&ctx.batch.read(id)?).0;
         let Ok(manifest) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
         else {
-            return Ok(false);
+            continue;
         };
         if folder.is_empty() || manifest.get("name").is_some() {
             let exports = manifest.get("exports").map(Value::to_string);
